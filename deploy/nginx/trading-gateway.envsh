@@ -24,7 +24,8 @@ case "${TR_REAL_IP_HEADER:-off}" in
 esac
 if [ -n "$tr_on" ] && [ "$tr_from" = docker-gateway ]; then
   # 默认路由的网关：/proc/net/route 里目的地 00000000 那一行的第三列，8 位十六进制、字节倒序（010014AC = 172.20.0.1）
-  tr_h=$(while read -r _ tr_d tr_g _; do [ "$tr_d" = 00000000 ] && { echo "$tr_g"; break; }; done < /proc/net/route 2> /dev/null)
+  # 官方镜像的入口是 set -e 并且 source 这个脚本：循环、命令替换的退出码不能是非 0（没有默认路由时也得正常走完、按关处理），所以用 if 并兜底 || true
+  tr_h=$(while read -r _ tr_d tr_g _; do if [ "$tr_d" = 00000000 ]; then echo "$tr_g"; break; fi; done < /proc/net/route 2> /dev/null || true)
   case "$tr_h" in
     [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f])
       tr_gw="$((0x$(echo "$tr_h" | cut -c7-8))).$((0x$(echo "$tr_h" | cut -c5-6))).$((0x$(echo "$tr_h" | cut -c3-4))).$((0x$(echo "$tr_h" | cut -c1-2)))" ;;

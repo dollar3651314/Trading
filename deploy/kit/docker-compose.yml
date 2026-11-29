@@ -73,6 +73,8 @@ services:
       - /etc/letsencrypt/live/trading:/etc/letsencrypt/live/trading:ro
       - /etc/letsencrypt/archive/trading:/etc/letsencrypt/archive/trading:ro
       - /var/www/certbot:/var/www/certbot:ro
+    # ⚠ 真实 IP 的 docker-gateway（生产 TR_REAL_IP_FROM=docker-gateway）信任的是本容器默认路由的网关，也就是这里唯一的非 internal 网络 egress 的网关。
+    # 给 trading-web 再加一个非 internal 网络，默认路由可能换到那个网络的网关，信任的地址就跟着变了——加之前先重新评估真实 IP 的设置
     networks:
       egress: {}
       quote: {}

@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 NGINX_IMAGE=${NGINX_IMAGE:-nginx:1.27-bookworm}
 tmp=$(mktemp -d)
 net=trading-check-$$
-cleanup() { docker rm -f "$net-web" "$net-quote" "$net-gw" "$net-app" > /dev/null 2>&1 || true; docker network rm "$net" > /dev/null 2>&1 || true; rm -rf "$tmp"; }
+cleanup() { docker rm -f "$net-web" "$net-quote" "$net-gw" "$net-app" > /dev/null 2>&1 || true; docker network rm "$net" "$net-int" > /dev/null 2>&1 || true; rm -rf "$tmp"; }
 trap cleanup EXIT
 fail=0
 check() { local d=$1; shift; if "$@"; then echo "  ✓ $d"; else echo "  ✗ $d"; fail=1; fi; }
@@ -226,7 +226,8 @@ docker run -d --name "$net-app" --network "$net" --network-alias trading-app -v 
 gw() {
   docker rm -f "$net-gw" > /dev/null 2>&1 || true
   # 镜像里的默认值（web.Dockerfile 的 ENV）在前，生产 compose 设的在后（后面的覆盖前面的）
-  docker run -d --name "$net-gw" --network "$net" "${envs[@]}" -e APP_DOMAIN=8082-x.check.invalid -e ADMIN_DOMAIN=8083-x.check.invalid -e WWW_DOMAIN=8084-x.check.invalid -e QUOTE_DOMAIN=8085-x.check.invalid \
+  # GW_NET：换一个网络起（fail-closed 用例：只有 internal 网络、没有默认路由）
+  docker run -d --name "$net-gw" --network "${GW_NET:-$net}" "${envs[@]}" -e APP_DOMAIN=8082-x.check.invalid -e ADMIN_DOMAIN=8083-x.check.invalid -e WWW_DOMAIN=8084-x.check.invalid -e QUOTE_DOMAIN=8085-x.check.invalid \
     -e NGINX_ENVSUBST_TEMPLATE_DIR=/etc/nginx/templates-gateway -e TR_NGINX_MODE=gateway -e FX_NGINX_NOINDEX=false "$@" \
     -v "$PWD/deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" -v "$tmp/gw-templates:/etc/nginx/templates-gateway:ro" -v "$tmp/snippets:/etc/nginx/snippets:ro" \
     -v "$PWD/deploy/nginx/trading-gateway.envsh:/docker-entrypoint.d/19-trading-gateway.envsh:ro" \
@@ -289,6 +290,24 @@ if gw -e TR_REAL_IP_HEADER=X-Forwarded-For -e TR_REAL_IP_FROM=docker-gateway; th
 else
   check "网关模式 Nginx 能起来（docker-gateway）" false
 fi
+# docker-gateway + X-Real-IP：生产平台带的 X-Real-IP 是 "-"（不是地址），Nginx 忽略它、来源照旧是网关，不出错；同一网络别的容器带的不信任
+if gw -e TR_REAL_IP_HEADER=X-Real-IP -e TR_REAL_IP_FROM=docker-gateway; then
+  gwaddr=$(docker inspect "$net-gw" --format "{{(index .NetworkSettings.Networks \"$net\").IPAddress}}")
+  docker exec "$net-gw" nginx -t > /dev/null 2>&1 && echo "  ✓ docker-gateway + X-Real-IP：nginx -t 通过" || { echo "  ✗ docker-gateway + X-Real-IP：nginx -t 没通过"; fail=1; }
+  check "docker-gateway + X-Real-IP：平台带 \"X-Real-IP: -\" 时无害（来源照旧是网关地址）" bash -c 'o=$(curl -s --max-time 5 -H "X-Real-IP: -" "http://$1:8082/api/x") && grep -q "xri=$2 " <<< "$o"' _ "$gwaddr" "$netgw"
+  check "docker-gateway + X-Real-IP：同一网络别的容器带的 X-Real-IP 不信任" bash -c '! docker exec "$1" curl -s --max-time 5 -H "X-Real-IP: 1.2.3.4" "http://$2:8082/api/x" | grep -q "xri=1.2.3.4 "' _ "$net-app" "$gwaddr"
+else
+  check "网关模式 Nginx 能起来（docker-gateway + X-Real-IP）" false
+fi
+# fail-closed：只有 internal 网络（没有默认路由）时读不到网关——不写 set_real_ip_from、按真实 IP 关处理（限流按全站额度）
+docker network create --internal "$net-int" > /dev/null
+if GW_NET="$net-int" gw -e TR_REAL_IP_HEADER=X-Forwarded-For -e TR_REAL_IP_FROM=docker-gateway; then
+  check "docker-gateway 读不到默认网关（只有 internal 网络）：不信任任何地址、限流按全站额度" bash -c '! docker exec "$1" grep -q "^set_real_ip_from" /etc/nginx/trading/realip.conf && docker logs "$1" 2>&1 | grep -q "读不到本容器的默认网关，真实 IP 按关处理" && docker logs "$1" 2>&1 | grep -q "真实 IP 关，限流按全站额度"' _ "$net-gw"
+else
+  check "网关模式 Nginx 能起来（只有 internal 网络）" false
+fi
+docker rm -f "$net-gw" > /dev/null 2>&1 || true
+docker network rm "$net-int" > /dev/null 2>&1 || true
 : "$gwip"
 docker rm -f "$net-gw" "$net-app" > /dev/null 2>&1 || true
 
