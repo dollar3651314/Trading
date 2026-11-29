@@ -971,16 +971,21 @@
     "continueOpen": "回到机器人",
     "continueDeviceNote": "切换了设备或\"桌面版网站\"时需要重新进入。",
     "guide": {
-      "title": "请在 Telegram 里打开",
-      "subtitle": "为了账户安全，网页只能在 Telegram 的内置浏览器里使用。",
-      "why": "你现在是在 Telegram 以外的浏览器里打开的（或者 Telegram 用外部浏览器打开了链接）。",
-      "stepsTitle": "先打开 Telegram 的「应用内浏览器」（菜单名称随版本可能略有不同）：",
-      "iosStep1": "打开 Telegram → 设置 → 数据与存储（Data and Storage）→ 在应用内打开链接（Open Links in App），打开开关。",
-      "androidStep1": "打开 Telegram → 设置 → 聊天设置（Chat Settings）→ 应用内浏览器（In-App Browser），打开开关。",
-      "otherStep1": "请用手机上的 Telegram 打开机器人；电脑上的浏览器不能使用网页。",
-      "step2": "回到机器人，点最新一条消息里的按钮（如果没有新消息，发 /start）。",
-      "unsupported": "部分手机暂不支持（例如有些华为手机总是用外部浏览器打开链接），请换一台手机或联系客服。",
-      "open": "打开机器人 @{{bot}}"
+      "headline": "你的 Telegram 把链接交给了浏览器打开",
+      "subtitle": "请按下面 3 步改成在 Telegram 里打开",
+      "why": "为了账户安全，网页只能在 Telegram 里面打开。现在这个页面是在 Telegram 以外的浏览器里打开的。",
+      "approximate": "菜单名称以你的 Telegram 为准（不同版本、不同语言可能略有不同）。",
+      "toggleLabel": "在 Telegram 里打开链接",
+      "toggleOn": "已打开",
+      "toggleAlt": "示意图：把「在 Telegram 里打开链接」的开关打开",
+      "finalStep": "改好后回到 Telegram，重新点机器人消息里的按钮",
+      "open": "回到机器人 @{{bot}}",
+      "otherPhone": "我用的是另一种手机",
+      "ios": "iPhone",
+      "android": "安卓手机",
+      "desktop": "电脑上的浏览器不能使用网页，请用手机上的 Telegram 打开机器人。",
+      "stillTitle": "改了还是跳到浏览器？",
+      "still": "部分手机（例如有些华为手机）总是用外部浏览器打开链接，暂时不能使用网页。请换一台手机或联系客服。"
     }
   },
   "pin": {

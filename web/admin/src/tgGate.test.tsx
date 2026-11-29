@@ -16,5 +16,6 @@ describe('仪表盘：非 Telegram 打开被拦次数', () => {
     expect(card).toHaveTextContent('非 Telegram 打开被拦次数（近 7 天）');
     expect(card).toHaveTextContent('20');
     expect(card).toHaveTextContent('iOS 12 · 安卓 5 · 其他 3');
+    expect(card).toHaveTextContent('仅供参考：按显示次数计，可能被刷或少算（真实 IP 开启前）');
   });
 });

@@ -55,9 +55,10 @@ describe('方案 B 门禁', () => {
   it('不在 Telegram 内置浏览器里：只显示引导页，没有任何应用界面；计一次数，只报平台大类', async () => {
     open('/markets');
     expect(await screen.findByTestId('tg-guide')).toBeInTheDocument();
-    expect(screen.getByText('请在 Telegram 里打开')).toBeInTheDocument();
+    expect(screen.getByText('你的 Telegram 把链接交给了浏览器打开')).toBeInTheDocument();
     expect(await screen.findByTestId('tg-open')).toHaveAttribute('href', 'https://t.me/TradingAssistTestBot?start=open');
-    expect(screen.getByTestId('tg-guide-unsupported')).toHaveTextContent('部分手机暂不支持');
+    expect(screen.getByTestId('tg-guide-unsupported')).toHaveTextContent('改了还是跳到浏览器？');
+    expect(screen.getByTestId('tg-guide-unsupported')).toHaveTextContent('请换一台手机或联系客服');
     expect(screen.queryByRole('navigation')).toBeNull();
     await waitFor(() => expect(reportGuideShown).toHaveBeenCalledTimes(1));
     expect(reportGuideShown).toHaveBeenCalledWith('OTHER');
@@ -110,12 +111,50 @@ describe('方案 B 门禁', () => {
     await waitFor(() => expect(tgLink).toHaveBeenCalledWith('b'.repeat(43)));
   });
 
-  it('iPhone：引导页给 iOS 的步骤（设置 → 数据与存储 → 在应用内打开链接）', async () => {
+  it('iPhone：主内容是把 Telegram 改成在 Telegram 里打开的 3 步（菜单名中英文）+ 开关示意图；最后一步回 Telegram 重新点按钮；安卓步骤折叠', async () => {
     setUa('Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1');
     open('/markets');
-    expect(await screen.findByTestId('tg-guide-step1')).toHaveTextContent('数据与存储');
+    const steps = await screen.findByTestId('tg-guide-steps');
+    expect(steps.querySelectorAll('li')).toHaveLength(3);
+    expect(steps).toHaveTextContent('「设置 / Settings」');
+    expect(steps).toHaveTextContent('「数据与存储 / Data and Storage」');
+    expect(steps).toHaveTextContent('「在应用内打开链接 / Open Links in App / In-App Browser」');
+    expect(screen.getByTestId('tg-guide-toggle')).toHaveAccessibleName('示意图：把「在 Telegram 里打开链接」的开关打开');
+    // 中文菜单路径已由 Amos 真机证实（2026-11-28），不再标"以你的 Telegram 为准"
+    expect(screen.queryByTestId('tg-guide-approx')).toBeNull();
+    expect(screen.getByTestId('tg-guide-final')).toHaveTextContent('改好后回到 Telegram，重新点机器人消息里的按钮');
     expect(screen.getByTestId('tg-guide')).toHaveAttribute('data-platform', 'IOS');
+    const other = screen.getByTestId('tg-guide-other-ANDROID');
+    expect(other.tagName).toBe('DETAILS');
+    expect(other).not.toHaveAttribute('open');
+    expect(other).toHaveTextContent('我用的是另一种手机（安卓手机）');
+    expect(other).toHaveTextContent('「聊天设置 / Chat Settings」');
+    expect(screen.queryByTestId('tg-guide-other-IOS')).toBeNull();
+    expect(screen.queryByTestId('tg-guide-qr')).toBeNull();
+    // 顺序：步骤在前，机器人按钮在后，冻结 / 找回在最下面
+    const order = ['tg-guide-steps', 'tg-guide-final', 'tg-guide-unsupported', 'tg-guide-other-ANDROID', 'tg-freeze'].map((id) => screen.getByTestId(id));
+    for (let i = 1; i < order.length; i++) expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await waitFor(() => expect(reportGuideShown).toHaveBeenCalledWith('IOS'));
+  });
+
+  it('安卓（含鸿蒙的安卓 UA）：安卓的 3 步，iPhone 步骤折叠', async () => {
+    setUa('Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Mobile Safari/537.36');
+    open('/markets');
+    const steps = await screen.findByTestId('tg-guide-steps');
+    expect(steps).toHaveTextContent('「聊天设置 / Chat Settings」');
+    expect(steps).toHaveTextContent('「应用内浏览器 / In-App Browser」');
+    expect(screen.getByTestId('tg-guide-other-IOS')).toHaveTextContent('「数据与存储 / Data and Storage」');
+    expect(screen.getByTestId('tg-guide')).toHaveAttribute('data-platform', 'ANDROID');
+  });
+
+  it('电脑：说明要用手机上的 Telegram，两种手机的步骤都折叠', async () => {
+    open('/markets');
+    expect(await screen.findByTestId('tg-guide-desktop')).toBeInTheDocument();
+    expect(screen.getByTestId('tg-guide-other-IOS')).toBeInTheDocument();
+    expect(screen.getByTestId('tg-guide-other-ANDROID')).toBeInTheDocument();
+    expect(screen.queryByTestId('tg-guide-steps')).toBeNull();
+    // #55 审查：电脑上保留二维码，手机扫码在 Telegram 里打开机器人
+    expect(await screen.findByTestId('tg-guide-qr')).toBeInTheDocument();
   });
 });
 

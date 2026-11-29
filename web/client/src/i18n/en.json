@@ -971,16 +971,21 @@
     "continueOpen": "Back to the bot",
     "continueDeviceNote": "If you switched devices or turned on \"desktop site\", you need to enter again.",
     "guide": {
-      "title": "Please open in Telegram",
-      "subtitle": "For account security, the web app only works inside Telegram's in-app browser.",
-      "why": "You opened this page outside Telegram (or Telegram opened the link in an external browser).",
-      "stepsTitle": "First turn on Telegram's in-app browser (menu names may vary slightly by version):",
-      "iosStep1": "Open Telegram → Settings → Data and Storage → Open Links in App, and turn it on.",
-      "androidStep1": "Open Telegram → Settings → Chat Settings → In-App Browser, and turn it on.",
-      "otherStep1": "Please open the bot with Telegram on your phone; desktop browsers can't use the web app.",
-      "step2": "Back in the bot, tap a button in the latest message (if there is no new message, send /start).",
-      "unsupported": "Some phones are not supported yet (e.g. some Huawei phones always open links in an external browser). Please use another phone or contact support.",
-      "open": "Open the bot @{{bot}}"
+      "headline": "Your Telegram opened the link in a browser",
+      "subtitle": "Follow these 3 steps to open links inside Telegram",
+      "why": "For account security, the web app only opens inside Telegram. This page was opened in a browser outside Telegram.",
+      "approximate": "Menu names may differ slightly by Telegram version and language.",
+      "toggleLabel": "Open links in Telegram",
+      "toggleOn": "On",
+      "toggleAlt": "Illustration: turn on \"Open links in Telegram\"",
+      "finalStep": "When done, go back to Telegram and tap the button in the bot's message again",
+      "open": "Back to the bot @{{bot}}",
+      "otherPhone": "I use a different phone",
+      "ios": "iPhone",
+      "android": "Android phone",
+      "desktop": "Desktop browsers can't use the web app. Please open the bot with Telegram on your phone.",
+      "stillTitle": "Still opens in a browser?",
+      "still": "Some phones (e.g. some Huawei phones) always open links in an external browser and can't use the web app for now. Please use another phone or contact support."
     }
   },
   "pin": {

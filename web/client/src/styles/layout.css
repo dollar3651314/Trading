@@ -158,3 +158,19 @@ html[data-kb='1'] .bottomnav, html[data-kb='1'] .m-actbar { display: none; }
 .tg-check th, .tg-check td { border: 1px solid var(--border, #ccc); padding: 8px; vertical-align: top; text-align: left; overflow-wrap: anywhere; word-break: break-word; }
 .tg-check th { width: 38%; font-weight: 600; }
 .tg-check td { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 15px; }
+/* 方案 B 引导页（11/29 改版）：主内容是"把 Telegram 改成在 Telegram 里打开链接"的 3 步 + 开关示意图；机器人按钮次要 */
+.tg-guide-steps { margin: 12px 0; padding-left: 0; list-style: none; counter-reset: tgstep; display: flex; flex-direction: column; gap: 10px; }
+.tg-guide-steps li { counter-increment: tgstep; position: relative; padding: 10px 12px 10px 44px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--s2); font-size: 15px; line-height: 1.55; }
+.tg-guide-steps li::before { content: counter(tgstep); position: absolute; left: 12px; top: 10px; width: 22px; height: 22px; border-radius: 50%; background: var(--primary); color: #fff; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.tg-guide-menu { color: var(--text); white-space: normal; }
+.tg-guide-toggle { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px; padding: 12px 14px; border: 1px dashed color-mix(in srgb, var(--cyan) 55%, transparent); border-radius: var(--r-md); background: var(--s1); }
+.tg-guide-toggle-label { flex: 1; font-size: 15px; }
+.tg-guide-switch { position: relative; width: 46px; height: 28px; border-radius: 14px; background: #22c55e; flex: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06); }
+.tg-guide-knob { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); }
+.tg-guide-toggle-on { font-size: 13px; color: var(--ok-text); font-weight: 600; }
+.tg-guide-final { margin: 14px 0 6px; padding: 12px 14px; border-radius: var(--r-md); background: var(--ok-bg); border: 1px solid var(--ok-border); }
+.tg-guide-final p { margin: 0 0 10px; font-size: 15px; }
+.tg-guide-still { margin-top: 14px; }
+.tg-guide-still h2 { font-size: 15px; margin: 0 0 4px; }
+.tg-guide-other { margin-top: 10px; border: 1px solid var(--border); border-radius: var(--r-md); padding: 8px 12px; }
+.tg-guide-other summary { cursor: pointer; font-size: 14px; color: var(--cyan-deep, var(--primary)); }
