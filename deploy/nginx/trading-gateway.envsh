@@ -8,16 +8,36 @@
 # TR_REAL_IP_FROM（网关地址段，逗号分隔）两项都填了、并且地址段看起来合法才开；完整的检查在 trading set 里（不能和 Docker 的 172.17～172.31 重叠）。
 #   开：set_real_ip_from + real_ip_header + real_ip_recursive，只认从网关地址段来的这个请求头；限流按访客 IP（web.Dockerfile 的默认阈值）
 #   关：不信任任何请求头，所有访客在应用看来是同一个地址；按 IP 的额度等于全站的额度，限流放宽成只防整站被打满
+# TR_REAL_IP_FROM=docker-gateway（11/29 生产实测：平台代理在宿主机上，经发布的端口转进来，Nginx 看到的来源是 Trading 网络的网关 172.20.0.1）：
+#   启动时从本容器的默认路由读网关地址（/proc/net/route；trading-web 只在 egress 一个非 internal 网络上，默认路由就走它的网关），
+#   只信任这一个地址（/32）。不用 trading 命令事先查好写进来：网络被删了重建（trading off / on）网关可能变，容器每次启动现读最准。
+#   Trading 网络上的容器有自己的地址（.2 起），不会是 .1；其他 Docker 网络之间直接不通。别的地址段照旧不能和 172.17～172.31 重叠
 [ "${TR_NGINX_MODE:-}" = gateway ] || return 0 2> /dev/null || exit 0
 
 tr_conf=/etc/nginx/trading/realip.conf
 mkdir -p /etc/nginx/trading
 tr_on=""
+tr_from=${TR_REAL_IP_FROM:-}
+tr_gw=""
 case "${TR_REAL_IP_HEADER:-off}" in
-  X-Forwarded-For | X-Real-IP) [ -n "${TR_REAL_IP_FROM:-}" ] && tr_on=1 ;;
+  X-Forwarded-For | X-Real-IP) [ -n "$tr_from" ] && tr_on=1 ;;
 esac
-if [ -n "$tr_on" ]; then
-  for tr_a in $(printf '%s' "$TR_REAL_IP_FROM" | tr ',' ' '); do
+if [ -n "$tr_on" ] && [ "$tr_from" = docker-gateway ]; then
+  # 默认路由的网关：/proc/net/route 里目的地 00000000 那一行的第三列，8 位十六进制、字节倒序（010014AC = 172.20.0.1）
+  # 官方镜像的入口是 set -e 并且 source 这个脚本：循环、命令替换的退出码不能是非 0（没有默认路由时也得正常走完、按关处理），所以用 if 并兜底 || true
+  tr_h=$(while read -r _ tr_d tr_g _; do if [ "$tr_d" = 00000000 ]; then echo "$tr_g"; break; fi; done < /proc/net/route 2> /dev/null || true)
+  case "$tr_h" in
+    [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f])
+      tr_gw="$((0x$(echo "$tr_h" | cut -c7-8))).$((0x$(echo "$tr_h" | cut -c5-6))).$((0x$(echo "$tr_h" | cut -c3-4))).$((0x$(echo "$tr_h" | cut -c1-2)))" ;;
+  esac
+  if [ -n "$tr_gw" ] && [ "$tr_gw" != 0.0.0.0 ]; then
+    tr_from="$tr_gw/32"
+  else
+    tr_on=""
+    echo "19-trading-gateway: TR_REAL_IP_FROM=docker-gateway，但读不到本容器的默认网关，真实 IP 按关处理" >&2
+  fi
+elif [ -n "$tr_on" ]; then
+  for tr_a in $(printf '%s' "$tr_from" | tr ',' ' '); do
     case "$tr_a" in
       *[!0-9A-Fa-f.:/]* | "") tr_on="" ;;
       172.1[7-9].* | 172.2[0-9].* | 172.3[01].*) tr_on="" ;;
@@ -29,7 +49,8 @@ fi
 {
   echo "# 由 19-trading-gateway.envsh 按 TR_REAL_IP_HEADER、TR_REAL_IP_FROM 生成（改用 sudo trading set）"
   if [ -n "$tr_on" ]; then
-    for tr_a in $(printf '%s' "$TR_REAL_IP_FROM" | tr ',' ' '); do echo "set_real_ip_from $tr_a;"; done
+    [ -z "$tr_gw" ] || echo "# docker-gateway：本容器默认路由的网关（Trading 网络的网关），只信任这一个地址"
+    for tr_a in $(printf '%s' "$tr_from" | tr ',' ' '); do echo "set_real_ip_from $tr_a;"; done
     echo "real_ip_header $TR_REAL_IP_HEADER;"
     echo "real_ip_recursive on;"
   else
@@ -42,6 +63,6 @@ if [ -z "$tr_on" ]; then
   export FX_NGINX_QUOTE_RATE=200r/s FX_NGINX_QUOTE_BURST=400 FX_NGINX_QUOTE_CONN=200
   echo "19-trading-gateway: 真实 IP 关，限流按全站额度" >&2
 else
-  echo "19-trading-gateway: 真实 IP 开（$TR_REAL_IP_HEADER）" >&2
+  if [ -n "$tr_gw" ]; then echo "19-trading-gateway: 真实 IP 开（$TR_REAL_IP_HEADER，只认 Docker 网关 $tr_gw）" >&2; else echo "19-trading-gateway: 真实 IP 开（$TR_REAL_IP_HEADER）" >&2; fi
 fi
-unset tr_conf tr_on tr_a
+unset tr_conf tr_on tr_a tr_from tr_gw tr_h tr_d tr_g

@@ -863,15 +863,41 @@ realip_overlaps_docker() {
   return 1
 }
 
+# Trading 的 egress 网络（trading-web 唯一的非 internal 网络，发布的端口经它进来）的网关地址；网络还没建时为空
+realip_docker_gateway() {
+  docker network inspect trading_egress --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}' 2> /dev/null | tr -d ' \n' || true
+}
+# 真实 IP 状态的一句话：docker-gateway 时写实际信任的网关（Nginx 生成的 realip.conf 里读，读不到再看网络的网关）
+realip_status() {
+  local from hdr g
+  from=$(envget TR_REAL_IP_FROM); hdr=$(envget TR_REAL_IP_HEADER)
+  if [ -z "$from" ] || [ -z "$hdr" ] || [ "$hdr" = off ]; then return 1; fi
+  if [ "$from" = docker-gateway ]; then
+    g=$(timeout 10 "${COMPOSE[@]}" exec -T trading-web sed -n 's#^set_real_ip_from \(.*\)/32;$#\1#p' /etc/nginx/trading/realip.conf 2> /dev/null < /dev/null | head -1 || true)
+    [ -n "$g" ] || g=$(realip_docker_gateway)
+    echo "真实 IP：开（$hdr，只认 Docker 网关 ${g:-（Trading 起来后由 Nginx 取）}）"
+  else
+    echo "真实 IP：开（$hdr，只认 $from 来的）"
+  fi
+}
+
 # 生产才有的设置：先检查值，改完经 Nginx 的后台端口查一次健康检查，不通过就换回原来的值
 set_prod() {
   local k=$1 v=$2 old body _
   case "$k" in
     TR_REAL_IP_HEADER) case "$v" in off | X-Forwarded-For | X-Real-IP) ;; *) die "TR_REAL_IP_HEADER 只能是 off、X-Forwarded-For、X-Real-IP（按实测网关带的那个填）；什么都没有改" ;; esac ;;
-    TR_REAL_IP_FROM) [ -z "$v" ] || [ "$v" = off ] || realip_from_ok "$v" || die "TR_REAL_IP_FROM 要是网关的地址段（逗号分隔；IPv4 前缀 16～32、IPv6 48～128），不能和 Docker 的 172.17～172.31 重叠；什么都没有改"
-      [ "$v" != off ] || v=""
-      local hit
-      if [ -n "$v" ] && hit=$(realip_overlaps_docker "$v"); then die "TR_REAL_IP_FROM 和 Trading 的 Docker 网络 $hit 重叠（信任它等于信任所有人带的请求头）；什么都没有改"; fi ;;
+    TR_REAL_IP_FROM)
+      if [ "$v" = docker-gateway ]; then
+        # 11/29 生产实测：平台代理在宿主机上，经发布的端口转进来，Nginx 看到的来源都是 Trading 网络（trading_egress）的网关。
+        # 只信任这一个地址（/32），Nginx 启动时自己从默认路由读（网络重建后网关变了也跟着变），这里只显示现在是哪个
+        local g; g=$(realip_docker_gateway)
+        say "只信任 Trading 网络的 Docker 网关${g:+ $g}（/32；Nginx 每次启动时按本容器的默认网关取）"
+      else
+        [ -z "$v" ] || [ "$v" = off ] || realip_from_ok "$v" || die "TR_REAL_IP_FROM 要是网关的地址段（逗号分隔；IPv4 前缀 16～32、IPv6 48～128），不能和 Docker 的 172.17～172.31 重叠（平台代理经 Docker 网关进来时写 docker-gateway）；什么都没有改"
+        [ "$v" != off ] || v=""
+        local hit
+        if [ -n "$v" ] && hit=$(realip_overlaps_docker "$v"); then die "TR_REAL_IP_FROM 和 Trading 的 Docker 网络 $hit 重叠（信任它等于信任所有人带的请求头；平台代理经 Docker 网关进来时写 docker-gateway）；什么都没有改"; fi
+      fi ;;
     TR_QUOTE_BIND) case "$v" in 127.0.0.1 | 0.0.0.0) ;; *) die "TR_QUOTE_BIND 只能是 127.0.0.1（报价对外不发布，默认）或 0.0.0.0（在平台上发布 8085 时）" ;; esac ;;
   esac
   old=$(envget "$k")
@@ -884,8 +910,9 @@ set_prod() {
     die "改了以后经 Nginx 的后台端口 8083 健康检查没有通过，已换回原来的 $k"
   fi
   if [ "$k" != TR_QUOTE_BIND ]; then
-    if [ -n "$(envget TR_REAL_IP_FROM)" ] && [ "$(envget TR_REAL_IP_HEADER)" != off ] && [ -n "$(envget TR_REAL_IP_HEADER)" ]; then
-      ok "真实 IP：开（$(envget TR_REAL_IP_HEADER)，只认 $(envget TR_REAL_IP_FROM) 来的）"
+    local rl
+    if rl=$(realip_status); then
+      ok "$rl"
     else
       ok "真实 IP：关（两项都填了才开；关的时候应用看到的访客 IP 都是平台网关的地址）"
     fi
@@ -1101,8 +1128,9 @@ cmd_status() {
   say "备份另加的 Amos 公钥：$([ -s "$STATE/backup-amos.pub" ] && echo 有 || echo "没有（sudo trading backup-key <公钥>）")"
   say "最近恢复演练：$(cat "$STATE/last-drill" 2>/dev/null || echo "还没做过（sudo trading off 时自动做，或 sudo trading restore-drill）")"
   if prod; then
-    if [ -n "$(envget TR_REAL_IP_FROM)" ] && [ -n "$(envget TR_REAL_IP_HEADER)" ] && [ "$(envget TR_REAL_IP_HEADER)" != off ]; then
-      say "真实 IP：开（$(envget TR_REAL_IP_HEADER)，只认 $(envget TR_REAL_IP_FROM) 来的）"
+    local rl
+    if rl=$(realip_status); then
+      say "$rl"
     else
       say "真实 IP：关（应用看到的访客 IP 都是平台网关的地址：按 IP 限流全站共用、后台 IP 白名单不能用；实测网关后 sudo trading set TR_REAL_IP_FROM / TR_REAL_IP_HEADER）"
     fi
