@@ -130,6 +130,7 @@ describe('方案 B 门禁', () => {
     expect(other).toHaveTextContent('我用的是另一种手机（安卓手机）');
     expect(other).toHaveTextContent('「聊天设置 / Chat Settings」');
     expect(screen.queryByTestId('tg-guide-other-IOS')).toBeNull();
+    expect(screen.queryByTestId('tg-guide-qr')).toBeNull();
     // 顺序：步骤在前，机器人按钮在后，冻结 / 找回在最下面
     const order = ['tg-guide-steps', 'tg-guide-final', 'tg-guide-unsupported', 'tg-guide-other-ANDROID', 'tg-freeze'].map((id) => screen.getByTestId(id));
     for (let i = 1; i < order.length; i++) expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -152,6 +153,8 @@ describe('方案 B 门禁', () => {
     expect(screen.getByTestId('tg-guide-other-IOS')).toBeInTheDocument();
     expect(screen.getByTestId('tg-guide-other-ANDROID')).toBeInTheDocument();
     expect(screen.queryByTestId('tg-guide-steps')).toBeNull();
+    // #55 审查：电脑上保留二维码，手机扫码在 Telegram 里打开机器人
+    expect(await screen.findByTestId('tg-guide-qr')).toBeInTheDocument();
   });
 });
 

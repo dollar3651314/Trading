@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { getAuthOptions } from '../../api/auth';
 import { reportGuideShown } from '../../api/tgGate';
+import { QrCode } from '../../components/QrCode';
 import { platformFamily, type PlatformFamily } from '../../lib/telegramInApp';
 import { AuthLayout } from '../auth/AuthLayout';
 import { APPROXIMATE, GUIDE_STEPS, type GuideStep } from './guideSteps';
@@ -93,6 +94,13 @@ export default function TgGuide() {
             <a className="btn btn-outline btn-block" href={link} data-testid="tg-open">
               {t('tg.guide.open', { bot })}
             </a>
+          )}
+          {/* #55 审查：电脑上打开时保留二维码，用手机扫码在 Telegram 里打开机器人 */}
+          {link && !main && (
+            <div className="tg-qr" data-testid="tg-guide-qr">
+              <QrCode value={link} size={152} label={t('tg.qrLabel')} />
+              <small className="muted">{t('tg.qrHint')}</small>
+            </div>
           )}
         </div>
         <section className="tg-guide-still" data-testid="tg-guide-unsupported">
