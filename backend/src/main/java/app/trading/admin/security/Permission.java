@@ -15,6 +15,10 @@ public enum Permission {
   CUSTOMER_EDIT("customer:edit", "customer", true),
   CUSTOMER_FREEZE("customer:freeze", "customer", true),
   CUSTOMER_ADJUST_BALANCE("customer:adjust_balance", "customer", true),
+  /** 第 4 批：人工解除提现冻结（高危：重新输入管理员密码、原因必填、告警邮件）。默认只有超管有（超管自带全部权限，其他角色要单独分配） */
+  WITHDRAW_UNFREEZE("withdraw:unfreeze", "customer", true),
+  /** 第 4 批 4b：找回申请（人工换绑、没邮箱忘记提现密码）的查看和审核——Amos 一人审核，默认只有超管有（批准、维持要再输管理员密码、告警邮件） */
+  RECOVERY_REVIEW("recovery:review", "customer", true),
 
   KYC_VIEW("kyc:view", "kyc", false),
   KYC_REVIEW("kyc:review", "kyc", false),
@@ -81,7 +85,9 @@ public enum Permission {
   PERMISSION_VIEW("permission:view", "system", false),
   AUDIT_VIEW("audit:view", "system", false),
   CONFIG_VIEW("config:view", "system", false),
-  CONFIG_EDIT("config:edit", "system", true);
+  CONFIG_EDIT("config:edit", "system", true),
+  /** 第 5 批：看"应急开关"页（TB-34）。默认只有超管有；能开、关的只有 Amos 的后台账号（配置 FX_ADMIN_OWNER_ID 写死他的账号编号），不靠这个权限点 */
+  EMERGENCY_VIEW("emergency:view", "system", true);
 
   public final String code;
   public final String module;

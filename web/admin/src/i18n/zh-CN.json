@@ -115,7 +115,10 @@
     "tooLong": "太长",
     "tooManyDecimals": "小数位太多（不能超过品种的小数位）",
     "unknownVariable": "用了模板没有的变量",
-    "weak": "强度不够（至少 10 位，含字母和数字）"
+    "weak": "强度不够（至少 10 位，含字母和数字）",
+    "belowFloor": "低于下限（TB-37：白名单生效至少 24 小时、冷静期至少 2 小时）",
+    "aboveCeiling": "高于上限（TB-37：每天提现累计最多 30,000 USDT）",
+    "missingVariable": "删掉了原来文案里的变量（安全提醒不能删）"
   },
   "app": {
     "adminConsole": "管理后台"
@@ -153,7 +156,8 @@
       "disable": "禁用管理员",
       "enable": "启用管理员",
       "reset_password": "重置管理员密码",
-      "update": "修改管理员"
+      "update": "修改管理员",
+      "reauth": "再输后台密码"
     },
     "auth": {
       "login": "登录后台"
@@ -165,7 +169,10 @@
       "adjust_balance": "调整客户余额",
       "edit": "编辑客户资料",
       "freeze": "冻结客户",
-      "unfreeze": "解冻客户"
+      "unfreeze": "解冻客户",
+      "withdraw_unfreeze": "解除提现冻结",
+      "telegram_relink": "更换 Telegram 关联",
+      "telegram_unlink": "解除 Telegram 关联"
     },
     "holiday": {
       "create": "新增假期",
@@ -224,7 +231,9 @@
       "emergency_cancel": "紧急取消出金",
       "reject": "拒绝出金",
       "auto_rule_update": "修改提现自动审批规则",
-      "requery": "重新查询付款状态"
+      "requery": "重新查询付款状态",
+      "release_held": "暂停的提现继续放款",
+      "cancel_held": "暂停的提现取消并退回"
     },
     "payment": {
       "network_on": "打开充值网络",
@@ -241,6 +250,20 @@
       "license_save": "报价源授权登记",
       "gate_on": "打开对外总开关",
       "gate_off": "关闭对外总开关"
+    },
+    "recovery": {
+      "approve": "批准找回申请",
+      "reject": "驳回找回申请",
+      "revoke": "撤销找回申请",
+      "keep": "维持找回申请（争议撤销请求）",
+      "intake_pause": "暂停受理人工申请",
+      "intake_resume": "恢复受理人工申请",
+      "revoke_link": "用告警邮件链接撤销找回申请",
+      "cancel_request": "服务器命令撤销找回申请"
+    },
+    "telegram": {
+      "emergency_on": "打开应急开关",
+      "emergency_off": "关闭应急开关"
     }
   },
   "auth": {
@@ -288,7 +311,8 @@
   "channel": {
     "email": "邮件",
     "inbox": "站内信",
-    "push": "推送"
+    "push": "推送",
+    "telegram": "Telegram"
   },
   "common": {
     "actions": "操作",
@@ -327,6 +351,8 @@
   },
   "config": {
     "alertOff": "0（不告警）",
+    "allowIdsHint": "逗号分隔的 Telegram 用户编号；留空 = 谁都不能开户；* = 不限",
+    "boolHint": "只能填 true（开）或 false（关）",
     "editDesc": "{{key}} 当前值 {{value}}，修改后立即生效。",
     "editTitle": "修改配置：{{name}}",
     "group": "分组",
@@ -350,6 +376,7 @@
     "notify": "通知",
     "payment": "钱包提供方余额告警",
     "security": "安全",
+    "telegram": "Telegram 机器人",
     "withdraw": "出金"
   },
   "configKey": {
@@ -369,6 +396,9 @@
     "login_lockThreshold": "登录失败锁定次数",
     "notify_marginCallThrottleMinutes": "追保通知节流",
     "payment_balance_minUsdt": "钱包提供方可用余额告警下限（USDT）",
+    "telegram_enabled": "Telegram 机器人总开关",
+    "telegram_signup_allowIds": "允许授权开户的 Telegram 用户编号",
+    "telegram_withdraw_enabled": "Telegram 客户提现（第 4 批验收后打开）",
     "whitelist_effectiveHours": "白名单生效等待",
     "whitelist_maxAddresses": "白名单地址上限",
     "withdraw_coolingHours": "冷静期",
@@ -379,7 +409,10 @@
     "withdraw_largeDelayHours": "大额延迟期",
     "withdraw_largeThreshold": "大额门槛",
     "withdraw_maxSingle": "单笔最大提现",
-    "withdraw_minAmount": "单笔最小提现"
+    "withdraw_minAmount": "单笔最小提现",
+    "telegram_withdraw_dailyLimit": "Telegram 每天提现额度（没绑邮箱）",
+    "telegram_withdraw_dailyLimitEmail": "Telegram 每天提现额度（绑了邮箱）",
+    "withdraw_freeze_platformAlertPerHour": "网页申请冻结提现：1 小时内成功冻结超过多少个发告警"
   },
   "customerStatus": {
     "active": "正常",
@@ -447,7 +480,59 @@
     "title": "客户",
     "unfreeze": "解冻客户",
     "unfreezeImpact": "解冻后客户可以重新登录、交易和提现。",
-    "usedMargin": "已用保证金"
+    "usedMargin": "已用保证金",
+    "wdSafety": {
+      "title": "提现安全",
+      "pinSet": "已设提现密码",
+      "pinNotSet": "未设提现密码",
+      "pinLocked": "提现密码锁到 {{time}}",
+      "frozen": "提现已冻结（{{source}}）",
+      "source": {
+        "pin_locks": "30 天内提现密码锁了 2 次",
+        "web_request": "网页申请冻结",
+        "bot_self": "客户在机器人里自己冻结",
+        "dispute": "换绑争议",
+        "recovery": "换绑证明阶段",
+        "admin": "客服操作（Telegram 关联变更）"
+      },
+      "unfreeze": "解除提现冻结",
+      "frozenLine": "冻结来源：{{source}}；冻结时间：{{time}}",
+      "unfreezeImpact": "解除后客户可以重新加白名单、提现（仍按 TG 规则一律人工审核）。请先人工核实本人后再解除。",
+      "confirmUnfreeze": "确认解除",
+      "password": "你的登录密码",
+      "passwordHint": "解除提现冻结要重新输入你自己的后台登录密码；解除后会给告警邮箱发邮件。",
+      "passwordRequired": "请输入你的登录密码",
+      "which": "解除哪个来源",
+      "whichRequired": "请选择要解除的来源",
+      "all": "全部来源",
+      "recoveryWarn": "其中有找回申请带来的冻结（证明阶段 / 争议）：解除后进行中的找回申请就失去冻结保护，请确认找回申请已经处理完。"
+    },
+    "held": {
+      "title": "冻结时暂停的提现",
+      "note": "冻结时这些已审核待放款的提现暂停交给钱包提供方；解除冻结后不会自动继续，请逐笔选择。",
+      "line": "{{amount}} USDT · {{chain}} · 暂停于 {{time}}（{{reason}}）",
+      "sentBefore": "交过钱包提供方，不能直接退回",
+      "release": "继续放款",
+      "cancel": "取消并退回",
+      "releaseImpact": "去掉暂停，马上交钱包提供方放款（仍要在钱包提供方后台第二道人工审核）。",
+      "cancelImpact": "取消这笔提现，冻结金额退回客户余额。",
+      "confirmRelease": "确认继续放款",
+      "confirmCancel": "确认取消并退回",
+      "target": "提现 {{id}}：{{amount}} USDT → {{address}}"
+    },
+    "tg": {
+      "relink": "更换 Telegram 关联",
+      "unlink": "解除关联",
+      "superOnly": "只有超级管理员可以操作",
+      "newId": "新的 Telegram 用户编号",
+      "newIdRequired": "请填 Telegram 用户编号（纯数字）",
+      "newUsername": "新的 Telegram 用户名（可不填）",
+      "impact": "更换不会马上生效：建一份已批准的换绑申请，24 小时后执行（执行时记安全事件、作废全部网页会话、清提现密码和白名单）；现在就冻结提现、通知原 Telegram 和邮箱，原 Telegram 的撤销转给 Amos 决定。解除马上生效：安全事件、作废全部网页会话、冻结提现。都会给告警邮箱发邮件。",
+      "unlinkImpact": "解除后这个客户没有 Telegram 关联：没绑邮箱的就没有登录方式，要重新关联才能用。",
+      "confirmRelink": "确认更换",
+      "confirmUnlink": "确认解除",
+      "relinkScheduled": "已安排更换：24 小时后执行，等待期内可以在\"找回申请\"里撤销"
+    }
   },
   "dashboard": {
     "failedTasks": "失败任务",
@@ -471,7 +556,10 @@
     "todayWithdraw": "今日出金（已上链）",
     "todo": "待办",
     "txCount": "共 {{count}} 笔",
-    "updatedAt": "更新于 {{time}}"
+    "updatedAt": "更新于 {{time}}",
+    "tgGate": "非 Telegram 打开被拦次数（近 7 天）",
+    "tgGateDetail": "iOS {{ios}} · 安卓 {{android}} · 其他 {{other}}",
+    "tgGateHint": "仅供参考：按显示次数计，可能被刷或少算（真实 IP 开启前）"
   },
   "depositStatus": {
     "confirming": "确认中",
@@ -569,7 +657,26 @@
     "quoteServiceUnavailable": "报价服务暂时连不上，没有变，请重试。",
     "quoteServiceRejected": "没有保存：{{detail}}",
     "quoteGateSuperOnly": "只有超管能改对外总开关。",
-    "quoteGateAmos": "没勾\"Amos 已同意打开\"，不能打开。"
+    "quoteGateAmos": "没勾\"Amos 已同意打开\"，不能打开。",
+    "signupAllLocked": "冻结和找回流程上线前不能对所有人开放开户（不能填 *），请填具体的 Telegram 用户编号。",
+    "firstCheckRequired": "这笔是首笔核实单，请先勾选\"已人工核实\"再通过",
+    "notWithdrawFrozen": "这个客户的提现没有被冻结",
+    "customerWithdrawFrozen": "客户已冻结提现，请先核对",
+    "withdrawNotHeld": "这笔提现不在暂停中",
+    "withdrawSentBefore": "这笔已经交过钱包提供方（可能已在付款），不能直接退回，请先在钱包提供方核对",
+    "proofNoteRequired": "要写证明核对记录",
+    "recoveryNotReady": "还在 48 小时反对期里，不能批准",
+    "recoveryNotPending": "只能处理待审核的申请",
+    "recoveryNotOpen": "这份申请已经结束了",
+    "recoveryNoRevokeRequest": "这份申请没有待决定的撤销请求",
+    "recoveryRevokePending": "原 TG 请求了撤销：请先视频核对，选维持或撤销",
+    "telegramTaken": "这个 Telegram 已经关联了别的客户",
+    "notTgAccount": "这个客户没有 Telegram 关联",
+    "recoveryOpen": "这个客户已经有一份进行中的找回申请，请先在\"找回申请\"里处理完",
+    "emergencyUnchanged": "应急开关已经是这个状态了，刷新看看",
+    "intakeUnchanged": "已经是这个状态了，刷新看看",
+    "templateLocked": "告警邮件模板不能在后台改",
+    "securityTemplateCannotDisable": "安全提醒模板不能停用"
   },
   "exposureStatus": {
     "auto_blocked": "自动禁开",
@@ -705,7 +812,9 @@
     "quoteKeys": "外部客户和 Key",
     "quoteUsage": "限额和用量",
     "quoteLicense": "授权登记和总开关",
-    "quoteSources": "报价源状态"
+    "quoteSources": "报价源状态",
+    "recoveries": "找回申请",
+    "emergency": "应急开关"
   },
   "menus": {
     "group": "分组",
@@ -831,7 +940,10 @@
     "quote_service_view": "查看报价服务（客户和 Key、用量、授权登记、报价源状态）",
     "quote_key_operate": "建外部客户、建 / 轮换 / 停用 Key",
     "quote_limit_edit": "改 Key 的限额、改默认限额",
-    "quote_license_edit": "报价源授权登记"
+    "quote_license_edit": "报价源授权登记",
+    "withdraw_unfreeze": "解除提现冻结",
+    "recovery_review": "找回申请审核（Amos 一人审核）",
+    "emergency_view": "查看应急开关（开关只限 Amos 的后台账号）"
   },
   "permModule": {
     "customer": "客户",
@@ -1254,7 +1366,9 @@
     "titleZh": "中文标题",
     "type": "类型",
     "updatedAt": "更新时间",
-    "variables": "可用变量（发送时替换）"
+    "variables": "可用变量（发送时替换）",
+    "locked": "告警邮件模板不能在后台改（防止后台账号被盗后删掉告警内容）",
+    "securityHint": "客户安全提醒：只能改文案，不能停用；原来文案里的变量（客户号、时间、设备、IP 等）一个都不能删；每次修改都会给告警邮箱发邮件。"
   },
   "theme": {
     "dark": "深色",
@@ -1411,7 +1525,40 @@
     "requery": "重新查询",
     "requeried": "已向 TopUP 重新查询",
     "refund": "退款",
-    "refundDisabled": "付款状态未知，要先查清才能退款"
+    "refundDisabled": "付款状态未知，要先查清才能退款",
+    "tg": {
+      "title": "TG 规则",
+      "rule": "TG·一律人工",
+      "firstCheck": "首笔核实",
+      "source": {
+        "web": "网页提交",
+        "bot": "机器人进入提交"
+      },
+      "manualNote": "TG 客户的提现不会自动通过，冷静期结束后都在这里人工审核。",
+      "firstCheckNote": "这是没绑邮箱的 TG 客户的第一笔提现：通过前要人工核实本人和资金来源。",
+      "firstCheckedDone": "首笔已人工核实。",
+      "firstCheckBox": "我已人工核实本人和资金来源（首笔）"
+    },
+    "safety": {
+      "title": "客户安全情况",
+      "accountFrozen": "账户已冻结",
+      "withdrawFrozen": "提现已冻结（{{source}}）",
+      "blocked": "客户已冻结提现，请先核对；冻结期间不能通过，冻结时在途的提现已取消退回（已审核待放款的暂停交出去）。",
+      "events": "最近 48 小时的安全事件",
+      "noEvents": "最近 48 小时没有安全事件",
+      "type": {
+        "password_change": "改了登录密码",
+        "password_reset": "重置了登录密码",
+        "email_change": "改了邮箱",
+        "freeze": "账户冻结",
+        "unfreeze": "账户解冻",
+        "pin_set": "设置了提现密码",
+        "pin_change": "改了提现密码",
+        "pin_reset": "重设了提现密码",
+        "kyc_first": "第一次提交 KYC"
+      }
+    },
+    "viewTx": "在区块浏览器查看"
   },
   "hotWallet": {
     "address": "热钱包地址",
@@ -1957,5 +2104,155 @@
     "switches24h": "24 小时切换次数",
     "deviations24h": "24 小时偏差次数",
     "srcRule": "规则：主源 10 秒没价切备源，恢复 30 秒后切回；两家相差 > 0.5% 时交易这个品种暂停开仓。生产里只用\"交易用途已授权\"的源成交。"
+  },
+  "recoveries": {
+    "title": "找回申请",
+    "sub": "人工换绑 Telegram、没邮箱人工重设提现密码。Amos 一人审核：批准要写证明核对记录并再输后台密码，批准后换绑等 24 小时、重设等 48 小时才执行。",
+    "statusFilter": "状态",
+    "empty": "没有找回申请",
+    "detail": "找回申请详情",
+    "no": "申请 #{{id}}",
+    "kindCol": "类型",
+    "statusCol": "状态",
+    "customer": "客户",
+    "currentTg": "当前 Telegram",
+    "kyc": "KYC",
+    "applicant": "申请人（新 Telegram）",
+    "createdAt": "提交时间",
+    "objectionEnds": "反对期到",
+    "executeAt": "执行时间",
+    "kind": {
+      "rebind": "人工换绑",
+      "pin_reset": "人工重设提现密码"
+    },
+    "status": {
+      "objection": "反对期中",
+      "proof": "人工核对中",
+      "approved": "已批准等执行",
+      "executed": "已执行",
+      "rejected": "已驳回",
+      "cancelled": "已撤销"
+    },
+    "dispute": "争议",
+    "disputedTag": "原 TG 点了不是我",
+    "pinOk": "已输对提现密码",
+    "disputeFrozen": "争议冻结提现",
+    "disputeRule": "争议路径：原 TG 点过\"不是我\"。",
+    "revokeRequested": "{{time}} 原 TG 请求撤销：换绑申请的撤销一律交你决定（不管有没有争议），批准和执行都暂停、提现冻结保留；请视频核对后选\"撤销\"或\"维持\"",
+    "revokeRequestedTag": "待决定撤销",
+    "proofNoteLine": "证明核对记录：{{note}}（{{by}} 批准）",
+    "closeLine": "结束：{{by}}，{{reason}}",
+    "events": "经过",
+    "action": {
+      "apply": "提交",
+      "object": "原 TG 点不是我",
+      "pin_ok": "输对提现密码",
+      "pin_wrong": "提现密码没输对",
+      "dispute_freeze": "争议冻结提现",
+      "proof": "进入证明阶段",
+      "approve": "批准",
+      "revoke_request": "原 TG 请求撤销",
+      "keep": "维持批准",
+      "cancel": "撤销",
+      "reject": "驳回",
+      "execute": "已执行",
+      "execute_failed": "没能执行",
+      "revoke_after_keep": "原 TG 再次撤销（已维持过，不暂停）"
+    },
+    "target": "客户：{{name}}（#{{id}}）",
+    "approve": "批准",
+    "confirmApprove": "确认批准",
+    "approveImpactRebind": "批准后 24 小时换绑到申请人的新 Telegram：提现密码、白名单清空，48 小时不能提现，全部网页会话作废。等待期内原 TG 可以撤销（争议路径转你决定）。",
+    "approveImpactPin": "批准后 48 小时生效：原提现密码作废、白名单清空，48 小时不能提现。等待期内本人可以撤销。",
+    "proofNote": "证明核对记录（来源地址 / 视频共享 App / P2P 等）",
+    "password": "你的后台登录密码",
+    "passwordHint": "批准、维持要再输一次自己的后台密码；输错和登录失败一起计数，到次数会锁定并退出登录。",
+    "passwordRequired": "请输入你的后台登录密码",
+    "reject": "驳回",
+    "confirmReject": "确认驳回",
+    "rejectImpact": "驳回后封掉申请人用过的 Telegram（长期），这个 Telegram 之后的找回申请不受理。",
+    "revoke": "撤销",
+    "confirmRevoke": "确认撤销",
+    "revokeImpact": "你本人撤销直接生效：申请结束，这份申请带来的提现冻结解除。",
+    "keep": "维持批准",
+    "confirmKeep": "确认维持",
+    "keepImpact": "维持后清掉撤销请求，到执行时间就换绑。请先视频核对原主。",
+    "keptTitle": "已维持过",
+    "kept": "{{time}} 你已经维持过一次：之后原 TG 再撤销只记入经过并发告警邮件，不再暂停批准和执行。",
+    "deposits": "最近的充值（核对来源）",
+    "depositsHint": "在区块浏览器里查付款地址：早于申请 30 天以上并早于最近一次安全事件、没有交易所标签、不是多人共用（近 90 天给超过 20 个地址转过账）、最近 30 天没有新的付款地址，才算合格来源地址（08 页第 0 节）。",
+    "intake": {
+      "open": "正常受理人工申请",
+      "paused": "暂停受理人工申请中",
+      "changed": "{{time}} 由 {{who}} 改",
+      "hint": "你不在时可以暂停：新的换绑、没邮箱重设提现密码申请会提示\"暂停中，请先申请冻结提现\"；已提交的留在队列里，已批准的照常执行，冻结入口照常可用。",
+      "notOwner": "只有 Amos 的后台账号能暂停或恢复受理。",
+      "ownerMissing": "服务器还没配 Amos 的后台账号编号（FX_ADMIN_OWNER_ID），谁都不能暂停或恢复受理。",
+      "pause": "暂停受理",
+      "resume": "恢复受理",
+      "askPause": "暂停受理人工申请？",
+      "askResume": "恢复受理人工申请？",
+      "impactPause": "暂停后新的换绑、没邮箱重设提现密码申请不受理；已提交的留在队列、不退回；已批准的照常走完执行等待期；冻结入口照常可用。会写审计、发告警邮件。",
+      "impactResume": "恢复后可以重新提交换绑、没邮箱重设提现密码申请。会写审计、发告警邮件。",
+      "confirmPause": "确认暂停",
+      "confirmResume": "确认恢复"
+    }
+  },
+  "emergency": {
+    "title": "应急开关",
+    "sub": "机器人被封、客户进不来时才打开（TB-34）。平时关。",
+    "state": "现在",
+    "on": "已打开 · 网页显示「用 Telegram 登录」",
+    "off": "关闭 · 客户只能从机器人进入",
+    "changedLine": "（{{time}} 由 {{who}} 改）",
+    "who": "谁能操作",
+    "whoText": "只有 Amos 的后台账号（配置里写死他的账号编号，不写用户名，不靠权限点）",
+    "fallback": "备用办法",
+    "fallbackText": "后台打不开时，Amos 在服务器终端运行",
+    "ownerMissing": "服务器还没配 Amos 的后台账号编号（FX_ADMIN_OWNER_ID），后台谁都不能开关；只能用服务器终端的备用办法。",
+    "notOwner": "你没有权限操作：只有 Amos 的后台账号能开关应急开关。",
+    "turnOn": "打开应急开关",
+    "turnOff": "关闭应急开关",
+    "askOn": "打开应急开关？",
+    "askOff": "关闭应急开关？",
+    "impactOn": "打开后网页登录页出现「用 Telegram 登录」，任何持有 Telegram 账号的客户都能从网页进入（算安全事件，24 小时不能提现）。只在机器人被封时打开。会写审计、发告警邮件。",
+    "impactOff": "关闭后网页上的「用 Telegram 登录」消失，用它登录的会话全部退出。会写审计、发告警邮件。",
+    "password": "再输一次你的后台密码",
+    "passwordRequired": "请输入后台密码",
+    "confirmOn": "确认打开",
+    "confirmOff": "确认关闭",
+    "doneOn": "已打开应急开关，已写审计、已发告警邮件",
+    "doneOff": "已关闭应急开关，已写审计、已发告警邮件",
+    "history": "开关记录（审计）",
+    "noHistory": "还没有记录。",
+    "serverTerminal": "服务器终端",
+    "actOn": "打开",
+    "actOff": "关闭",
+    "col": {
+      "time": "时间",
+      "who": "谁",
+      "action": "操作",
+      "reason": "原因"
+    }
+  },
+  "revokeLink": {
+    "title": "撤销找回申请",
+    "id": "申请编号",
+    "kind": "类型",
+    "customer": "客户",
+    "status": "状态",
+    "executeAt": "执行时间",
+    "impact": "撤销后这份申请马上结束、不会执行，申请带来的提现冻结解除，通知客户和申请人。这个链接只能撤销、只能用一次。",
+    "confirm": "撤销这份申请",
+    "invalid": "链接已经用过、过期（24 小时）或不对",
+    "serverHint": "还要撤销的话，在服务器上运行 sudo trading cancel-recovery <编号> \"原因\"，或登录后台在\"找回申请\"里撤销。",
+    "doneHint": "已写进申请的经过，并发了告警邮件。",
+    "result": {
+      "cancelled": "找回申请 #{{id}} 已撤销",
+      "not_open": "这份申请已经结束了（可能已经执行），链接不能再用；请登录后台或用服务器命令处理",
+      "invalid": "链接已经用过、过期或不对，没有撤销"
+    },
+    "executedNote": "注意：申请一旦执行（换绑已经生效、提现密码已经重设），这个链接就不能用了。执行以后要处理，请登录后台（例如重新安排更换 Telegram 关联、冻结提现），或在服务器上用 sudo trading 命令。",
+    "closed": "找回申请 #{{id}} 已经结束（{{status}}），这个链接不能用了"
   }
 }

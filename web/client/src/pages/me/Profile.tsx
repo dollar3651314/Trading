@@ -62,7 +62,7 @@ function Editor({ p, onSaved, onCancel }: { p: ProfileT; onSaved: (p: ProfileT) 
           {err}
         </div>
       )}
-      <div className="btn-row">
+      <div className="btn-row sticky-submit">
         <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={busy}>
           {t('common.cancel')}
         </button>
@@ -123,7 +123,7 @@ export default function Profile() {
                 </div>
                 <div>
                   <dt>{t('auth.email')}</dt>
-                  <dd className="break">{p.email}</dd>
+                  <dd className="break">{p.email ?? t('profile.noEmail')}</dd>
                 </div>
                 <div>
                   <dt>{t('profile.birthDate')}</dt>

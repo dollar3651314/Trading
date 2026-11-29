@@ -70,8 +70,9 @@ while read -r line; do envs+=(-e "$line"); done < <(grep -o 'FX_NGINX_[A-Z_]*=[^
 check "nginx -t 通过" docker run --rm -e APP_DOMAIN=app.check.invalid -e ADMIN_DOMAIN=ops.check.invalid -e WWW_DOMAIN=www.check.invalid -e QUOTE_DOMAIN=quote.check.invalid "${envs[@]}" \
   -v "$PWD/deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" -v "$tmp/templates:/etc/nginx/templates:ro" -v "$tmp/snippets:/etc/nginx/snippets:ro" \
   -v "$tmp/le:/etc/letsencrypt:ro" "$NGINX_IMAGE" nginx -t
-check "web.Dockerfile 给了 9 个限流阈值和不让收录开关（默认 true）" bash -c 'test "$1" -eq 20 && grep -q "^ENV FX_NGINX_NOINDEX=true$" deploy/web.Dockerfile' _ "${#envs[@]}"
+check "web.Dockerfile 给了 9 个限流阈值、不让收录开关（默认 true）、官网去机器人的两个保底值（默认不去）" bash -c 'test "$1" -eq 24 && grep -q "^ENV FX_NGINX_NOINDEX=true$" deploy/web.Dockerfile && grep -q "^ENV FX_NGINX_BOT_URL=none FX_NGINX_TG_ONLY=false$" deploy/web.Dockerfile' _ "${#envs[@]}"
 check "报价子域名不转发 /internal" grep -q 'location ~\* "^/+(%2f)\*internal" { return 404; }' deploy/nginx/site.conf.template
+check "申请冻结提现：提交（每秒 20、突发 40、连接 40）和验证码（每秒 10、突发 20、连接 20）各自一档，两个模板都有（4c 复审 🔴D1、#44 复审：网关地址共用时不能低到一个人就挡住所有人）" bash -c 'for f in deploy/nginx/site.conf.template deploy/nginx/gateway.conf.template; do grep -q "zone=tr_freeze:1m rate=20r/s;" "$f" && grep -q "zone=tr_captcha:1m rate=10r/s;" "$f" && grep -A2 -F "location = /api/public/withdraw-freeze {" "$f" | grep -q "limit_req zone=tr_freeze burst=40 nodelay;" && grep -A3 -F "location = /api/public/withdraw-freeze {" "$f" | grep -q "limit_conn tr_freeze_conn 40;" && grep -A2 -F "location = /api/public/withdraw-freeze/captcha {" "$f" | grep -q "limit_req zone=tr_captcha burst=20 nodelay;" && grep -A3 -F "location = /api/public/withdraw-freeze/captcha {" "$f" | grep -q "limit_conn tr_captcha_conn 20;" || exit 1; done'
 
 echo "== Nginx 路由（真的起 Nginx，报价服务用桩代替，按域名发请求）"
 # 桩：在 quote 网络别名 quote-internal:8090 上，回"quote-app:<路径>"，用来看请求到没到报价服务
@@ -136,7 +137,12 @@ cat > "$tmp/fakebin/docker" << 'FAKE'
 #!/usr/bin/env bash
 case "$1" in
   events) exit "${FAKE_EVENTS_RC:-1}" ;;
-  compose) case " $* " in *" ps "*) echo fake-mysql-id ;; *" exec "*) printf 'Uptime\t5\nmax_connections\t18\n' ;; esac; exit 0 ;;
+  # compose exec：FAKE_SQL_LOG 时把参数记下来（应急开关的 SQL）；查应急开关状态时回 FAKE_EM_STATE（默认 0 = 关）
+  compose) case " $* " in *" ps "*) echo fake-mysql-id ;; *" exec "*) [ -z "${FAKE_SQL_LOG:-}" ] || printf '%s\n' "$*" >> "$FAKE_SQL_LOG"
+      # 应急开关的写事务回 FAKE_EM_CHANGED（默认 1 = 真的改了）；cancel-recovery 的写事务回请求编号 7，查结果回 FAKE_CANCEL_RESULT（默认 CANCELLED）
+      case "$*" in *"SELECT COALESCE((SELECT turned_on"*) echo "${FAKE_EM_STATE:-0}" ;; *"START TRANSACTION; SET @cur"*) echo "${FAKE_EM_CHANGED:-1}" ;;
+        *"account_recovery_cancel_request (recovery_id"*) echo 7 ;; *"SELECT COALESCE(result"*) echo "${FAKE_CANCEL_RESULT-CANCELLED}" ;;
+        *START\ TRANSACTION*) ;; *) printf 'Uptime\t5\nmax_connections\t18\n' ;; esac ;; esac; exit 0 ;;
   # 轮流 / 独立模式的演练用：FAKE_TOPUP_RUNNING=1 时说 TopUP 的容器在跑；Trading 的容器一律"没在跑"
   ps) case " $* " in *project=topup*) [ -z "${FAKE_TOPUP_RUNNING:-}" ] || echo fake-topup-id ;; *project=trading*) [ -z "${FAKE_TRADING_RUNNING:-}" ] || echo fake-trading-id ;; esac; exit 0 ;;
   # 报价服务容器的健康状态（wait_healthy 用）：FAKE_QUOTE_HEALTHY=1 时 healthy
@@ -240,6 +246,7 @@ if gw; then
   check "8082 客户端上后台接口、端到端接口、actuator 404" bash -c '[ "$(greq 8082 /api/admin/me | head -1)" = 404 ] && [ "$(greq 8082 /api/e2e/code | head -1)" = 404 ] && [ "$(greq 8082 /actuator/health | head -1)" = 404 ]'
   check "8083 后台的健康检查带业务告警头、其他 /api/** 404、/ 跳到 /admin/（只写路径）" bash -c '[ "$(greq 8083 /api/wallet/x | head -1)" = 404 ] && docker exec "$1" curl -s -D - -o /dev/null http://127.0.0.1:8083/ | grep -qi "^location: /admin/"' _ "$net-gw"
   check "路径里有分号 400" bash -c '[ "$(docker exec "$1" curl -s -o /dev/null --path-as-is -w "%{http_code}" "http://127.0.0.1:8082/api/admin;x/me")" = 400 ]' _ "$net-gw"
+  check "一键登录落地页：参数里有分号也转给应用（不在 server 层 400），访问日志只记路径不记参数；别的路径参数里有分号照样 400" bash -c 'docker exec "$1" curl -s -o /dev/null "http://127.0.0.1:8082/api/tg/login?id=4242;x&hash=zz9zz" > /dev/null; c=$(docker exec "$1" curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8082/api/tg/login?id=4242;x&hash=zz9zz") && [ "$c" != 400 ] && sleep 0.3 && logs=$(docker logs "$1" 2>&1) && grep -q "GET /api/tg/login HTTP" <<< "$logs" && ! grep -q "zz9zz" <<< "$logs" && ! grep -q "id=4242" <<< "$logs" && [ "$(docker exec "$1" curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8082/api/x?a=1;b")" = 400 ] && [ "$(docker exec "$1" curl -s -o /dev/null --path-as-is -w "%{http_code}" "http://127.0.0.1:8082/api/tg/login;x")" = 400 ]' _ "$net-gw"
   check "8084 官网（FX_NGINX_NOINDEX=false）可以收录：/robots.txt 全部允许、不发 X-Robots-Tag" bash -c 'out=$(greq 8084 /robots.txt) && [ "$(sed -n 2p <<< "$out")" = "" ] && grep -q "Allow: /" <<< "$out"'
   for p in 8082 8083 8085; do
     check "$p 不收录（/robots.txt 全部禁止、带 X-Robots-Tag）" ghas "noindex, nofollow" "$p" /robots.txt
@@ -353,4 +360,59 @@ check "生产：生产模式的代码里没有 systemctl restart / stop docker�
   [ "$n" = "$t" ] && [ "$p" = 0 ]'
 check "邮件端口默认值：应用（生产 compose）和 trading 命令（resend_port）都是 2587，测试环境都是 587" bash -c 'grep -q "FX_MAIL_PORT: \${FX_MAIL_PORT:-2587}" deploy/kit/docker-compose.production.yml && grep -q "FX_MAIL_PORT: \${FX_MAIL_PORT:-587}" deploy/kit/docker-compose.yml && grep -q "^resend_port() { if prod; then echo 2587; else echo 587; fi; }" deploy/kit/trading && [ "$(jq -r ".services[\"trading-app\"].environment.FX_MAIL_PORT" "$1")" = 2587 ] && [ "$(jq -r ".services[\"trading-app\"].environment.FX_MAIL_PORT" "$2")" = 587 ]' _ "$tmp/prod-noport.json" "$tmp/test-noport.json"
 check "生产：不装 unattended-upgrades（会自动升级、重启 Docker）；清没有标签的镜像只清 Trading 自己的" bash -c 'p=$(awk "/^cmd_install_production\\(\\) \\{/{f=1} f&&/^}/{f=0} f" deploy/kit/trading | grep -vE "^[[:space:]]*#"); ! grep -q unattended-upgrades <<< "$p" && grep -q "docker image prune -f --filter \"label=org.opencontainers.image.source=https://github.com/dollar3651314/Trading\"" deploy/kit/trading && [ "$(grep -vE "^[[:space:]]*#" deploy/kit/trading | grep -c "docker image prune -f > /dev/null")" = 1 ]'
+# Telegram 机器人（TG 机器人第 1 批）：令牌只能 set-key（隐藏输入），用户名用 set 改（去掉 @、校验像机器人用户名）；compose 默认用户名测试 / 生产各一个，令牌默认空
+check "Telegram：令牌在 set-key 清单、不在 set 清单；用户名在 set 清单" bash -c 'grep -q "^KEY_ALLOWED=\".* FX_TG_BOT_TOKEN\"$" deploy/kit/trading && grep -q "^SET_ALLOWED=\".* FX_TG_BOT_USERNAME .*\"$" deploy/kit/trading && ! grep -q "^SET_ALLOWED=.*FX_TG_BOT_TOKEN" deploy/kit/trading'
+check "Telegram：set FX_TG_BOT_USERNAME 去掉 @ 保存；不像机器人用户名的拒绝、不改" bash -c ': > "$tmp/tr/.env"; echo IMAGE_TAG=0000000000000000000000000000000000000000 > "$tmp/tr/state/image.env"; echo TR_SHARE_WITH_TOPUP=true > "$tmp/tr/.env"; tr_run bash deploy/kit/trading set FX_TG_BOT_USERNAME @TradingAssistTestBot > /dev/null && grep -q "^FX_TG_BOT_USERNAME=TradingAssistTestBot$" "$tmp/tr/.env" && for v in TradingAssist abc "a b bot" "@@xbot"; do tr_run bash deploy/kit/trading set FX_TG_BOT_USERNAME "$v" > /dev/null 2>&1 && exit 1; done; grep -q "^FX_TG_BOT_USERNAME=TradingAssistTestBot$" "$tmp/tr/.env"'
+grep -v "^FX_TG_\|^FX_PHASE1_" "$tmp/.env" > "$tmp/.env-notg"
+docker compose --project-name trading --project-directory deploy/kit -f deploy/kit/docker-compose.yml -f deploy/kit/docker-compose.production.yml --env-file "$tmp/.env-notg" --env-file "$tmp/image.env" config --format json > "$tmp/prod-notg.json"
+docker compose --project-name trading --project-directory deploy/kit -f deploy/kit/docker-compose.yml --env-file "$tmp/.env-notg" --env-file "$tmp/image.env" config --format json > "$tmp/test-notg.json"
+check "Telegram：.env 没写时 compose 默认用户名 测试 TradingAssistTestBot、生产 TradingAssistBot，令牌空（= 机器人不启动）" bash -c '[ "$(jq -r ".services[\"trading-app\"].environment.FX_TG_BOT_USERNAME" "$1")" = TradingAssistBot ] && [ "$(jq -r ".services[\"trading-app\"].environment.FX_TG_BOT_USERNAME" "$2")" = TradingAssistTestBot ] && [ "$(jq -r ".services[\"trading-app\"].environment.FX_TG_BOT_TOKEN" "$1")" = "" ] && [ "$(jq -r ".services[\"trading-app\"].environment.FX_TG_BOT_TOKEN" "$2")" = "" ]' _ "$tmp/prod-notg.json" "$tmp/test-notg.json"
+check "trading-app 内存：set TR_MEM_APP / TR_META_APP 只认 数字+m" bash -c 'echo TR_SHARE_WITH_TOPUP=true > "$tmp/tr/.env"; tr_run bash deploy/kit/trading set TR_META_APP 120m > /dev/null && grep -q "^TR_META_APP=120m$" "$tmp/tr/.env" && for v in 120 120M abc 0m; do tr_run bash deploy/kit/trading set TR_MEM_APP "$v" > /dev/null 2>&1 && exit 1; done; ! grep -q "^TR_MEM_APP=" "$tmp/tr/.env"'
+check "trading-app 内存：生产拒绝 set TR_MEM_APP / TR_META_APP，什么都不改" bash -c 'prod_env; for k in TR_MEM_APP TR_META_APP; do o=$(tr_run bash deploy/kit/trading set $k 380m) && exit 1; grep -q "只能在测试环境" <<< "$o" || exit 1; done; ! grep -qE "^TR_(MEM|META)_APP=" "$tmp/tr/.env"'
+# TG 机器人第 2 批：一键登录落地页的访问日志不记参数（两个模板都是）；全站不带 Referer；网页地址、进入方式、只走 Telegram 的 set 校验；官网去机器人的默认值
+check "一键登录落地页 /api/tg/login：访问日志用不带参数的格式（\$uri），错误日志只留 emerg；全站 Referrer-Policy no-referrer" bash -c 'for f in deploy/nginx/site.conf.template deploy/nginx/gateway.conf.template; do awk "/location = \\/api\\/tg\\/login/{f=1} f&&/}/{exit} f" "$f" > "$tmp/loc"; grep -qE "access_log .*(main_noq|tr_gw_noq);" "$tmp/loc" && grep -q "error_log .* emerg;" "$tmp/loc" || exit 1; done; grep -q "log_format main_noq .*\$request_method \$uri \$server_protocol" deploy/nginx/nginx.conf && ! grep "log_format main_noq" deploy/nginx/nginx.conf | grep -q "\$request\b\|\$args\|\$request_uri" && grep -q "log_format tr_gw_noq .*\$request_method \$uri" deploy/nginx/gateway.conf.template && grep -q "^add_header Referrer-Policy no-referrer always;" deploy/nginx/security.inc'
+check "TG 第 2 批 set：FX_TG_WEB_URL 只认 https://域名、FX_TG_LOGIN_MODE 只认 login-url / link、FX_PHASE1_TELEGRAM_ONLY 只认 true / false" bash -c 'echo TR_SHARE_WITH_TOPUP=true > "$tmp/tr/.env"; tr_run bash deploy/kit/trading set FX_TG_WEB_URL https://app.example.test > /dev/null && grep -q "^FX_TG_WEB_URL=https://app.example.test$" "$tmp/tr/.env" && tr_run bash deploy/kit/trading set FX_TG_LOGIN_MODE link > /dev/null && tr_run bash deploy/kit/trading set FX_PHASE1_TELEGRAM_ONLY false > /dev/null && for kv in "FX_TG_WEB_URL http://app.example.test" "FX_TG_WEB_URL https://a.test/x?y" "FX_TG_LOGIN_MODE oidc" "FX_PHASE1_TELEGRAM_ONLY yes"; do set -- $kv; tr_run bash deploy/kit/trading set "$1" "$2" > /dev/null 2>&1 && exit 1; done; true'
+# 第 5 批应急开关（TB-34）的服务器备用办法：只认 on / off、原因必填；写开关记录和审计（原因只以十六进制进 SQL）、关的时候作废应急登录会话、发告警邮件；已经是这个状态就不写；Trading 停着时不改
+em_run() { : > "$tmp/em-sql"; env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_SQL_LOG="$tmp/em-sql" FAKE_CURL_ARGS="$tmp/curl-args" FAKE_TRADING_RUNNING=1 "$@" 2>&1; }
+export -f em_run
+check "后台不用登录的接口 /api/admin/public/（告警邮件撤销链接）单独一档低限额（每秒 2、突发 10、连接 10），两个模板都有（#46 审查）" bash -c 'for f in deploy/nginx/site.conf.template deploy/nginx/gateway.conf.template; do grep -q "zone=tr_admin_public:1m rate=2r/s;" "$f" && grep -A2 -F "location /api/admin/public/ {" "$f" | grep -q "limit_req zone=tr_admin_public burst=10 nodelay;" && grep -A3 -F "location /api/admin/public/ {" "$f" | grep -q "limit_conn tr_admin_public_conn 10;" || exit 1; done'
+check "应急开关备用办法：sudo trading set TR_TG_EMERGENCY_LOGIN on|off \"原因\" 写开关记录、审计（原因十六进制）、关时作废应急会话、发告警邮件；值不对、没原因、已经是这个状态、Trading 停着都不写" bash -c '
+  mail_env ""
+  em_run bash deploy/kit/trading set TR_TG_EMERGENCY_LOGIN maybe "x" > /dev/null && exit 1; [ -s "$tmp/em-sql" ] && exit 1
+  em_run bash deploy/kit/trading set TR_TG_EMERGENCY_LOGIN on " " < /dev/null > /dev/null && exit 1; [ -s "$tmp/em-sql" ] && exit 1
+  em_run bash deploy/kit/trading set TR_TG_EMERGENCY_LOGIN on "bot banned'"'"'); DROP TABLE x; --" > /dev/null || exit 1
+  grep -q "INSERT INTO trading.account_tg_emergency_log (turned_on, actor, actor_name, reason, created_at) SELECT 1, '"'"'server'"'"', '"'"'server:root'"'"', CONVERT(UNHEX('"'"'626f742062616e6e656427293b2044524f50205441424c4520783b202d2d'"'"') USING utf8mb4), UTC_TIMESTAMP(3) FROM DUAL WHERE @cur <> 1" "$tmp/em-sql" || exit 1
+  grep -q "SELECT turned_on INTO @cur FROM trading.account_tg_emergency_log ORDER BY id DESC LIMIT 1 FOR UPDATE" "$tmp/em-sql" || exit 1
+  grep -q "DROP TABLE" "$tmp/em-sql" && exit 1; grep -q "kind = '"'"'EMERGENCY'"'"'" "$tmp/em-sql" && exit 1
+  grep -q "'"'"'telegram.emergency_on'"'"'" "$tmp/em-sql" && grep -q "已发邮件：\[测试\] Trading 应急开关已打开" "$tmp/tr/logs/trading.log" || exit 1
+  em_run env FAKE_EM_STATE=1 bash deploy/kit/trading set TR_TG_EMERGENCY_LOGIN off "机器人恢复了" > /dev/null || exit 1
+  grep -q "UPDATE trading.account_session SET revoked_at = UTC_TIMESTAMP(3) WHERE @n = 1 AND kind = '"'"'EMERGENCY'"'"' AND revoked_at IS NULL" "$tmp/em-sql" && grep -q "'"'"'telegram.emergency_off'"'"'" "$tmp/em-sql" || exit 1
+  grep -q "已发邮件：\[测试\] Trading 应急开关已关闭" "$tmp/tr/logs/trading.log" || exit 1
+  em_run env FAKE_EM_STATE=1 bash deploy/kit/trading set TR_TG_EMERGENCY_LOGIN on "再开" > /dev/null || exit 1; grep -q "START TRANSACTION" "$tmp/em-sql" && exit 1
+  : > "$tmp/em-sql"; env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_SQL_LOG="$tmp/em-sql" bash deploy/kit/trading set TR_TG_EMERGENCY_LOGIN on "停着" > /dev/null 2>&1 && exit 1
+  [ -s "$tmp/em-sql" ] && exit 1; true'
+check "应急开关备用办法：写之前 FOR UPDATE 锁住最新一行再判断（#45 复审）；锁住后发现别人已经改了就不发告警邮件、不报成功" bash -c '
+  mail_env ""; out=$(em_run env FAKE_EM_CHANGED=0 bash deploy/kit/trading set TR_TG_EMERGENCY_LOGIN on "并发") || exit 1
+  grep -q "刚被别人改成了打开" <<< "$out" && ! grep -q "应急开关已打开" "$tmp/tr/logs/trading.log"'
+check "cancel-recovery：只认编号、原因必填；写撤销请求和审计（原因十六进制）、等应用处理的结果；Trading 停着不写" bash -c '
+  em_run bash deploy/kit/trading cancel-recovery abc "x" > /dev/null && exit 1; [ -s "$tmp/em-sql" ] && exit 1
+  em_run bash deploy/kit/trading cancel-recovery 12 " " < /dev/null > /dev/null && exit 1; [ -s "$tmp/em-sql" ] && exit 1
+  out=$(em_run env TR_CANCEL_WAIT_S=3 bash deploy/kit/trading cancel-recovery 12 "x'"'"'); DROP") || exit 1; grep -q "找回申请 #12 已撤销" <<< "$out" || exit 1
+  grep -q "INSERT INTO trading.account_recovery_cancel_request (recovery_id, requested_by, reason, created_at) VALUES (12, '"'"'server:root'"'"', CONVERT(UNHEX('"'"'7827293b2044524f50'"'"') USING utf8mb4)" "$tmp/em-sql" && grep -q "'"'"'recovery.cancel_request'"'"'" "$tmp/em-sql" && ! grep -q "DROP" "$tmp/em-sql" || exit 1
+  out=$(em_run env TR_CANCEL_WAIT_S=3 FAKE_CANCEL_RESULT=NOT_FOUND bash deploy/kit/trading cancel-recovery 13 "x") && exit 1; grep -q "没有找回申请 #13" <<< "$out" || exit 1
+  out=$(em_run env TR_CANCEL_WAIT_S=1 FAKE_CANCEL_RESULT= bash deploy/kit/trading cancel-recovery 14 "x") || exit 1; grep -q "已排队" <<< "$out" || exit 1
+  : > "$tmp/em-sql"; env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_SQL_LOG="$tmp/em-sql" bash deploy/kit/trading cancel-recovery 12 "停着" > /dev/null 2>&1 && exit 1
+  [ -s "$tmp/em-sql" ] && exit 1; true'
+check "status 的\"Amos 填的\"列出 set-key 清单里的每一项（验收反馈：以前漏了 FX_TG_LOGIN_BOT_TOKEN），只说是否、不显示值；登录机器人单独一行" bash -c '
+  printf "FX_TG_LOGIN_BOT_TOKEN=not_a_real_token_check_only\nFX_TG_LOGIN_BOT_USERNAME=TradingLoginTestBot\n" > "$tmp/tr/.env"
+  out=$(tr_run bash deploy/kit/trading status) || true
+  line=$(grep "Amos 填的" <<< "$out") || { echo "$out"; exit 1; }
+  for k in $(sed -n "s/^KEY_ALLOWED=\"\(.*\)\"$/\1/p" deploy/kit/trading); do grep -q "$k=" <<< "$line" || { echo "少了 $k：$line"; exit 1; }; done
+  grep -q "FX_TG_LOGIN_BOT_TOKEN=已填" <<< "$line" && grep -q "FX_TG_BOT_TOKEN=空" <<< "$line" && ! grep -q "not_a_real_token" <<< "$out" && grep -q "登录机器人（应急开关）：@TradingLoginTestBot，令牌已填" <<< "$out"'
+check "11/28 机器人会话有效期：set FX_BOT_SESSION_DAYS 只认 1～30；compose 默认 7、进网页方式默认 link" bash -c 'echo TR_SHARE_WITH_TOPUP=true > "$tmp/tr/.env"; tr_run bash deploy/kit/trading set FX_BOT_SESSION_DAYS 7 > /dev/null && grep -q "^FX_BOT_SESSION_DAYS=7$" "$tmp/tr/.env" || exit 1; for v in 0 31 abc 7d; do tr_run bash deploy/kit/trading set FX_BOT_SESSION_DAYS "$v" > /dev/null 2>&1 && exit 1; done; for f in "$1" "$2"; do [ "$(jq -r ".services[\"trading-app\"].environment.FX_BOT_SESSION_DAYS" "$f")" = 7 ] && [ "$(jq -r ".services[\"trading-app\"].environment.FX_TG_LOGIN_MODE" "$f")" = link ] || exit 1; done' _ "$tmp/prod-notg.json" "$tmp/test-notg.json"
+check "第 5 批 set：登录机器人用户名、Amos 的后台账号编号在 set 清单（编号只认正整数）；登录机器人令牌只在 set-key 清单；compose 传给 trading-app、默认空" bash -c 'grep -q "^KEY_ALLOWED=\".* FX_TG_LOGIN_BOT_TOKEN .*\"$" deploy/kit/trading && ! grep -q "^SET_ALLOWED=.*FX_TG_LOGIN_BOT_TOKEN" deploy/kit/trading && grep -q "^SET_ALLOWED=\".* FX_TG_LOGIN_BOT_USERNAME FX_ADMIN_OWNER_ID .*\"$" deploy/kit/trading \
+  && echo TR_SHARE_WITH_TOPUP=true > "$tmp/tr/.env" && tr_run bash deploy/kit/trading set FX_ADMIN_OWNER_ID 12 > /dev/null && grep -q "^FX_ADMIN_OWNER_ID=12$" "$tmp/tr/.env" && ! tr_run bash deploy/kit/trading set FX_ADMIN_OWNER_ID amos > /dev/null \
+  && tr_run bash deploy/kit/trading set FX_TG_LOGIN_BOT_USERNAME @TradingLoginBot > /dev/null && grep -q "^FX_TG_LOGIN_BOT_USERNAME=TradingLoginBot$" "$tmp/tr/.env" \
+  && for f in "$1" "$2"; do for k in FX_TG_LOGIN_BOT_TOKEN FX_TG_LOGIN_BOT_USERNAME FX_ADMIN_OWNER_ID; do [ "$(jq -r ".services[\"trading-app\"].environment.$k" "$f")" = "" ] || exit 1; done; done' _ "$tmp/prod-notg.json" "$tmp/test-notg.json"
+check "TG 第 2 批 compose：.env 没写时不只走 Telegram（默认关，Amos 验收时打开）、一次性链接（验收反馈方案 ② 改成默认）、网页地址空；官网机器人地址（测试 TradingAssistTestBot、生产 TradingAssistBot）" bash -c 'for f in "$1" "$2"; do [ "$(jq -r ".services[\"trading-app\"].environment.FX_PHASE1_TELEGRAM_ONLY" "$f")" = false ] && [ "$(jq -r ".services[\"trading-app\"].environment.FX_TG_LOGIN_MODE" "$f")" = link ] && [ "$(jq -r ".services[\"trading-app\"].environment.FX_TG_WEB_URL" "$f")" = "" ] && [ "$(jq -r ".services[\"trading-web\"].environment.FX_NGINX_TG_ONLY" "$f")" = false ] || exit 1; done; [ "$(jq -r ".services[\"trading-web\"].environment.FX_NGINX_BOT_URL" "$1")" = https://t.me/TradingAssistBot ] && [ "$(jq -r ".services[\"trading-web\"].environment.FX_NGINX_BOT_URL" "$2")" = https://t.me/TradingAssistTestBot ]' _ "$tmp/prod-notg.json" "$tmp/test-notg.json"
 exit $fail

@@ -200,6 +200,26 @@ class AdminSystemTest extends AdminTestSupport {
     }
   }
 
+  /** 第 4 批 4c 起冻结入口、找回和换绑都有了：后台可以把开户名单设成 *（开不开仍由 Amos 决定）；具体编号照旧规范化 */
+  @Test
+  void 开户名单_第4批起可以填星号_填具体编号照旧() throws Exception {
+    Admin s = superAdmin();
+    jdbc.update("UPDATE common_config SET value = '' WHERE config_key = ?", ConfigKey.TELEGRAM_SIGNUP_ALLOW_IDS.key);
+    config.refresh();
+    try {
+      assertThat(ConfigKey.SIGNUP_ALL_ALLOWED).as("第 4 批 4c 改成 true").isTrue();
+      MockHttpServletResponse all = call(put("/api/admin/configs/telegram.signup.allowIds"), s.cookie(), "{\"value\":\" * \",\"reason\":\"全开\"}");
+      assertThat(body(all).get("value").asString()).isEqualTo("*");
+      assertThat(config.text(ConfigKey.TELEGRAM_SIGNUP_ALLOW_IDS, "x")).isEqualTo("*");
+      MockHttpServletResponse ok = call(put("/api/admin/configs/telegram.signup.allowIds"), s.cookie(), "{\"value\":\"123456789, 42\",\"reason\":\"先给 Amos\"}");
+      assertThat(body(ok).get("value").asString()).isEqualTo("123456789,42");
+      assertThat(call(put("/api/admin/configs/telegram.signup.allowIds"), s.cookie(), "{\"value\":\"12a\",\"reason\":\"x\"}").getStatus()).isEqualTo(400);
+    } finally {
+      jdbc.update("UPDATE common_config SET value = '' WHERE config_key = ?", ConfigKey.TELEGRAM_SIGNUP_ALLOW_IDS.key);
+      config.refresh();
+    }
+  }
+
   @Test
   void 系统配置_按单位校验_确认数只能调高_改了各模块立即生效() throws Exception {
     Admin s = superAdmin();

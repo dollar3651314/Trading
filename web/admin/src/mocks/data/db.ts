@@ -753,6 +753,16 @@ export const systemConfigs: SystemConfig[] = [
   { key: hotWalletMinKey('ERC20', true), value: '0', unit: 'eth', group: 'hotWallet', updatedAt: null },
   { key: hotWalletMinKey('BSC', true), value: '0', unit: 'bnb', group: 'hotWallet', updatedAt: null },
   { key: hotWalletMinKey('TRC20', true), value: '0', unit: 'trx', group: 'hotWallet', updatedAt: null },
+  // Telegram 机器人（迁移 V35，TG 机器人第 1 批）：总开关；开户名单空 = 谁都不能开户，* = 不限（TB-13 先只给 Amos 用）
+  { key: 'telegram.enabled', value: 'true', unit: 'bool', group: 'telegram', updatedAt: null },
+  { key: 'telegram.signup.allowIds', value: '', unit: 'text', group: 'telegram', updatedAt: null },
+  // TG 客户提现（迁移 V37，TB-1 默认关）：第 4 批验收后由 Amos 打开
+  { key: 'telegram.withdraw.enabled', value: 'false', unit: 'bool', group: 'telegram', updatedAt: null },
+  // TG 每天提现额度（迁移 V38，第 4 批）：没邮箱 500 / 有邮箱 2,000，网页和机器人合并；上限 2,000
+  { key: 'telegram.withdraw.dailyLimit', value: '500', unit: 'usdt', group: 'telegram', updatedAt: null },
+  { key: 'telegram.withdraw.dailyLimitEmail', value: '2000', unit: 'usdt', group: 'telegram', updatedAt: null },
+  // 网页申请冻结提现：全平台 1 小时成功冻结超过这个数发告警（迁移 V40，第 4 批 4c）
+  { key: 'withdraw.freeze.platformAlertPerHour', value: '10', unit: 'count', group: 'withdraw', updatedAt: null },
 ];
 
 /** 热钱包余额（原型数据；地址是公开的测试地址，不是密钥）。下限在 systemConfigs 里 */

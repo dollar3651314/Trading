@@ -11,6 +11,10 @@ export const PERMISSIONS = [
   { code: 'customer:edit', module: 'customer', highRisk: true },
   { code: 'customer:freeze', module: 'customer', highRisk: true },
   { code: 'customer:adjust_balance', module: 'customer', highRisk: true },
+  // 第 4 批：人工解除提现冻结（重新输入管理员密码、告警邮件），默认只有超管
+  { code: 'withdraw:unfreeze', module: 'customer', highRisk: true },
+  // 第 4 批 4b：找回申请（Amos 一人审核），默认只有超管
+  { code: 'recovery:review', module: 'customer', highRisk: true },
 
   { code: 'kyc:view', module: 'kyc', highRisk: false },
   { code: 'kyc:review', module: 'kyc', highRisk: false },
@@ -70,6 +74,8 @@ export const PERMISSIONS = [
   { code: 'audit:view', module: 'system', highRisk: false },
   { code: 'config:view', module: 'system', highRisk: false },
   { code: 'config:edit', module: 'system', highRisk: true },
+  // 第 5 批：看"应急开关"页（TB-34），默认只有超管；能开关的只有 Amos 的后台账号（后端配置写死编号），不靠权限点
+  { code: 'emergency:view', module: 'system', highRisk: true },
 ] as const satisfies readonly PermissionDef[];
 
 export type PermissionCode = (typeof PERMISSIONS)[number]['code'];

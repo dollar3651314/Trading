@@ -5,6 +5,13 @@
  */
 import { ApiError } from '../api/errors';
 import type {
+  PinInput,
+  PinKeypad,
+  PinStatus,
+  MyRecovery,
+  FreezeCaptcha,
+  FreezeRequest,
+  MyFreeze,
   DepositAddress,
   DepositRecord,
   LedgerItem,
@@ -127,7 +134,7 @@ export function listWhitelist(): Promise<WhitelistAddress[]> {
   return respond(() => db.whitelist.map((w) => ({ ...w })), () => []);
 }
 
-export function addWhitelist(f: { network: Network; address: string; label: string }): Promise<WhitelistAddress> {
+export function addWhitelist(f: { network: Network; address: string; label: string; pin?: PinInput }): Promise<WhitelistAddress> {
   return mutate(() => {
     const errs = validateWhitelist(f, db.whitelist, 10);
     if (errs.form) throw new ApiError('whitelistFull');
@@ -208,4 +215,133 @@ export function cancelWithdraw(id: string): Promise<Withdrawal> {
     emit({ type: 'withdraw', status: 'cancelled', amount: w.amount });
     return { ...w };
   });
+}
+
+// ---------- 提现密码（原型：内存里的假实现；真实的规则在后端 WithdrawPins） ----------
+const pinState: { pin: string | null; failed: number; keypads: Map<string, number[]> } = { pin: null, failed: 0, keypads: new Map() };
+
+export function getPinStatus(): Promise<PinStatus> {
+  return respond(() => ({ set: pinState.pin !== null, lockedUntil: null, withdrawFrozen: false, hasEmail: true }));
+}
+
+export function getPinKeypad(): Promise<PinKeypad> {
+  return mutate(() => {
+    const d = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    for (let i = d.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [d[i], d[j]] = [d[j], d[i]];
+    }
+    const id = nextId('K');
+    pinState.keypads.set(id, d);
+    return { keypadId: id, digits: d };
+  });
+}
+
+function decode(p: PinInput): string {
+  const d = pinState.keypads.get(p.keypadId);
+  pinState.keypads.delete(p.keypadId);
+  if (!d) throw new ApiError('pinKeypadExpired');
+  return p.positions.map((i) => d[i]).join('');
+}
+
+export function setPin(pin: PinInput, confirm: PinInput): Promise<void> {
+  return mutate(() => {
+    const a = decode(pin);
+    if (a !== decode(confirm)) throw new ApiError('validationFailed', { confirm: ['validation.pinMismatch'] });
+    pinState.pin = a;
+  });
+}
+
+export function changePin(old: PinInput, pin: PinInput, confirm: PinInput): Promise<void> {
+  return mutate(() => {
+    if (decode(old) !== pinState.pin) throw new ApiError('pinWrong');
+    const a = decode(pin);
+    if (a !== decode(confirm)) throw new ApiError('validationFailed', { confirm: ['validation.pinMismatch'] });
+    pinState.pin = a;
+  });
+}
+
+export function sendPinResetCode(): Promise<{ cooldownSeconds: number }> {
+  return mutate(() => ({ cooldownSeconds: 60 }));
+}
+
+export function resetPin(_code: string, pin: PinInput, confirm: PinInput): Promise<void> {
+  return mutate(() => {
+    const a = decode(pin);
+    if (a !== decode(confirm)) throw new ApiError('validationFailed', { confirm: ['validation.pinMismatch'] });
+    pinState.pin = a;
+  });
+}
+
+// ---------- 找回申请（第 4 批 4b，原型：只在内存里） ----------
+const recoveries: MyRecovery[] = [];
+
+export function listMyRecoveries(): Promise<MyRecovery[]> {
+  return respond(() => recoveries.map((r) => ({ ...r })));
+}
+
+export function objectRecovery(id: number, pin: PinInput): Promise<void> {
+  return mutate(() => {
+    const r = recoveries.find((x) => x.id === id);
+    if (!r) throw new ApiError('notFound');
+    if (decode(pin) !== pinState.pin) {
+      r.disputeFrozen = true;
+      throw new ApiError('pinWrong');
+    }
+    r.disputePinOk = true;
+    r.disputeFrozen = false;
+  });
+}
+
+export function revokeRecovery(id: number): Promise<{ message: string }> {
+  return mutate(() => {
+    const r = recoveries.find((x) => x.id === id);
+    if (!r) throw new ApiError('notFound');
+    r.status = 'cancelled';
+    return { message: '已撤销这份申请。' };
+  });
+}
+
+export function requestPinReset(): Promise<{ id: number }> {
+  return mutate(() => {
+    if (recoveries.some((r) => ['objection', 'proof', 'approved'].includes(r.status))) throw new ApiError('recoveryOpen');
+    const id = recoveries.length + 1;
+    recoveries.unshift({ id, kind: 'pin_reset', status: 'proof', disputed: false, disputePinOk: false, disputeFrozen: false, objectionEndsAt: null, executeAt: null, revokeRequested: false, createdAt: new Date().toISOString() });
+    return { id };
+  });
+}
+
+// ---------- 申请冻结提现、自助解冻（第 4 批 4c，原型：内存里；验证码答案固定 AC34） ----------
+const freezes: MyFreeze[] = [];
+/** 1×1 的透明 PNG（原型不画字，答案固定 AC34） */
+const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+export function getFreezeCaptcha(): Promise<FreezeCaptcha> {
+  return respond(() => ({ id: 'proto', pngBase64: PNG_1X1, hard: false }));
+}
+
+export function requestWithdrawFreeze(req: FreezeRequest): Promise<{ message: string }> {
+  return mutate(() => {
+    if (req.captcha.trim().toUpperCase() !== 'AC34') throw new ApiError('captchaInvalid');
+    return { message: '已受理；信息正确的话会冻结提现并通知账户持有人。' };
+  });
+}
+
+export function listMyFreezes(): Promise<MyFreeze[]> {
+  return respond(() => freezes.map((f) => ({ ...f })));
+}
+
+export function requestSelfUnfreeze(pin: PinInput): Promise<{ releaseAt: string }> {
+  return mutate(() => {
+    const f = freezes.find((x) => x.source === 'bot_self');
+    if (!f) throw new ApiError('notSelfFrozen');
+    if (decode(pin) !== pinState.pin) throw new ApiError('pinWrong');
+    f.releaseAt ??= new Date(Date.now() + 24 * 3_600_000).toISOString();
+    return { releaseAt: f.releaseAt };
+  });
+}
+
+/** 原型面板 / 测试：设置自己的冻结 */
+export function protoSetFreezes(list: MyFreeze[]): void {
+  freezes.splice(0, freezes.length, ...list);
 }

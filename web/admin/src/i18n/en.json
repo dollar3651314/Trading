@@ -115,7 +115,10 @@
     "tooLong": "is too long",
     "tooManyDecimals": "has too many decimals (no more than the symbol's digits)",
     "unknownVariable": "uses a variable the template does not have",
-    "weak": "is too weak (at least 10 characters with letters and digits)"
+    "weak": "is too weak (at least 10 characters with letters and digits)",
+    "belowFloor": "Below the floor (TB-37: whitelist ≥ 24 h, cooling ≥ 2 h)",
+    "aboveCeiling": "Above the ceiling (TB-37: daily withdrawals ≤ 30,000 USDT)",
+    "missingVariable": "removes a variable from the current text (not allowed for security notices)"
   },
   "app": {
     "adminConsole": "Admin"
@@ -153,7 +156,8 @@
       "disable": "Disabled administrator",
       "enable": "Enabled administrator",
       "reset_password": "Reset administrator password",
-      "update": "Updated administrator"
+      "update": "Updated administrator",
+      "reauth": "Re-enter admin password"
     },
     "auth": {
       "login": "Signed in"
@@ -165,7 +169,10 @@
       "adjust_balance": "Adjusted balance",
       "edit": "Edit customer profile",
       "freeze": "Froze customer",
-      "unfreeze": "Unfroze customer"
+      "unfreeze": "Unfroze customer",
+      "withdraw_unfreeze": "Lift withdrawal freeze",
+      "telegram_relink": "Change Telegram link",
+      "telegram_unlink": "Remove Telegram link"
     },
     "holiday": {
       "create": "Added holiday",
@@ -224,7 +231,9 @@
       "emergency_cancel": "Emergency-cancelled withdrawal",
       "reject": "Rejected withdrawal",
       "auto_rule_update": "Change withdrawal auto-approval rules",
-      "requery": "Re-query payout status"
+      "requery": "Re-query payout status",
+      "release_held": "Resume a held withdrawal",
+      "cancel_held": "Cancel and refund a held withdrawal"
     },
     "payment": {
       "network_on": "Open deposit network",
@@ -241,6 +250,20 @@
       "license_save": "Save quote license",
       "gate_on": "Public switch ON",
       "gate_off": "Public switch OFF"
+    },
+    "recovery": {
+      "approve": "Approve recovery",
+      "reject": "Reject recovery",
+      "revoke": "Cancel recovery",
+      "keep": "Keep recovery (disputed cancel request)",
+      "intake_pause": "Pause manual applications",
+      "intake_resume": "Resume manual applications",
+      "revoke_link": "Cancel recovery via alert email link",
+      "cancel_request": "Cancel recovery via server command"
+    },
+    "telegram": {
+      "emergency_on": "Turn on emergency switch",
+      "emergency_off": "Turn off emergency switch"
     }
   },
   "auth": {
@@ -288,7 +311,8 @@
   "channel": {
     "email": "Email",
     "inbox": "Inbox",
-    "push": "Push"
+    "push": "Push",
+    "telegram": "Telegram"
   },
   "common": {
     "actions": "Actions",
@@ -327,6 +351,8 @@
   },
   "config": {
     "alertOff": "0 (no alert)",
+    "allowIdsHint": "Comma-separated Telegram user IDs; empty = nobody can sign up; * = anyone",
+    "boolHint": "Must be true (on) or false (off)",
     "editDesc": "{{key}} is {{value}}; the change applies immediately.",
     "editTitle": "Edit: {{name}}",
     "group": "Group",
@@ -350,6 +376,7 @@
     "notify": "Notifications",
     "payment": "Wallet provider balance alert",
     "security": "Security",
+    "telegram": "Telegram bot",
     "withdraw": "Withdrawals"
   },
   "configKey": {
@@ -369,6 +396,9 @@
     "login_lockThreshold": "Failed sign-ins before lock",
     "notify_marginCallThrottleMinutes": "Margin call throttle",
     "payment_balance_minUsdt": "Wallet provider available balance alert threshold (USDT)",
+    "telegram_enabled": "Telegram bot switch",
+    "telegram_signup_allowIds": "Telegram user IDs allowed to sign up",
+    "telegram_withdraw_enabled": "Telegram customer withdrawals (turn on after batch 4 acceptance)",
     "whitelist_effectiveHours": "Whitelist waiting period",
     "whitelist_maxAddresses": "Max whitelist addresses",
     "withdraw_coolingHours": "Cooling-off period",
@@ -379,7 +409,10 @@
     "withdraw_largeDelayHours": "Large withdrawal delay",
     "withdraw_largeThreshold": "Large withdrawal threshold",
     "withdraw_maxSingle": "Maximum per withdrawal",
-    "withdraw_minAmount": "Minimum withdrawal"
+    "withdraw_minAmount": "Minimum withdrawal",
+    "telegram_withdraw_dailyLimit": "Telegram daily withdrawal quota (no email)",
+    "telegram_withdraw_dailyLimitEmail": "Telegram daily withdrawal quota (with email)",
+    "withdraw_freeze_platformAlertPerHour": "Web withdrawal-freeze requests: alert when more than this many succeed within an hour"
   },
   "customerStatus": {
     "active": "Active",
@@ -447,7 +480,59 @@
     "title": "Customers",
     "unfreeze": "Unfreeze customer",
     "unfreezeImpact": "The customer can sign in, trade and withdraw again.",
-    "usedMargin": "Used margin"
+    "usedMargin": "Used margin",
+    "wdSafety": {
+      "title": "Withdrawal safety",
+      "pinSet": "PIN set",
+      "pinNotSet": "No PIN",
+      "pinLocked": "PIN locked until {{time}}",
+      "frozen": "Withdrawals frozen ({{source}})",
+      "source": {
+        "pin_locks": "PIN locked twice in 30 days",
+        "web_request": "Freeze requested on the web",
+        "bot_self": "Customer froze it in the bot",
+        "dispute": "Rebind dispute",
+        "recovery": "Rebind verification",
+        "admin": "Support action (Telegram link changed)"
+      },
+      "unfreeze": "Unfreeze withdrawals",
+      "frozenLine": "Source: {{source}}; frozen at: {{time}}",
+      "unfreezeImpact": "After unfreezing the customer can add addresses and withdraw again (still reviewed manually under TG rules). Verify the customer first.",
+      "confirmUnfreeze": "Unfreeze",
+      "password": "Your login password",
+      "passwordHint": "Re-enter your own admin login password to lift a withdrawal freeze. An alert email is sent afterwards.",
+      "passwordRequired": "Enter your login password",
+      "which": "Which source to lift",
+      "whichRequired": "Choose a source",
+      "all": "All sources",
+      "recoveryWarn": "Some freezes come from a recovery request (verification or dispute). Lifting them removes that request's protection; make sure the request is settled first."
+    },
+    "held": {
+      "title": "Withdrawals held by a freeze",
+      "note": "These approved withdrawals were held when the account was frozen. They do not resume on unfreeze; decide each one.",
+      "line": "{{amount}} USDT · {{chain}} · held at {{time}} ({{reason}})",
+      "sentBefore": "Already handed to the wallet provider; cannot refund directly",
+      "release": "Resume payout",
+      "cancel": "Cancel and refund",
+      "releaseImpact": "Removes the hold and hands it to the wallet provider (the provider's second manual review still applies).",
+      "cancelImpact": "Cancels the withdrawal and returns the amount to the customer's balance.",
+      "confirmRelease": "Resume",
+      "confirmCancel": "Cancel and refund",
+      "target": "Withdrawal {{id}}: {{amount}} USDT → {{address}}"
+    },
+    "tg": {
+      "relink": "Change Telegram link",
+      "unlink": "Remove link",
+      "superOnly": "Super admins only",
+      "newId": "New Telegram user ID",
+      "newIdRequired": "Enter a numeric Telegram user ID",
+      "newUsername": "New Telegram username (optional)",
+      "impact": "Changing does not take effect at once: an approved rebind request runs after 24 hours (then a security event signs out every web session and the PIN and whitelist are cleared). Withdrawals freeze now, the original Telegram and email are notified, and a cancel from the original Telegram goes to Amos. Removing takes effect at once: security event, all web sessions signed out, withdrawals frozen. Both email the alert recipients.",
+      "unlinkImpact": "After removing, the customer has no Telegram link; without an email they cannot sign in until relinked.",
+      "confirmRelink": "Change",
+      "confirmUnlink": "Remove",
+      "relinkScheduled": "Change scheduled: runs in 24 hours and can be cancelled under Recovery requests"
+    }
   },
   "dashboard": {
     "failedTasks": "Failed tasks",
@@ -471,7 +556,10 @@
     "todayWithdraw": "Withdrawals today (on-chain)",
     "todo": "To do",
     "txCount": "{{count}} transactions",
-    "updatedAt": "Updated {{time}}"
+    "updatedAt": "Updated {{time}}",
+    "tgGate": "Opened outside Telegram and blocked (last 7 days)",
+    "tgGateDetail": "iOS {{ios}} · Android {{android}} · Other {{other}}",
+    "tgGateHint": "For reference only: counts page views and may be inflated or undercounted (until real client IPs are enabled)"
   },
   "depositStatus": {
     "confirming": "Confirming",
@@ -569,7 +657,26 @@
     "quoteServiceUnavailable": "The quote service is unreachable; nothing changed. Please retry.",
     "quoteServiceRejected": "Not saved: {{detail}}",
     "quoteGateSuperOnly": "Only a super admin can change the public switch.",
-    "quoteGateAmos": "Tick \"Amos has approved\" to turn it on."
+    "quoteGateAmos": "Tick \"Amos has approved\" to turn it on.",
+    "signupAllLocked": "Sign-up cannot be opened to everyone (*) before the freeze and recovery flows go live. Enter specific Telegram user IDs.",
+    "firstCheckRequired": "This is a first-check withdrawal. Tick \"verified\" before approving",
+    "notWithdrawFrozen": "Withdrawals for this customer are not frozen",
+    "customerWithdrawFrozen": "Withdrawals for this customer are frozen. Check before approving",
+    "withdrawNotHeld": "This withdrawal is not on hold",
+    "withdrawSentBefore": "This withdrawal was already handed to the wallet provider (it may be paying out). Check with the provider before refunding",
+    "proofNoteRequired": "A verification note is required",
+    "recoveryNotReady": "Still in the 48-hour objection period",
+    "recoveryNotPending": "Only pending requests can be handled",
+    "recoveryNotOpen": "This request is already closed",
+    "recoveryNoRevokeRequest": "There is no pending cancellation request",
+    "recoveryRevokePending": "The original Telegram asked to cancel. Verify by video, then choose Keep or Cancel",
+    "telegramTaken": "That Telegram account is linked to another customer",
+    "notTgAccount": "This customer has no Telegram link",
+    "recoveryOpen": "This customer already has a recovery request in progress; settle it under Recovery requests first",
+    "emergencyUnchanged": "The emergency switch is already in that state; refresh the page",
+    "intakeUnchanged": "Already in that state; refresh the page",
+    "templateLocked": "Alert email templates cannot be edited in the admin console",
+    "securityTemplateCannotDisable": "Security notice templates cannot be disabled"
   },
   "exposureStatus": {
     "auto_blocked": "Auto-blocked",
@@ -705,7 +812,9 @@
     "quoteKeys": "Clients & keys",
     "quoteUsage": "Limits & usage",
     "quoteLicense": "Licenses & switch",
-    "quoteSources": "Quote sources"
+    "quoteSources": "Quote sources",
+    "recoveries": "Recovery requests",
+    "emergency": "Emergency switch"
   },
   "menus": {
     "group": "Group",
@@ -831,7 +940,10 @@
     "quote_service_view": "View quote service (clients, keys, usage, licenses, sources)",
     "quote_key_operate": "Create clients; create, rotate or disable keys",
     "quote_limit_edit": "Edit key limits and default limits",
-    "quote_license_edit": "Register quote licenses"
+    "quote_license_edit": "Register quote licenses",
+    "withdraw_unfreeze": "Lift withdrawal freezes",
+    "recovery_review": "Review recovery requests (Amos only)",
+    "emergency_view": "View the emergency switch (only Amos's account can operate it)"
   },
   "permModule": {
     "customer": "Customers",
@@ -1254,7 +1366,9 @@
     "titleZh": "Title (Chinese)",
     "type": "Type",
     "updatedAt": "Updated",
-    "variables": "Variables (filled in when sent)"
+    "variables": "Variables (filled in when sent)",
+    "locked": "Alert email templates cannot be edited in the admin console",
+    "securityHint": "Customer security notice: text edits only, cannot be disabled; every variable in the current text (customer ID, time, device, IP…) must stay; every edit sends an alert email."
   },
   "theme": {
     "dark": "Dark",
@@ -1411,7 +1525,40 @@
     "requery": "Re-query",
     "requeried": "Re-queried TopUP",
     "refund": "Refund",
-    "refundDisabled": "Payout status is unknown; check it before any refund"
+    "refundDisabled": "Payout status is unknown; check it before any refund",
+    "tg": {
+      "title": "TG rules",
+      "rule": "TG · manual",
+      "firstCheck": "First check",
+      "source": {
+        "web": "Submitted on web",
+        "bot": "Submitted via bot"
+      },
+      "manualNote": "TG withdrawals are never auto-approved; after the cooling period they are all reviewed here.",
+      "firstCheckNote": "First withdrawal of a TG customer without email: verify identity and source of funds before approving.",
+      "firstCheckedDone": "First withdrawal verified.",
+      "firstCheckBox": "I have verified identity and source of funds (first withdrawal)"
+    },
+    "safety": {
+      "title": "Customer safety",
+      "accountFrozen": "Account frozen",
+      "withdrawFrozen": "Withdrawals frozen ({{source}})",
+      "blocked": "Withdrawals for this customer are frozen. It cannot be approved while frozen; in-flight withdrawals were cancelled and refunded when the freeze happened (approved ones not yet sent are paused).",
+      "events": "Security events in the last 48 hours",
+      "noEvents": "No security events in the last 48 hours",
+      "type": {
+        "password_change": "Password changed",
+        "password_reset": "Password reset",
+        "email_change": "Email changed",
+        "freeze": "Account frozen",
+        "unfreeze": "Account unfrozen",
+        "pin_set": "Withdrawal PIN set",
+        "pin_change": "Withdrawal PIN changed",
+        "pin_reset": "Withdrawal PIN reset",
+        "kyc_first": "First KYC submission"
+      }
+    },
+    "viewTx": "View on explorer"
   },
   "hotWallet": {
     "address": "Hot wallet address",
@@ -1957,5 +2104,155 @@
     "switches24h": "Switches (24 h)",
     "deviations24h": "Deviations (24 h)",
     "srcRule": "Rules: switch to backup after 10 s without quotes, back after 30 s of recovery; opening paused when providers differ by > 0.5%. Production only trades on sources with a trading-use license."
+  },
+  "recoveries": {
+    "title": "Recovery requests",
+    "sub": "Manual Telegram rebinds and manual PIN resets for customers without email. Reviewed by Amos alone: approving needs a verification note and your admin password; rebinds run 24 hours and PIN resets 48 hours after approval.",
+    "statusFilter": "Status",
+    "empty": "No recovery requests",
+    "detail": "Recovery request details",
+    "no": "Request #{{id}}",
+    "kindCol": "Type",
+    "statusCol": "Status",
+    "customer": "Customer",
+    "currentTg": "Current Telegram",
+    "kyc": "KYC",
+    "applicant": "Applicant (new Telegram)",
+    "createdAt": "Submitted",
+    "objectionEnds": "Objection period ends",
+    "executeAt": "Runs at",
+    "kind": {
+      "rebind": "Telegram rebind",
+      "pin_reset": "Manual PIN reset"
+    },
+    "status": {
+      "objection": "Objection period",
+      "proof": "Manual review",
+      "approved": "Approved, waiting",
+      "executed": "Done",
+      "rejected": "Rejected",
+      "cancelled": "Cancelled"
+    },
+    "dispute": "Dispute",
+    "disputedTag": "Holder tapped Not me",
+    "pinOk": "PIN confirmed",
+    "disputeFrozen": "Withdrawals frozen (dispute)",
+    "disputeRule": "Disputed: the original Telegram tapped \"Not me\".",
+    "revokeRequested": "{{time}} the original Telegram asked to cancel. Cancellations of rebinds always go to you (dispute or not): approval and execution pause and the freeze stays. Verify by video, then choose Cancel or Keep",
+    "revokeRequestedTag": "Cancel requested",
+    "proofNoteLine": "Verification note: {{note}} (approved by {{by}})",
+    "closeLine": "Closed by {{by}}: {{reason}}",
+    "events": "History",
+    "action": {
+      "apply": "Submitted",
+      "object": "Holder tapped Not me",
+      "pin_ok": "PIN confirmed",
+      "pin_wrong": "Wrong PIN",
+      "dispute_freeze": "Withdrawals frozen (dispute)",
+      "proof": "Moved to verification",
+      "approve": "Approved",
+      "revoke_request": "Holder asked to cancel",
+      "keep": "Kept",
+      "cancel": "Cancelled",
+      "reject": "Rejected",
+      "execute": "Done",
+      "execute_failed": "Could not run",
+      "revoke_after_keep": "Holder cancelled again (already kept; no pause)"
+    },
+    "target": "Customer: {{name}} (#{{id}})",
+    "approve": "Approve",
+    "confirmApprove": "Approve",
+    "approveImpactRebind": "The account moves to the applicant's new Telegram 24 hours after approval: PIN and whitelist cleared, withdrawals paused 48 hours, all web sessions signed out. The original Telegram can cancel during the wait (disputed requests go to you).",
+    "approveImpactPin": "Takes effect 48 hours after approval: the old PIN stops working, the whitelist is cleared and withdrawals pause for 48 hours. The customer can cancel during the wait.",
+    "proofNote": "Verification note (source address / shared app screen / P2P, etc.)",
+    "password": "Your admin password",
+    "passwordHint": "Approving or keeping needs your own admin password. Wrong entries count with login failures and lock the account and sign you out at the limit.",
+    "passwordRequired": "Enter your admin password",
+    "reject": "Reject",
+    "confirmReject": "Reject",
+    "rejectImpact": "The applicant's Telegram account is banned (long term); later requests from it are refused.",
+    "revoke": "Cancel",
+    "confirmRevoke": "Cancel request",
+    "revokeImpact": "Your own cancellation takes effect immediately: the request closes and any freeze it caused is lifted.",
+    "keep": "Keep approval",
+    "confirmKeep": "Keep",
+    "keepImpact": "Clears the cancellation request; the rebind runs at its scheduled time. Verify the original holder by video first.",
+    "keptTitle": "Already kept",
+    "kept": "{{time}} you already kept this once: further cancellations by the original Telegram are only logged and alerted; they no longer pause approval or execution.",
+    "deposits": "Recent deposits (source check)",
+    "depositsHint": "Check the paying address on the explorer. A qualified source address is older than 30 days before the request and older than the last security event, has no exchange label, is not shared (sent to more than 20 addresses in 90 days), and no new paying address appeared in the last 30 days (page 08 section 0).",
+    "intake": {
+      "open": "Manual applications are open",
+      "paused": "Manual applications are paused",
+      "changed": "changed {{time}} by {{who}}",
+      "hint": "Pause while you are away: new rebind and PIN-reset requests are told to freeze withdrawals first; submitted ones stay in the queue, approved ones run as scheduled, and the freeze entry keeps working.",
+      "notOwner": "Only Amos's admin account can pause or resume intake.",
+      "ownerMissing": "Amos's admin account ID (FX_ADMIN_OWNER_ID) is not configured, so nobody can pause or resume intake.",
+      "pause": "Pause",
+      "resume": "Resume",
+      "askPause": "Pause manual applications?",
+      "askResume": "Resume manual applications?",
+      "impactPause": "New rebind and PIN-reset requests will not be accepted; submitted ones stay in the queue; approved ones run as scheduled; the freeze entry keeps working. This is audited and sends an alert email.",
+      "impactResume": "Rebind and PIN-reset requests can be submitted again. This is audited and sends an alert email.",
+      "confirmPause": "Pause",
+      "confirmResume": "Resume"
+    }
+  },
+  "emergency": {
+    "title": "Emergency switch",
+    "sub": "Turn on only when the bot is banned and customers cannot get in (TB-34). Off by default.",
+    "state": "Now",
+    "on": "On · the web shows \"Sign in with Telegram\"",
+    "off": "Off · customers can only enter through the bot",
+    "changedLine": "(changed {{time}} by {{who}})",
+    "who": "Who can operate",
+    "whoText": "Only Amos's admin account (its account ID is fixed in the server config — not a username, not a permission)",
+    "fallback": "Fallback",
+    "fallbackText": "If the admin console is unreachable, Amos runs on the server",
+    "ownerMissing": "Amos's admin account ID (FX_ADMIN_OWNER_ID) is not configured on the server, so nobody can operate the switch here; only the server fallback works.",
+    "notOwner": "You cannot operate this: only Amos's admin account can turn the emergency switch on or off.",
+    "turnOn": "Turn on",
+    "turnOff": "Turn off",
+    "askOn": "Turn on the emergency switch?",
+    "askOff": "Turn off the emergency switch?",
+    "impactOn": "The web sign-in page will show \"Sign in with Telegram\" and anyone with a Telegram account can sign in on the web (a security event with a 24-hour withdrawal hold). Turn it on only when the bot is banned. This is audited and sends an alert email.",
+    "impactOff": "\"Sign in with Telegram\" disappears from the web and all sessions signed in that way are ended. This is audited and sends an alert email.",
+    "password": "Re-enter your admin password",
+    "passwordRequired": "Enter your admin password",
+    "confirmOn": "Turn on",
+    "confirmOff": "Turn off",
+    "doneOn": "Emergency switch is on; audited and alert email sent",
+    "doneOff": "Emergency switch is off; audited and alert email sent",
+    "history": "Switch history (audit)",
+    "noHistory": "No records yet.",
+    "serverTerminal": "server terminal",
+    "actOn": "On",
+    "actOff": "Off",
+    "col": {
+      "time": "Time",
+      "who": "By",
+      "action": "Action",
+      "reason": "Reason"
+    }
+  },
+  "revokeLink": {
+    "title": "Cancel a recovery request",
+    "id": "Request",
+    "kind": "Type",
+    "customer": "Customer",
+    "status": "Status",
+    "executeAt": "Runs at",
+    "impact": "The request ends at once and will not run; freezes it caused are lifted and the customer and applicant are notified. This link can only cancel and works once.",
+    "confirm": "Cancel this request",
+    "invalid": "This link was already used, has expired (24 hours) or is invalid",
+    "serverHint": "To cancel anyway, run sudo trading cancel-recovery <id> \"reason\" on the server, or cancel it under Recovery requests in the admin console.",
+    "doneHint": "Recorded in the request history and an alert email was sent.",
+    "result": {
+      "cancelled": "Recovery request #{{id}} cancelled",
+      "not_open": "This request has already ended (it may have run); the link no longer works. Use the admin console or the server command",
+      "invalid": "The link was used, expired or invalid; nothing was cancelled"
+    },
+    "executedNote": "Note: once the request has run (the rebind or PIN reset has taken effect), this link no longer works. After that, use the admin console (for example re-arrange the Telegram link or freeze withdrawals) or the sudo trading commands on the server.",
+    "closed": "Recovery request #{{id}} has already ended ({{status}}); this link no longer works"
   }
 }

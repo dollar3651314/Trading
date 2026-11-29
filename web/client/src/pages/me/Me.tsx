@@ -50,11 +50,11 @@ export default function Me() {
         ) : (
           <>
             <div className="me-avatar" aria-hidden="true">
-              {(profile.data.lastName || profile.data.firstName).slice(0, 1).toUpperCase()}
+              {(profile.data.lastName || profile.data.firstName || 'T').slice(0, 1).toUpperCase()}
             </div>
             <div className="me-info">
               <b>{displayName(profile.data, i18n.language)}</b>
-              <span className="break">{profile.data.email}</span>
+              <span className="break">{profile.data.email ?? t('profile.noEmail')}</span>
               <small>
                 UID <span className="num">{profile.data.userId}</span>
               </small>
@@ -72,6 +72,9 @@ export default function Me() {
           <MenuItem to="/me/notifications" icon="bell" label={t('me.notifications')} extra={unread > 0 ? <span className="count-badge">{unread}</span> : undefined} />
           <MenuItem to="/me/notify-prefs" icon="bell" label={t('me.notifyPrefs')} />
           <MenuItem to="/me/password" icon="lock" label={t('me.changePassword')} />
+          <MenuItem to="/me/withdraw-pin" icon="lock" label={t('me.withdrawPin')} />
+          <MenuItem to="/me/recovery" icon="shield" label={t('me.recoveries')} />
+          <MenuItem to="/me/withdraw-freeze" icon="lock" label={t('me.withdrawFreeze')} />
           <li>
             <button type="button" className="menu-item" onClick={openOnboarding}>
               <Icon name="checkCircle" size={20} />

@@ -1,10 +1,14 @@
 package app.trading.admin.ops;
 
 import app.trading.account.api.CustomerAdminApi;
+import app.trading.account.api.RecoveryApi;
+import app.trading.admin.security.AdminAuthService;
 import app.trading.admin.security.AdminContext;
 import app.trading.admin.security.AdminNames;
 import app.trading.admin.security.Audit;
 import app.trading.common.config.ConfigKey;
+import app.trading.common.health.AlertProperties;
+import app.trading.notification.api.MailApi;
 import app.trading.common.config.SystemConfig;
 import app.trading.common.error.BizException;
 import app.trading.common.error.ValidationException;
@@ -32,9 +36,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class CustomerOps {
 
-  /** 字段和原型 CustomerSummary 一致 */
+  /** 字段和原型 CustomerSummary 一致；TG 机器人第 1 批：email 可空（纯 Telegram 客户），加 telegramId、telegramUsername（列表显示"TG @用户名"） */
   record Summary(long id, String name, String email, String nationality, String status, String kycStatus, String balance, int openPositions,
-      String registeredAt, String lastLoginAt) {}
+      String registeredAt, String lastLoginAt, String telegramId, String telegramUsername) {}
 
   record Kyc(String status, String docType, String docNumber, String reviewedAt, String rejectReason) {}
 
@@ -50,7 +54,25 @@ class CustomerOps {
   record Detail(long id, String name, String email, String nationality, String status, String kycStatus, String balance, int openPositions,
       String registeredAt, String lastLoginAt, String lastLoginIp, String lastLoginIpAt, String firstName, String middleName, String lastName,
       String birthDate, String frozenReason, Kyc kyc, Account account, List<PositionView> positions, List<LedgerView> ledger,
-      List<TradingOps.ClosedView> closedPositions) {}
+      List<TradingOps.ClosedView> closedPositions, String telegramId, String telegramUsername, WithdrawSafety withdrawSafety,
+      List<HeldView> heldWithdrawals) {}
+
+  /**
+   * 冻结时暂停的已审核待放款提现（第 4 批 4b 审查 🟡1：解除冻结后不自动继续，后台逐笔选"继续放款"或"取消并退回"）。
+   * id 是对外编号；sentBefore：交过钱包提供方（可能已在付款），不能直接取消退回
+   */
+  record HeldView(String id, String amount, String chain, String address, String heldAt, String reason, boolean sentBefore) {}
+
+  /**
+   * 提现安全（TG 机器人第 4 批）：提现密码设了没有、锁到什么时候、提现有没有被冻结（来源：PIN_LOCKS 30 天锁 2 次 / WEB_REQUEST / BOT_SELF / DISPUTE / RECOVERY）
+   */
+  record WithdrawSafety(boolean pinSet, String pinLockedUntil, boolean withdrawFrozen, String frozenSource, String frozenAt, List<FreezeView> freezes) {}
+
+  /** 4b 审查 🔴R2：每个来源一条（来源小写、原因、时间） */
+  record FreezeView(String source, String reason, String at) {}
+
+  /** 能在后台单独解除的冻结来源（小写），空 = 全部 */
+  static final java.util.Set<String> SOURCES = java.util.Set.of("pin_locks", "web_request", "bot_self", "dispute", "recovery", "admin");
 
   /** 客户详情里最近的已平仓记录条数（部分平仓拆出来的记录标出原持仓编号） */
   static final int RECENT_CLOSED = 20;
@@ -72,9 +94,25 @@ class CustomerOps {
   private final AdjustMapper adjusts;
   private final Audit audit;
   private final Clock clock;
+  private final app.trading.account.api.WithdrawPinApi pins;
+  private final AdminAuthService auth;
+  private final app.trading.account.api.RecoveryApi recovery;
+  private final app.trading.wallet.api.WithdrawAdminApi withdraws;
+  private final MailApi mail;
+  private final AlertProperties alerts;
+  private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(CustomerOps.class);
+  /** 解除提现冻结时发给告警邮箱的邮件模板（迁移 V38） */
+  static final String UNFREEZE_MAIL = "OPS_WITHDRAW_UNFREEZE";
 
   CustomerOps(CustomerAdminApi customers, TradingAdminApi trading, LedgerApi ledger, FundsApi funds, SystemConfig config, AdminNames names,
-      AdjustMapper adjusts, Audit audit, Clock clock) {
+      AdjustMapper adjusts, Audit audit, Clock clock, app.trading.account.api.WithdrawPinApi pins, AdminAuthService auth, MailApi mail,
+      AlertProperties alerts, app.trading.wallet.api.WithdrawAdminApi withdraws, app.trading.account.api.RecoveryApi recovery) {
+    this.recovery = recovery;
+    this.withdraws = withdraws;
+    this.pins = pins;
+    this.auth = auth;
+    this.mail = mail;
+    this.alerts = alerts;
     this.customers = customers;
     this.trading = trading;
     this.ledger = ledger;
@@ -100,7 +138,12 @@ class CustomerOps {
 
   Summary summary(CustomerAdminApi.Customer c, BigDecimal balance, Integer positions) {
     return new Summary(c.id(), c.name(), c.email(), c.nationality(), apiStatus(c.status()), apiStatus(c.kycStatus()), Ops.money(balance == null ? BigDecimal.ZERO : balance),
-        positions == null ? 0 : positions, Ops.time(c.registeredAt()), Ops.time(c.lastLoginAt()));
+        positions == null ? 0 : positions, Ops.time(c.registeredAt()), Ops.time(c.lastLoginAt()), tgId(c), c.telegramUsername());
+  }
+
+  /** TG 用户编号按字符串给前端（超过 JS 安全整数也不丢精度） */
+  static String tgId(CustomerAdminApi.Customer c) {
+    return c.telegramId() == null ? null : String.valueOf(c.telegramId());
   }
 
   @Transactional(readOnly = true)
@@ -139,7 +182,119 @@ class CustomerOps {
     LocalDate birth = d.birthDate();
     return new Detail(c.id(), c.name(), c.email(), c.nationality(), apiStatus(c.status()), apiStatus(c.kycStatus()), Ops.money(m.balance()), positions.size(),
         Ops.time(c.registeredAt()), Ops.time(c.lastLoginAt()), d.lastLoginIp(), Ops.time(d.lastLoginIpAt()), d.firstName(), d.middleName(), d.lastName(),
-        birth == null ? null : birth.toString(), d.frozenReason(), kyc, account, positions, lines, closed);
+        birth == null ? null : birth.toString(), d.frozenReason(), kyc, account, positions, lines, closed, tgId(c), c.telegramUsername(), safety(c.id()),
+        withdraws.held(id).stream().map(h -> new HeldView(String.valueOf(h.publicNo()), Ops.money(h.amount()), h.network(), h.address(), Ops.time(h.heldAt()),
+            h.reason(), h.sentBefore())).toList());
+  }
+
+  private WithdrawSafety safety(long userId) {
+    var s = pins.status(userId);
+    return new WithdrawSafety(s.set(), Ops.time(s.lockedUntil()), s.withdrawFrozen(), s.frozenSource() == null ? null : s.frozenSource().toLowerCase(),
+        Ops.time(s.frozenAt()), s.freezes().stream().map(f -> new FreezeView(f.source().toLowerCase(), f.reason(), Ops.time(f.at()))).toList());
+  }
+
+  /**
+   * 人工解冻提现（第 4 批：冻结提现只能人工解冻）。高危：先核对管理员自己的登录密码（不对 {@code CURRENT_PASSWORD_WRONG}），原因必填、写审计，
+   * 解除以后给告警邮箱（{@code FX_ALERT_EMAILS}）发邮件 {@value #UNFREEZE_MAIL}（收件人为空只记日志，写邮件任务失败不影响解除）。没冻结时报 NOT_FROZEN。
+   * 4b 审查 🔴R2：source 为空解除全部来源；给了来源（小写）只解除那一个，别的来源照旧冻结。注意：解除 RECOVERY / DISPUTE 会让进行中的找回申请失去冻结保护，
+   * 后台页面要明确选择
+   */
+  @Transactional
+  void unfreezeWithdraw(AdminContext actor, long id, String reason, String password, String source) {
+    String r = Audit.requireReason(reason);
+    String src = source == null || source.isBlank() || "all".equalsIgnoreCase(source) ? null : source.strip().toLowerCase();
+    if (src != null && !SOURCES.contains(src)) throw new ValidationException(List.of(new ValidationException.Field("source", "invalid")));
+    auth.requirePassword(actor, password);
+    String[] was = new String[1];
+    audit.run("customer.withdraw_unfreeze", String.valueOf(id), true, r, () -> {
+      customers.customer(id).orElseThrow(() -> new BizException("NOT_FOUND", "客户不存在"));
+      List<String> before = pins.status(id).freezes().stream().map(f -> f.source().toLowerCase()).toList();
+      List<String> removed = pins.unfreezeWithdraw(id, src == null ? null : src.toUpperCase());
+      if (removed.isEmpty()) throw new BizException("NOT_FROZEN", src == null ? "这个客户的提现没有被冻结" : "这个客户没有这个来源的提现冻结");
+      was[0] = String.join(",", removed);
+      List<String> after = before.stream().filter(x -> !removed.contains(x.toUpperCase())).toList();
+      return Audit.Change.of(null, Map.of("withdrawFrozen", String.join(",", before)), Map.of("withdrawFrozen", after.isEmpty() ? "no" : String.join(",", after)));
+    });
+    String who = names.of(List.of(actor.adminId())).getOrDefault(actor.adminId(), actor.username());
+    Map<String, String> p = Map.of("customerId", String.valueOf(id), "source", was[0], "admin", who, "reason", r, "at",
+        now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toInstant(java.time.ZoneOffset.UTC).toString());
+    List<String> to = alerts.recipients();
+    if (to.isEmpty()) log.warn("没有配置告警邮箱（FX_ALERT_EMAILS），客户 {} 解除提现冻结只记了日志（操作人 {}）", id, who);
+    for (String email : to) {
+      try {
+        mail.send(email, UNFREEZE_MAIL, p);
+      } catch (RuntimeException e) {
+        log.error("解除提现冻结的告警邮件写入发送任务失败", e);
+      }
+    }
+  }
+
+  /** 告警邮件模板：后台解除 / 更换 Telegram 关联（迁移 V40） */
+  static final String TG_LINK_MAIL = "OPS_TELEGRAM_LINK";
+
+  private RecoveryApi.RevokeLines revokeLines(long recoveryId) {
+    try {
+      return recovery.revokeLines(recoveryId);
+    } catch (RuntimeException e) {
+      log.error("找回申请 #{} 的撤销链接没做成，告警邮件里只放服务器命令", recoveryId, e);
+      return new RecoveryApi.RevokeLines("在服务器上运行：sudo trading cancel-recovery " + recoveryId + " \"原因\"", "On the server run: sudo trading cancel-recovery " + recoveryId);
+    }
+  }
+
+  /**
+   * 后台"解除关联 / 更换 Telegram 关联"（第 4 批 4c，需求文档 08 页第 5 节）：<b>只有超管</b>（不看权限点）、再输自己的后台密码、原因必填、写审计、
+   * 发告警邮件。解除马上生效（安全事件、冻结提现 ADMIN）；更换（4c 审查 🟡）建一份已批准的换绑申请、冻结提现，24 小时后执行，
+   * 原 TG 的撤销按 4b 规则转 Amos（{@link app.trading.account.api.RecoveryApi#adminChangeTelegram}）。newTelegramId 为空是解除关联
+   */
+  @Transactional
+  void changeTelegram(AdminContext actor, long id, String newTelegramId, String newUsername, String reason, String password) {
+    if (!actor.superAdmin()) throw new BizException("FORBIDDEN", "只有超级管理员可以解除或更换 Telegram 关联");
+    String r = Audit.requireReason(reason);
+    Long tg = null;
+    if (newTelegramId != null && !newTelegramId.isBlank()) {
+      if (!newTelegramId.strip().matches("\\d{1,19}")) throw new ValidationException(List.of(new ValidationException.Field("telegramId", "invalid")));
+      tg = Long.valueOf(newTelegramId.strip());
+    }
+    String uname = newUsername == null || newUsername.isBlank() ? null : newUsername.strip().replaceFirst("^@", "");
+    if (uname != null && !uname.matches("[A-Za-z0-9_]{3,32}")) throw new ValidationException(List.of(new ValidationException.Field("username", "invalid")));
+    auth.requirePassword(actor, password);
+    Long newTg = tg;
+    Long[] old = new Long[1];
+    app.trading.account.api.RecoveryApi.TelegramChange[] res = new app.trading.account.api.RecoveryApi.TelegramChange[1];
+    String action = newTg == null ? "customer.telegram_unlink" : "customer.telegram_relink";
+    audit.run(action, String.valueOf(id), true, r, () -> {
+      customers.customer(id).orElseThrow(() -> new BizException("NOT_FOUND", "客户不存在"));
+      res[0] = recovery.adminChangeTelegram(id, newTg, uname, actor.adminId(), r);
+      old[0] = res[0].oldTelegramId();
+      Map<String, Object> after = new java.util.LinkedHashMap<>();
+      after.put("telegramId", newTg == null ? "" : String.valueOf(newTg));
+      if (res[0].recoveryId() != null) {
+        after.put("recoveryId", res[0].recoveryId());
+        after.put("executeAt", Ops.time(res[0].executeAt()));
+      }
+      return Audit.Change.of(null, Map.of("telegramId", old[0] == null ? "" : String.valueOf(old[0])), after);
+    });
+    String who = names.of(List.of(actor.adminId())).getOrDefault(actor.adminId(), actor.username());
+    String zh = newTg == null ? "解除" : "安排更换（找回申请 #" + res[0].recoveryId() + "，" + Ops.time(res[0].executeAt()) + " 执行，等待期内可在\"找回申请\"里撤销）";
+    String en = newTg == null ? "removed" : "scheduled to change (recovery #" + res[0].recoveryId() + ", runs at " + Ops.time(res[0].executeAt()) + ")";
+    // 第 6 批 TB-37 ②：更换时告警邮件带撤销入口（一次性链接 + 服务器命令）；解除马上生效，没有可撤销的申请
+    RecoveryApi.RevokeLines lines = res[0].recoveryId() == null
+        ? new RecoveryApi.RevokeLines("（解除关联马上生效，没有可撤销的申请；要恢复请在后台重新安排更换关联）", "(Unlinking takes effect at once; there is nothing to cancel.)")
+        : revokeLines(res[0].recoveryId());
+    Map<String, String> p = new java.util.HashMap<>(Map.of("customerId", String.valueOf(id), "actionZh", zh, "actionEn", en,
+        "oldTg", old[0] == null ? "—" : String.valueOf(old[0]), "newTg", newTg == null ? "—" : String.valueOf(newTg), "admin", who, "reason", r, "at",
+        now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toInstant(java.time.ZoneOffset.UTC).toString()));
+    p.put("revokeLine", lines.zh());
+    p.put("revokeLineEn", lines.en());
+    List<String> to = alerts.recipients();
+    if (to.isEmpty()) log.warn("没有配置告警邮箱（FX_ALERT_EMAILS），客户 {} 的 Telegram 关联变更只记了日志（操作人 {}）", id, who);
+    for (String email : to) {
+      try {
+        mail.send(email, TG_LINK_MAIL, p);
+      } catch (RuntimeException e) {
+        log.error("Telegram 关联变更的告警邮件写入发送任务失败", e);
+      }
+    }
   }
 
   /**

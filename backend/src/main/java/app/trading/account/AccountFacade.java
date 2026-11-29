@@ -38,7 +38,7 @@ class AccountFacade implements AccountApi {
   }
 
   @Override
-  public String email(long userId) {
+  public Optional<String> email(long userId) {
     return auth.email(userId);
   }
 
@@ -50,6 +50,11 @@ class AccountFacade implements AccountApi {
   @Override
   public Optional<SecurityEvent> lastSecurityEventSince(long userId, LocalDateTime since) {
     return auth.lastSecurityEventSince(userId, since);
+  }
+
+  @Override
+  public java.util.List<SecurityEvent> securityEventsSince(long userId, LocalDateTime since) {
+    return auth.securityEventsSince(userId, since);
   }
 
   @Override

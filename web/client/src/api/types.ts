@@ -7,11 +7,36 @@
 export type Lang = 'zh-CN' | 'en';
 
 // ---------- 账户与认证 ----------
+/** 登录方式（GET /api/auth/options，TG 机器人第 2 批）：第一阶段只走 Telegram 时不显示注册、邮箱登录、忘记密码 */
+export interface AuthOptions {
+  telegramOnly: boolean;
+  /** 机器人用户名（不带 @）；没配置时为空 */
+  botUsername: string | null;
+  loginMode: 'login-url' | 'link';
+  /** 第 5 批应急开关（TB-34）：开着、登录机器人配好时为 true，登录页显示「用 Telegram 登录」 */
+  emergencyLogin?: boolean;
+  /** 只管登录的机器人用户名（应急开关开着时才有） */
+  loginBotUsername?: string | null;
+}
+
+/** Telegram 登录小部件给的身份（原样交给后端验签，字段不能增减） */
+export type TelegramWidgetUser = Record<string, string | number>;
+
+/** 从机器人进入网页没有成功的原因（后端 TelegramWebLogin.Outcome，提示页 /tg?r=… 按它显示文案） */
+/** security（第 4 批）：刚出了安全事件（设置 / 修改提现密码、第一次提交 KYC 等），网页会话已全部作废 */
+/** continue（11/28）：从机器人的普通按钮进来、这个浏览器里没有有效会话（第一次、7 天没用、退出过）——回机器人点最新一条里的「进入交易 ›」 */
+export type TgLoginReason = 'refused' | 'invalid' | 'expired' | 'used' | 'no_account' | 'frozen' | 'reauth' | 'disabled' | 'security' | 'continue';
+
 export interface Session {
   /** 只有原型（mock 模式）有；真实环境的令牌在 HttpOnly Cookie 里，前端拿不到 */
   token?: string;
   userId: string;
-  email: string;
+  /** 机器人开户的客户（纯 Telegram，TG 机器人第 1 批）没有邮箱 */
+  email: string | null;
+  /** 有 TG 账户的客户的 Telegram 用户名（可能为空） */
+  telegramUsername?: string | null;
+  /** 验收反馈 A：这次是从 Telegram 机器人进来的（后端会话种类 BOT）：不显示"添加到主屏幕"引导 */
+  fromTelegram?: boolean;
 }
 
 export type EmailCodePurpose = 'register' | 'resetPassword';
@@ -29,7 +54,8 @@ export interface RegisterRequest {
 
 export interface Profile {
   userId: string;
-  email: string;
+  /** 纯 Telegram 客户没有邮箱；姓名、生日、国籍在第一次保存前也是空的（接口返回 null，这里换成空字符串） */
+  email: string | null;
   firstName: string;
   middleName: string;
   lastName: string;
@@ -51,6 +77,8 @@ export interface KycInfo {
   reviewedAt?: string;
   /** 被驳回时的原因（后台审核员填写，中英文由后端按语言返回） */
   rejectReason?: string;
+  /** 第 4 批：这次提交是安全事件（TG 客户第一次提交），网页会话已全部作废，要回机器人重新授权 */
+  relogin?: boolean;
 }
 
 export interface KycSubmit {
@@ -351,11 +379,47 @@ export interface WithdrawInfo {
   coolingHours: number;
   fees: Record<Network, string>;
   maxWhitelist: number;
+  /** TG 客户（第 4 批）：按 TG 规则——每天额度（网页和机器人合并）、要提现密码、什么时候以后才能提；不是 TG 客户时没有这一项 */
+  tg?: WithdrawTgInfo;
+}
+
+export interface WithdrawTgInfo {
+  dailyLimit: string;
+  hasEmail: boolean;
+  pinSet: boolean;
+  /** 提现密码锁到什么时候（ISO UTC），没锁时为空 */
+  pinLockedUntil: string | null;
+  withdrawFrozen: boolean;
+  /** 最早能提现的时间（开户满 24 小时、安全变更后 24 小时、重设提现密码后 48 小时），现在能提时为空 */
+  holdUntil: string | null;
+  /** 后台的 TG 提现总开关（第 4 批验收后由 Amos 打开）；关着时不能加白名单、提现 */
+  enabled: boolean;
+}
+
+/** 一次提现密码输入（第 4 批）：服务器发的随机键盘编号 + 按了第几个键（不是数字本身） */
+export interface PinInput {
+  keypadId: string;
+  positions: number[];
+}
+
+/** 服务器发的随机键盘：10 个键上的数字（顺序每次不同），只能用一次、5 分钟有效 */
+export interface PinKeypad {
+  keypadId: string;
+  digits: number[];
+}
+
+export interface PinStatus {
+  set: boolean;
+  lockedUntil: string | null;
+  withdrawFrozen: boolean;
+  hasEmail: boolean;
 }
 
 export interface WithdrawRequest {
   whitelistId: string;
   amount: string;
+  /** TG 客户要输提现密码 */
+  pin?: PinInput;
 }
 
 // ---------- 通知 ----------
@@ -380,3 +444,46 @@ export type ServerEvent =
   | { type: 'withdraw'; status: WithdrawStatus; amount: string }
   /** 充值记录变了（发现待确认、确认数变化、到账、作废、冲正），客户端重新拉取充值记录（E2E-2） */
   | { type: 'deposit'; status: DepositStatus; network: Network; amount: string; confirmations?: number };
+
+/** 第 4 批 4b：自己账户的找回申请（GET /api/me/recoveries）。kind：rebind 人工换绑 / pin_reset 没邮箱人工重设提现密码 */
+export interface MyRecovery {
+  id: number;
+  kind: 'rebind' | 'pin_reset';
+  status: 'objection' | 'proof' | 'approved' | 'executed' | 'rejected' | 'cancelled';
+  /** 点过"不是我"（争议路径） */
+  disputed: boolean;
+  disputePinOk: boolean;
+  disputeFrozen: boolean;
+  objectionEndsAt: string | null;
+  executeAt: string | null;
+  /** 争议路径上已提出撤销、等审核员决定 */
+  revokeRequested: boolean;
+  createdAt: string;
+}
+
+/** 第 4 批 4c：网页"申请冻结提现"的图形验证码（PNG base64；hard = 同一来源失败多了换的更难的） */
+export interface FreezeCaptcha {
+  id: string;
+  pngBase64: string;
+  hard: boolean;
+}
+
+export interface FreezeRequest {
+  customerNo: string;
+  /** 做过 KYC 的填姓名 + 证件号后 4 位 */
+  name?: string;
+  docLast4?: string;
+  /** 没做 KYC 的填最近一笔充值的金额和日期（YYYY-MM-DD，UTC） */
+  depositAmount?: string;
+  depositDate?: string;
+  captchaId: string;
+  captcha: string;
+  fp?: string;
+}
+
+/** 第 4 批 4c：自己的提现冻结（全部来源）；releaseAt 只有机器人里自己冻结、申请了自助解冻的才有 */
+export interface MyFreeze {
+  source: 'pin_locks' | 'web_request' | 'bot_self' | 'dispute' | 'recovery' | 'admin';
+  at: string;
+  releaseAt: string | null;
+}

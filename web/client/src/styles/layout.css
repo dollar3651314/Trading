@@ -106,3 +106,71 @@
 .auth-card > p { margin-bottom: 14px; font-size: 13px; }
 .auth-foot { text-align: center; margin-top: 14px; font-size: 13.5px; color: var(--muted); }
 .auth-risk { text-align: center; margin-top: 16px; font-size: 11.5px; color: var(--subtle); }
+
+/* TG 机器人第 2 批："请在 Telegram 打开"提示页、一次性链接等待页 */
+.tg-steps { margin: 8px 0 14px; padding-left: 20px; font-size: 14px; line-height: 1.7; }
+.tg-qr { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 16px 0 4px; }
+.tg-entries { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.tg-entries h2 { font-size: 14px; color: var(--muted); }
+/* 第 5 批应急开关：登录页 / 提示页上方的「用 Telegram 登录」（Telegram 官方登录小部件，按钮在它自己的 iframe 里） */
+.tg-emergency { display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px; }
+.tg-emergency-widget { min-height: 48px; display: flex; justify-content: center; align-items: center; }
+.tg-entry { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-md); color: inherit; text-decoration: none; }
+.tg-link-wait { padding: 40px 16px; }
+
+/* Telegram 内置浏览器（iOS、安卓的应用内网页）：高度按可见区域算（地址栏收起、键盘弹出时不跳），底部避开手势条 */
+@supports (height: 100dvh) {
+  body, #root { min-height: 100dvh; }
+}
+.auth-main { padding-bottom: calc(80px + var(--safe-b)); }
+
+/* ---------- TG 机器人第 3 批：手机交易界面（照原型 trade-ui，验收标准 UX-B1～B4） ---------- */
+/* UX-B1：手机下单抽屉的主按钮固定在弹层底部，内容再长也看得到（弹层的滚动区是 .modal-body） */
+.order-sheet .os-sticky { position: sticky; bottom: -1px; z-index: 2; margin: 4px -16px 0; padding: 10px 16px 2px; background: var(--s1); border-top: 1px solid var(--hair); box-shadow: 0 -8px 12px -10px rgba(15, 23, 42, 0.25); }
+.order-sheet .os-sticky .op-submit { margin-top: 0; }
+/* UX-B1：手机表单页（提现、身份认证、改密码、个人资料）的主按钮贴在底部导航上面，不跟着内容滚走 */
+@media (max-width: 1023px) {
+  .sticky-submit { position: sticky; bottom: calc(var(--bottom-h) + var(--safe-b) + 8px); z-index: 5; box-shadow: 0 6px 16px -6px rgba(15, 23, 42, 0.35); }
+  .btn-row.sticky-submit { background: var(--s1); padding: 8px 0; box-shadow: none; }
+}
+/* UX-B2：键盘弹出时（hooks/useKeyboardInset 写 data-kb、--kb、--vvh）
+ * - 底部导航、底部买卖栏先藏起来（安卓窗口变矮时它们会顶到键盘上面，挤占表单）；表单页的主按钮贴着键盘上沿；
+ * - iOS 键盘盖住页面：底部弹层整体抬高键盘的高度，最高不超过可见区域 */
+html[data-kb='1'] .bottomnav, html[data-kb='1'] .m-actbar { display: none; }
+@media (max-width: 1023px) {
+  html[data-kb='1'] .sticky-submit { bottom: calc(var(--kb, 0px) + 8px); }
+  .modal-sheet .modal-box { margin-bottom: var(--kb, 0px); max-height: calc(var(--vvh, 100vh) - var(--banner-h) - 24px); }
+}
+/* 跳价闪色：底部买卖按钮的价格每次跳动轻轻闪一下（按钮是实心底色，不改底色） */
+.px-tick { animation: px-tick 0.6s ease-out; }
+@keyframes px-tick { from { opacity: 0.55; } to { opacity: 1; } }
+.m-sym-px .p { border-radius: 6px; padding: 0 4px; margin-left: -4px; }
+/* 手机行情列表：今日走势小图一列 */
+.v-mobile.with-trend .sym-head, .v-mobile.with-trend .sym-row { grid-template-columns: minmax(0, 1fr) 56px auto 72px; }
+.sym-spark { display: flex; align-items: center; justify-content: center; }
+.chart-gesture { margin: 4px 12px 0; font-size: 11px; color: var(--subtle); }
+@media (prefers-reduced-motion: reduce) { .px-tick, .flash-up, .flash-down { animation: none; } }
+/* 11/28 Telegram 内置浏览器识别诊断页 /tg-check：字大、长内容换行，方便手机截图 */
+.tg-check { max-width: 720px; margin: 0 auto; padding: 16px; font-size: 16px; line-height: 1.5; }
+.tg-check h1 { font-size: 22px; margin: 4px 0 8px; }
+.tg-check h2 { font-size: 18px; margin: 18px 0 8px; }
+.tg-check table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.tg-check th, .tg-check td { border: 1px solid var(--border, #ccc); padding: 8px; vertical-align: top; text-align: left; overflow-wrap: anywhere; word-break: break-word; }
+.tg-check th { width: 38%; font-weight: 600; }
+.tg-check td { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 15px; }
+/* 方案 B 引导页（11/29 改版）：主内容是"把 Telegram 改成在 Telegram 里打开链接"的 3 步 + 开关示意图；机器人按钮次要 */
+.tg-guide-steps { margin: 12px 0; padding-left: 0; list-style: none; counter-reset: tgstep; display: flex; flex-direction: column; gap: 10px; }
+.tg-guide-steps li { counter-increment: tgstep; position: relative; padding: 10px 12px 10px 44px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--s2); font-size: 15px; line-height: 1.55; }
+.tg-guide-steps li::before { content: counter(tgstep); position: absolute; left: 12px; top: 10px; width: 22px; height: 22px; border-radius: 50%; background: var(--primary); color: #fff; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.tg-guide-menu { color: var(--text); white-space: normal; }
+.tg-guide-toggle { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px; padding: 12px 14px; border: 1px dashed color-mix(in srgb, var(--cyan) 55%, transparent); border-radius: var(--r-md); background: var(--s1); }
+.tg-guide-toggle-label { flex: 1; font-size: 15px; }
+.tg-guide-switch { position: relative; width: 46px; height: 28px; border-radius: 14px; background: #22c55e; flex: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06); }
+.tg-guide-knob { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); }
+.tg-guide-toggle-on { font-size: 13px; color: var(--ok-text); font-weight: 600; }
+.tg-guide-final { margin: 14px 0 6px; padding: 12px 14px; border-radius: var(--r-md); background: var(--ok-bg); border: 1px solid var(--ok-border); }
+.tg-guide-final p { margin: 0 0 10px; font-size: 15px; }
+.tg-guide-still { margin-top: 14px; }
+.tg-guide-still h2 { font-size: 15px; margin: 0 0 4px; }
+.tg-guide-other { margin-top: 10px; border: 1px solid var(--border); border-radius: var(--r-md); padding: 8px 12px; }
+.tg-guide-other summary { cursor: pointer; font-size: 14px; color: var(--cyan-deep, var(--primary)); }

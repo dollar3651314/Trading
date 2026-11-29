@@ -12,6 +12,7 @@ export type ApiErrorReason =
   | 'server'
   | 'timeout'
   | 'unauthorized'
+  | 'securityLogout'
   | 'invalidCredentials'
   | 'accountLocked'
   | 'accountFrozen'
@@ -45,6 +46,24 @@ export type ApiErrorReason =
   | 'badRequest'
   | 'forbidden'
   | 'fileTooLarge'
+  | 'telegramOnly'
+  | 'tgWithdrawDisabled'
+  | 'pinWrong'
+  | 'pinLocked'
+  | 'pinNotSet'
+  | 'pinKeypadExpired'
+  | 'pinAlreadySet'
+  | 'withdrawFrozen'
+  | 'withdrawHold'
+  | 'tgDailyLimit'
+  | 'noEmail'
+  | 'recoveryOpen'
+  | 'recoveryPaused'
+  | 'recoveryNotDisputed'
+  | 'hasEmail'
+  | 'notTgAccount'
+  | 'captchaInvalid'
+  | 'notSelfFrozen'
   | OrderRejectReason;
 
 export class ApiError extends Error {
@@ -92,6 +111,32 @@ export function errorKey(e: unknown): string {
 /** 后端业务错误码（`BizException`、`GlobalExceptionHandler`）对应的 reason */
 export const SERVER_CODES: Record<string, ApiErrorReason> = {
   UNAUTHORIZED: 'unauthorized',
+  // 验收反馈 1b：会话因为安全事件作废了（回机器人点「重新授权」）
+  SECURITY_LOGOUT: 'securityLogout',
+  // 第一阶段只走 Telegram（TB-33）：注册、邮箱登录、忘记密码关闭
+  TELEGRAM_ONLY: 'telegramOnly',
+  // TB-1：Telegram 账户提现默认关（第 4 批验收后打开）
+  TG_WITHDRAW_DISABLED: 'tgWithdrawDisabled',
+  // 提现密码和 TG 提现规则（第 4 批）
+  PIN_WRONG: 'pinWrong',
+  PIN_LOCKED: 'pinLocked',
+  PIN_NOT_SET: 'pinNotSet',
+  PIN_KEYPAD_EXPIRED: 'pinKeypadExpired',
+  PIN_ALREADY_SET: 'pinAlreadySet',
+  WITHDRAW_FROZEN: 'withdrawFrozen',
+  WITHDRAW_HOLD: 'withdrawHold',
+  TG_DAILY_LIMIT: 'tgDailyLimit',
+  NO_EMAIL: 'noEmail',
+  // 找回申请（第 4 批 4b）
+  RECOVERY_OPEN: 'recoveryOpen',
+  // 第 6 批 TB-38：暂停受理人工申请
+  RECOVERY_PAUSED: 'recoveryPaused',
+  RECOVERY_NOT_DISPUTED: 'recoveryNotDisputed',
+  HAS_EMAIL: 'hasEmail',
+  NOT_TG_ACCOUNT: 'notTgAccount',
+  // 申请冻结提现、自助解冻（第 4 批 4c）
+  CAPTCHA_INVALID: 'captchaInvalid',
+  NOT_SELF_FROZEN: 'notSelfFrozen',
   USER_FROZEN: 'accountFrozen',
   FORBIDDEN: 'forbidden',
   LOGIN_LOCKED: 'accountLocked',
@@ -183,6 +228,10 @@ export const FIELD_CODES: Record<string, string> = {
   closeLotsMax: 'validation.closeLotsMax',
   closeRemainMin: 'validation.closeRemainMin',
   leverageInteger: 'validation.leverageInteger',
+  // 提现密码（第 4 批）
+  pinLength: 'validation.pinLength',
+  pinMismatch: 'validation.pinMismatch',
+  pinTooSimple: 'validation.pinTooSimple',
   priceDigits: 'validation.priceDigits',
   tpBuy: 'validation.tpBuy',
   tpSell: 'validation.tpSell',

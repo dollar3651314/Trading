@@ -7,6 +7,12 @@
  */
 import { API_BASE, request, withQuery } from './http';
 import type {
+  EmergencyState,
+  IntakeState,
+  RevokeLinkResult,
+  RevokePeek,
+  Recovery,
+  RecoveryDetail,
   AdjustLimits,
   AutoApproveChange,
   AutoApproveSettings,
@@ -130,6 +136,12 @@ export async function setCustomerFrozen(id: number, frozen: boolean, reason: str
   await request(`/customers/${id}/freeze`, { method: 'POST', body: { frozen, reason } });
 }
 
+/** 人工解除提现冻结（第 4 批，权限 withdraw:unfreeze；必须填原因、重新输入自己的登录密码；冻结提现只能人工解冻）；返回更新后的详情 */
+/** source 为空或 'all' 解除全部来源，否则只解除那一个来源（4b 审查 🔴R2） */
+export function unfreezeCustomerWithdraw(id: number, reason: string, password: string, source = 'all'): Promise<CustomerDetail> {
+  return request(`/customers/${id}/withdraw-unfreeze`, { method: 'POST', body: { reason, password, source } });
+}
+
 /** 编辑客户资料（v2 E1，必须填原因）：姓名、出生日期、国籍；返回更新后的详情 */
 export function updateCustomerProfile(id: number, input: CustomerProfileInput, reason: string): Promise<CustomerDetail> {
   return request(`/customers/${id}/profile`, { method: 'PUT', body: { ...input, reason } });
@@ -208,8 +220,9 @@ export async function getWithdrawal(id: string): Promise<WithdrawalDetail> {
   return { ...withdrawal, ...rest };
 }
 
-export function approveWithdrawal(id: string): Promise<Withdrawal> {
-  return request(`/withdrawals/${enc(id)}/approve`, { method: 'POST' });
+/** firstChecked：首笔核实单（没邮箱 TG 客户的第一笔）要带 true，否则后端回 FIRST_CHECK_REQUIRED */
+export function approveWithdrawal(id: string, firstChecked = false): Promise<Withdrawal> {
+  return request(`/withdrawals/${enc(id)}/approve`, firstChecked ? { method: 'POST', body: { firstChecked } } : { method: 'POST' });
 }
 
 export function rejectWithdrawal(id: string, reason: string): Promise<Withdrawal> {
@@ -546,3 +559,59 @@ export async function setQuoteGate(open: boolean, amosApproved: boolean, reason:
   await request('/quote-service/gate', { method: 'PUT', body: { open, amosApproved, reason } });
 }
 export const getQuoteSources = (): Promise<QuoteSources> => request('/quote-service/sources');
+
+// ---------- 第 4 批 4b：找回申请（admin/ops/RecoveryAdminController，权限 recovery:review） ----------
+export function listRecoveries(status?: string): Promise<Recovery[]> {
+  return request(`/recoveries${status ? `?status=${enc(status)}` : ''}`);
+}
+export function getRecovery(id: string): Promise<RecoveryDetail> {
+  return request(`/recoveries/${enc(id)}`);
+}
+/** 批准：证明核对记录必填、再输自己的后台密码 */
+export function approveRecovery(id: string, note: string, password: string): Promise<RecoveryDetail> {
+  return request(`/recoveries/${enc(id)}/approve`, { method: 'POST', body: { note, password } });
+}
+export function rejectRecovery(id: string, reason: string): Promise<RecoveryDetail> {
+  return request(`/recoveries/${enc(id)}/reject`, { method: 'POST', body: { reason } });
+}
+/** Amos 本人撤销（直接生效） */
+export function revokeRecovery(id: string, reason: string): Promise<RecoveryDetail> {
+  return request(`/recoveries/${enc(id)}/revoke`, { method: 'POST', body: { reason } });
+}
+/** 争议路径上的撤销请求：维持批准（再输后台密码） */
+export function keepRecovery(id: string, reason: string, password: string): Promise<RecoveryDetail> {
+  return request(`/recoveries/${enc(id)}/keep`, { method: 'POST', body: { reason, password } });
+}
+
+// 冻结时暂停的提现（4a 复审 🟡1）
+export function releaseHeldWithdrawal(id: string, reason: string): Promise<Withdrawal> {
+  return request(`/withdrawals/${enc(id)}/release-held`, { method: 'POST', body: { reason } });
+}
+export function cancelHeldWithdrawal(id: string, reason: string): Promise<Withdrawal> {
+  return request(`/withdrawals/${enc(id)}/cancel-held`, { method: 'POST', body: { reason } });
+}
+
+/** 第 4 批 4c：解除（telegramId 为空）或更换 Telegram 关联；只有超管，要原因和自己的后台密码 */
+export function changeCustomerTelegram(id: number, telegramId: string | null, username: string | null, reason: string, password: string): Promise<CustomerDetail> {
+  return request(`/customers/${id}/telegram`, { method: 'POST', body: { telegramId, username, reason, password } });
+}
+
+// ---------- 第 5 批：应急开关（admin/ops/EmergencyController；看要 emergency:view，开关只限 Amos 的后台账号） ----------
+export const getEmergency = (): Promise<EmergencyState> => request('/emergency');
+/** 打开 / 关闭：原因必填、再输自己的后台密码 */
+export function setEmergency(on: boolean, reason: string, password: string): Promise<EmergencyState> {
+  return request('/emergency', { method: 'POST', body: { on, reason, password } });
+}
+
+// ---------- 第 6 批：暂停受理人工申请（TB-38）、告警邮件撤销链接（TB-37，不用登录） ----------
+export const getRecoveryIntake = (): Promise<IntakeState> => request('/recovery-intake');
+export function setRecoveryIntake(paused: boolean, reason: string, password: string): Promise<IntakeState> {
+  return request('/recovery-intake', { method: 'POST', body: { paused, reason, password } });
+}
+export function peekRecoveryRevoke(token: string): Promise<RevokePeek> {
+  return request('/public/recovery-revoke/peek', { method: 'POST', body: { token } });
+}
+export async function revokeRecoveryByLink(token: string): Promise<RevokeLinkResult> {
+  const r = await request<{ result: RevokeLinkResult }>('/public/recovery-revoke', { method: 'POST', body: { token } });
+  return r.result;
+}

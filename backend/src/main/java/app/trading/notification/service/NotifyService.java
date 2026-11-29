@@ -1,21 +1,28 @@
 package app.trading.notification.service;
 
+import app.trading.account.api.AccountApi;
+import app.trading.account.api.TelegramAccountApi;
+import app.trading.common.error.BizException;
 import app.trading.common.error.ValidationException;
 import app.trading.common.task.TaskService;
 import app.trading.notification.api.NotifyAdminApi;
 import app.trading.notification.api.NotifyApi;
 import app.trading.notification.api.NotifyChannel;
+import app.trading.notification.api.TelegramCategory;
+import app.trading.notification.api.TelegramPrefsApi;
 import app.trading.trading.api.UserEventsApi;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -29,11 +36,12 @@ import tools.jackson.databind.ObjectMapper;
  *   <li>站内信始终发送；存模板编号和变量，打开时按客户当前界面语言生成（切换语言后旧消息也跟着变）。</li>
  *   <li>推送和邮件按客户的开关（X-05），关闭的渠道记为已跳过（AC-25）。推送每台设备一条记录、一个 {@code PUSH_SEND} 任务（S15b）。</li>
  *   <li>邮件写成 {@code MAIL_SEND} 任务，和业务同一事务；业务提交后由 {@link NotifyWorker} 发出。</li>
+ *   <li>Telegram（TG 机器人第 1 批）：只发给开过 TG 账户的客户，按类开关（强平、安全不能关）；写成 {@code TG_SEND} 任务，提交后交给机器人的发送队列。</li>
  *   <li>每个渠道一条通知记录（后台"通知记录"页面）。</li>
  * </ul>
  */
 @Service
-class NotifyService implements NotifyApi, NotifyAdminApi {
+class NotifyService implements NotifyApi, NotifyAdminApi, TelegramPrefsApi {
 
   static final String MAIL_TASK = "MAIL_SEND";
   static final int MAIL_ATTEMPTS = 5;
@@ -44,6 +52,12 @@ class NotifyService implements NotifyApi, NotifyAdminApi {
   static final String SKIP_PUSH_NOT_CONFIGURED = "推送未配置";
   static final String PUSH_TASK = "PUSH_SEND";
   static final int PUSH_ATTEMPTS = 5;
+  /** 纯 Telegram 客户（机器人里开户）没有邮箱：不排邮件任务（TG 机器人第 1 批，技术方案 07 页第 2b 节） */
+  static final String SKIP_NO_EMAIL = "没有邮箱";
+  static final String SKIP_TG_OFF = "客户关闭了这类 Telegram 提醒";
+  /** Telegram 提醒任务：通知和业务一起提交，提交后由 {@link NotifyWorker} 交给机器人的发送队列 */
+  static final String TG_TASK = "TG_SEND";
+  static final int TG_ATTEMPTS = 5;
 
   private static final Logger log = LoggerFactory.getLogger(NotifyService.class);
   private static final TypeReference<Map<String, String>> PARAMS = new TypeReference<>() {};
@@ -63,7 +77,14 @@ class NotifyService implements NotifyApi, NotifyAdminApi {
   private final WebPush webPush;
   private final NotifyProperties.Push pushProps;
 
-  NotifyService(NotifyMapper mapper, TaskService tasks, ObjectMapper json, UserEventsApi events, Clock clock, WebPush webPush, NotifyProperties props) {
+  /** 按需取（account 模块依赖通知模块，构造时直接注入会循环依赖） */
+  private final ObjectProvider<AccountApi> accounts;
+  private final ObjectProvider<TelegramAccountApi> telegram;
+
+  NotifyService(NotifyMapper mapper, TaskService tasks, ObjectMapper json, UserEventsApi events, Clock clock, WebPush webPush, NotifyProperties props,
+      ObjectProvider<AccountApi> accounts, ObjectProvider<TelegramAccountApi> telegram) {
+    this.accounts = accounts;
+    this.telegram = telegram;
     this.mapper = mapper;
     this.tasks = tasks;
     this.json = json;
@@ -117,6 +138,8 @@ class NotifyService implements NotifyApi, NotifyAdminApi {
     if (t.has("EMAIL")) {
       if (!pref.emailEnabled) {
         record(userId, null, "TEMPLATE", t.code, "EMAIL", title, "SKIPPED", SKIP_EMAIL_OFF, null);
+      } else if (!hasEmail(userId)) {
+        record(userId, null, "TEMPLATE", t.code, "EMAIL", title, "SKIPPED", SKIP_NO_EMAIL, null);
       } else {
         long rid = record(userId, null, "TEMPLATE", t.code, "EMAIL", title, "PENDING", null, null);
         Map<String, Object> p = new LinkedHashMap<>();
@@ -128,6 +151,42 @@ class NotifyService implements NotifyApi, NotifyAdminApi {
         enqueueMail(p);
       }
     }
+    if (t.has("TELEGRAM")) telegram(userId, "TEMPLATE", t.code, title, params, null, null, null);
+  }
+
+  /** 有邮箱吗（纯 Telegram 客户没有）；客户不存在按没有处理 */
+  private boolean hasEmail(long userId) {
+    try {
+      return accounts.getObject().email(userId).isPresent();
+    } catch (RuntimeException e) {
+      return false;
+    }
+  }
+
+  /**
+   * Telegram 渠道（TG 机器人第 1 批）：只发给开过 TG 账户的客户（没有的不记录，网页客户不会多出一堆"跳过"）；
+   * 客户关了这一类就记"已跳过"（强平、安全提醒不能关）；否则记一条、排 {@code TG_SEND} 任务。
+   */
+  private void telegram(long userId, String source, String templateCode, String title, Map<String, String> params, String subject, String body, Long operatorId) {
+    TelegramAccountApi tg = telegram.getIfAvailable();
+    if (tg == null || tg.byUserId(userId).isEmpty()) return;
+    TelegramCategory cat = TelegramCategory.ofTemplate(templateCode);
+    if (cat.closable && !tgEnabled(userId, cat)) {
+      record(userId, null, source, templateCode, "TELEGRAM", title, "SKIPPED", SKIP_TG_OFF, operatorId);
+      return;
+    }
+    long rid = record(userId, null, source, templateCode, "TELEGRAM", title, "PENDING", null, operatorId);
+    Map<String, Object> p = new LinkedHashMap<>();
+    p.put("recordId", rid);
+    p.put("userId", userId);
+    if (templateCode != null) {
+      p.put("template", templateCode);
+      p.put("params", params == null ? Map.of() : params);
+    } else {
+      p.put("subject", subject);
+      p.put("body", body);
+    }
+    tasks.enqueue(TG_TASK, json.writeValueAsString(p), 0, TG_ATTEMPTS);
   }
 
   /** 按邮箱发（验证码、风控人员，{@link AddressMailer}）。不知道收件人语言，中英文各一份 */
@@ -183,6 +242,8 @@ class NotifyService implements NotifyApi, NotifyAdminApi {
     if (channels.contains(NotifyChannel.EMAIL)) {
       if (!pref.emailEnabled) {
         record(userId, null, "MANUAL", null, "EMAIL", tt, "SKIPPED", SKIP_EMAIL_OFF, operatorId);
+      } else if (!hasEmail(userId)) {
+        record(userId, null, "MANUAL", null, "EMAIL", tt, "SKIPPED", SKIP_NO_EMAIL, operatorId);
       } else {
         long rid = record(userId, null, "MANUAL", null, "EMAIL", tt, "PENDING", null, operatorId);
         Map<String, Object> p = new LinkedHashMap<>();
@@ -193,6 +254,7 @@ class NotifyService implements NotifyApi, NotifyAdminApi {
         enqueueMail(p);
       }
     }
+    if (channels.contains(NotifyChannel.TELEGRAM)) telegram(userId, "MANUAL", null, tt, null, tt, bb, operatorId);
   }
 
   /**
@@ -285,6 +347,8 @@ class NotifyService implements NotifyApi, NotifyAdminApi {
   public NotifyAdminApi.Template updateTemplate(String code, String titleZh, String bodyZh, String titleEn, String bodyEn, Boolean enabled) {
     Rows.TemplateRow t = mapper.template(code);
     if (t == null) throw new app.trading.common.error.BizException("NOT_FOUND", "模板不存在");
+    // 第 6 批 TB-37：告警邮件模板（STAFF）不能在后台改——偷到后台账号的人不能把告警里的内容、撤销入口删掉；要改走迁移
+    if ("STAFF".equals(t.audience)) throw new app.trading.common.error.BizException("TEMPLATE_LOCKED", "告警邮件模板不能在后台修改");
     java.util.Set<String> allowed = new java.util.HashSet<>(template(t).variables());
     ValidationException.Collector c = new ValidationException.Collector();
     String tz = text(c, "titleZh", titleZh, t.titleZh, 200, allowed);
@@ -292,10 +356,31 @@ class NotifyService implements NotifyApi, NotifyAdminApi {
     String te = text(c, "titleEn", titleEn, t.titleEn, 200, allowed);
     String be = text(c, "bodyEn", bodyEn, t.bodyEn, 1000, allowed);
     boolean en = enabled == null ? t.enabled : enabled;
+    // #46 审查：客户的安全类提醒只能改文案——不能停用（不管是不是内置），原来文案里有的变量（客户号、时间、设备、IP……）一个都不能少
+    boolean security = NotifyAdminApi.securityTemplate(code);
+    if (NotifyAdminApi.cannotDisable(code) && !en) throw new app.trading.common.error.BizException("SECURITY_TEMPLATE_CANNOT_DISABLE", "安全提醒模板不能停用");
     if (t.builtIn && !en) throw new app.trading.common.error.BizException("BUILT_IN_CANNOT_DISABLE", "内置模板不能停用");
+    if (security) {
+      keepVars(c, "titleZh", t.titleZh, tz);
+      keepVars(c, "bodyZh", t.bodyZh, bz);
+      keepVars(c, "titleEn", t.titleEn, te);
+      keepVars(c, "bodyEn", t.bodyEn, be);
+    }
     c.throwIfAny();
     mapper.updateTemplate(code, tz, bz, te, be, en);
     return template(mapper.template(code));
+  }
+
+  /** 安全类模板：新文案要保留旧文案里出现过的全部变量 */
+  private static void keepVars(ValidationException.Collector c, String field, String oldText, String newText) {
+    if (oldText == null || newText == null || newText.equals(oldText)) return;
+    java.util.regex.Matcher m = VAR.matcher(oldText);
+    while (m.find()) {
+      if (!newText.contains("{" + m.group(1) + "}")) {
+        c.add(field, "missingVariable");
+        return;
+      }
+    }
   }
 
   /** 为空不改；不能为空白、不能超长、只能用模板列出的变量 */
@@ -420,6 +505,36 @@ class NotifyService implements NotifyApi, NotifyAdminApi {
     } catch (java.security.NoSuchAlgorithmException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  // ---------- Telegram 提醒按类开关（机器人"通知设置"） ----------
+
+  @Override
+  @Transactional(readOnly = true)
+  public Map<TelegramCategory, Boolean> telegramPrefs(long userId) {
+    Map<TelegramCategory, Boolean> m = new EnumMap<>(TelegramCategory.class);
+    for (TelegramCategory c : TelegramCategory.values()) m.put(c, true);
+    for (Rows.TgPrefRow r : mapper.tgPrefs(userId)) {
+      try {
+        TelegramCategory c = TelegramCategory.valueOf(r.category);
+        if (c.closable) m.put(c, r.enabled);
+      } catch (IllegalArgumentException ignored) {
+        // 旧分类：忽略
+      }
+    }
+    return m;
+  }
+
+  @Override
+  @Transactional
+  public void setTelegramPref(long userId, TelegramCategory category, boolean enabled) {
+    if (!category.closable) throw new BizException("CATEGORY_LOCKED", category.nameZh + "不能关闭");
+    mapper.upsertTgPref(userId, category.name(), enabled);
+  }
+
+  private boolean tgEnabled(long userId, TelegramCategory c) {
+    for (Rows.TgPrefRow r : mapper.tgPrefs(userId)) if (c.name().equals(r.category)) return r.enabled;
+    return true;
   }
 
   private Rows.PrefRow prefRow(long userId) {

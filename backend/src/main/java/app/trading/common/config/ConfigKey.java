@@ -85,7 +85,33 @@ public enum ConfigKey {
    * 以后台的改动为准（不在每次启动时覆盖）。不在系统配置页
    */
   INIT_ENABLED_CATEGORIES("init.enabledCategories", Unit.TEXT, "init", null, false),
-  INIT_BALANCE_MIN_USDT("init.balanceMinUsdt", Unit.TEXT, "init", null, false);
+  INIT_BALANCE_MIN_USDT("init.balanceMinUsdt", Unit.TEXT, "init", null, false),
+  /** Telegram 机器人总开关（TG 机器人第 1 批，迁移 V35，默认 true）：false 时机器人只回"暂停服务"，Telegram 提醒也不发。没配令牌时机器人本来就不启动 */
+  TELEGRAM_ENABLED("telegram.enabled", Unit.BOOL, "telegram", null),
+  /**
+   * 允许在机器人里授权开户的 Telegram 用户编号（逗号分隔）；空 = 谁都不能开户，{@code *} = 不限（TB-13：先只给 Amos 用，迁移 V35 默认空）。
+   * 已经开过户的不受影响
+   */
+  TELEGRAM_SIGNUP_ALLOW_IDS("telegram.signup.allowIds", Unit.TEXT, "telegram", null),
+  /**
+   * TG 客户能不能加白名单、提现（TB-1"TG 提现默认关"，第 2 批审查 🔴B2-1，迁移 V37 默认 false）：false 时有 TG 账户的客户（不管从哪种会话进来）
+   * 加白名单、提交提现一律拒绝。第 4 批的提现密码、额度、人工审核等保护做完、验收后由 Amos 在后台打开
+   */
+  TELEGRAM_WITHDRAW_ENABLED("telegram.withdraw.enabled", Unit.BOOL, "telegram", null),
+  /**
+   * TG 客户每天提现额度（USDT，网页和机器人合并算，在锁账户的同一个事务里检查；TB-6、TB-22，迁移 V38）：没邮箱 500、有邮箱 2,000。
+   * 上限 2,000（TB-37：每天额度设上限）
+   */
+  TELEGRAM_WITHDRAW_DAILY_LIMIT("telegram.withdraw.dailyLimit", Unit.USDT, "telegram", BigDecimal.ZERO, true, BigDecimal.valueOf(2000)),
+  TELEGRAM_WITHDRAW_DAILY_LIMIT_EMAIL("telegram.withdraw.dailyLimitEmail", Unit.USDT, "telegram", BigDecimal.ZERO, true, BigDecimal.valueOf(2000)),
+  /** 第 4 批 4c（TB-27）：网页"申请冻结提现"全平台 1 小时内成功冻结超过这个数就发告警（迁移 V40 默认 10） */
+  WITHDRAW_FREEZE_PLATFORM_ALERT_PER_HOUR("withdraw.freeze.platformAlertPerHour", Unit.COUNT, "withdraw", BigDecimal.ONE);
+
+  /**
+   * 第 4 批（冻结、找回流程）上线前不能对所有人开放开户：后台保存 {@code telegram.signup.allowIds = *} 时拒绝（第 2 批审查 🟡2）。
+   * 第 4 批 4c 起是 true：冻结入口、找回和换绑都有了，可以对所有人开放（开不开仍由 Amos 在后台决定）
+   */
+  public static final boolean SIGNUP_ALL_ALLOWED = true;
 
   /** 单位，和原型一致 */
   public enum Unit {
@@ -138,6 +164,11 @@ public enum ConfigKey {
   public Optional<String> normalize(String value) {
     if (value == null) return Optional.empty();
     String v = value.strip();
+    if (this == TELEGRAM_SIGNUP_ALLOW_IDS) {
+      // 空、* 或逗号分隔的 Telegram 用户编号（纯数字），存成去掉空格的样子
+      String n = v.replaceAll("\\s+", "");
+      return n.length() <= 1000 && n.matches("|\\*|\\d{1,19}(,\\d{1,19})*") ? Optional.of(n) : Optional.empty();
+    }
     if (unit == Unit.TEXT) return v.length() <= 1000 ? Optional.of(v) : Optional.empty();
     if (unit == Unit.BOOL) return "true".equals(v) || "false".equals(v) ? Optional.of(v) : Optional.empty();
     try {

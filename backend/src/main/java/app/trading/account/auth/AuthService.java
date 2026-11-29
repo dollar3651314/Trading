@@ -1,5 +1,7 @@
 package app.trading.account.auth;
 
+import app.trading.account.api.WithdrawBlocked;
+import org.springframework.context.ApplicationEventPublisher;
 import app.trading.account.api.SecurityEvent;
 import app.trading.account.api.UserStatus;
 import app.trading.account.auth.AuthMapper.UserInsert;
@@ -34,8 +36,12 @@ class AuthService {
   private final Clock clock;
   private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder(10);
 
+  /** 冻结时通知钱包处理在途提现（{@link WithdrawBlocked}） */
+  private final ApplicationEventPublisher events;
+
   AuthService(AuthMapper mapper, EmailCodeService codes, SessionService sessions, LoginLimiter limiter, SendCodeLimiter codeLimiter, LedgerApi ledger,
-      NotifyApi notify, Clock clock) {
+      NotifyApi notify, Clock clock, ApplicationEventPublisher events) {
+    this.events = events;
     this.mapper = mapper;
     this.codes = codes;
     this.sessions = sessions;
@@ -49,9 +55,27 @@ class AuthService {
   /**
    * 记一条账号安全事件（v2 提现自动审批 R6）：和改密码、重置密码、冻结、解冻在同一个事务里写。
    * 时间用注入的时钟（UTC），和提现判定的"现在"同一个来源。
+   * <p><b>第 4 批备忘（TG 机器人第 2 批审查 🟡4）</b>：新增的安全事件（改提现密码、换绑、改邮箱等）要同时作废这个账户的<b>全部</b>网页会话，
+   * 包括从机器人一键登录的 BOT 会话（{@code sessions.revokeAll(userId, null)}），和现在的冻结一样。
    */
   private void securityEvent(long userId, String type) {
     mapper.insertSecurityEvent(userId, type, LocalDateTime.now(clock.withZone(ZoneOffset.UTC)));
+    // 验收反馈 1a：机器人在事务提交后看要不要主动发「重新授权」
+    events.publishEvent(new app.trading.account.api.SecurityEventRecorded(userId, type));
+  }
+
+  /**
+   * 安全事件（第 4 批）：记一条，并作废这个账户的全部网页会话（含 BOT 会话）。机器人那边授权时间早于这次事件，要先「重新授权」才能继续，
+   * 一键登录也会拒绝（TelegramWebLogin），所以客户回机器人重新授权、再点「打开交易」。
+   */
+  @Transactional
+  void securityEventAndLogout(long userId, String type) {
+    securityEvent(userId, type);
+    sessions.revokeAllForSecurity(userId);
+  }
+
+  java.util.List<SecurityEvent> securityEventsSince(long userId, LocalDateTime since) {
+    return mapper.securityEventsSince(userId, since);
   }
 
   LocalDateTime registeredAt(long userId) {
@@ -152,6 +176,10 @@ class AuthService {
     mapper.updateStatus(userId, UserStatus.FROZEN.name());
     securityEvent(userId, SecurityEvent.FREEZE);
     sessions.revokeAll(userId, null);
+    // 安全提醒（TG 机器人第 1 批）：模板 ACCOUNT_FROZEN 只发 Telegram（只发给有 TG 账户的客户；网页客户冻结后本来就登录不了），不能关
+    notify.toUser(userId, "ACCOUNT_FROZEN", Map.of());
+    // 第 4 批审查 🔴4a-1：在途的提现（冷静期、待审核、大额延迟中、已审核待放款）不能继续走
+    events.publishEvent(new WithdrawBlocked(userId, "账户已冻结"));
   }
 
   @Transactional

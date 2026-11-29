@@ -16,12 +16,18 @@ trading:
   # 测试都从 127.0.0.1 发请求、共用一个 Redis，按 IP 的发验证码限次（SEC-03）放大；限次本身在 SendCodeLimiterTest 里单独测
   auth:
     code-ip-hourly-limit: 1000000
+    # 大部分测试走邮箱注册：关掉"第一阶段只走 Telegram"（生产默认开）；只走 Telegram 的行为在 TelegramWebLoginTest 里单独打开测
+    phase1-telegram-only: false
   # 通用限流（P-05）：测试都从 127.0.0.1 或少数几个 IP 发请求、共用一个 Redis，上限放大；限流本身在 RateLimitTest 里用很小的上限单独测
   rate-limit:
     ip-per-minute: 1000000
     ws-handshake-per-minute: 1000000
     user-write-per-minute: 1000000
     admin-login-per-ip: 1000000
+  # 第 4 批 4b：找回申请不定时推进，测试里直接调 RecoveryService 的推进方法
+  account:
+    recovery:
+      scheduler-enabled: false
   # 测试里不连报价服务，由测试直接喂报价（跨进程测试另起报价服务，见 support/QuoteAppHarness）
   market:
     source: none
@@ -42,6 +48,9 @@ trading:
     monitor-enabled: false
   # 钱包：合约地址是三条链官方 USDT 合约的公开地址。测试用链替身，不连真实节点
   wallet:
+    # 网页申请冻结提现的最短响应时间（生产 800 毫秒）：测试里调小，800 毫秒只在 WebFreezeTimingTest 里测
+    freeze:
+      min-response-ms: 20
     # 提现状态不定时推进，测试里直接调用
     withdraw:
       scheduler-enabled: false

@@ -5,6 +5,12 @@
 import {
   ApiError,
   type AdjustLimits,
+  type EmergencyState,
+  type EmergencyChange,
+  type IntakeChange,
+  type IntakeState,
+  type RevokeLinkResult,
+  type RevokePeek,
   type AdminInput,
   type AdminSession,
   type AdminUser,
@@ -13,6 +19,11 @@ import {
   type AuditValue,
   type CurrentAdmin,
   type CustomerDetail,
+  type WithdrawSafety,
+  freezesOf,
+  type HeldWithdrawal,
+  type Recovery,
+  type RecoveryDetail,
   type CustomerProfileInput,
   type CustomerQuery,
   type CustomerSummary,
@@ -187,7 +198,7 @@ export function getDashboard(): Promise<DashboardStats> {
   const zero: DashboardStats = {
     todayRegistrations: 0, onlineCustomers: 0, todayDeposit: '0.00', todayDepositCount: 0, todayWithdraw: '0.00', todayWithdrawCount: 0,
     openPositions: 0, platformPnl: '0.00', platformNetExposure: '0', platformThreshold: db.riskSettings.platformThresholdUsd,
-    pendingKyc: 0, pendingWithdrawals: 0, failedTasks: 0, openReconciliations: 0, updatedAt: nowString(),
+    pendingKyc: 0, pendingWithdrawals: 0, failedTasks: 0, openReconciliations: 0, updatedAt: nowString(), tgGateBlocked7d: { IOS: 0, ANDROID: 0, OTHER: 0 },
   };
   return respond(
     () => {
@@ -210,6 +221,7 @@ export function getDashboard(): Promise<DashboardStats> {
         failedTasks: db.tasks.filter((t) => t.status === 'failed').length,
         openReconciliations: db.reconItems.filter((r) => r.status === 'open').length,
         updatedAt: nowString(),
+        tgGateBlocked7d: { IOS: 12, ANDROID: 5, OTHER: 3 },
       };
     },
     { empty: () => zero },
@@ -296,8 +308,30 @@ export function getCustomer(id: number): Promise<CustomerDetail> {
       positions,
       ledger: ledgerFor(c, false),
       closedPositions: db.closedPositions.filter((p) => p.customerId === id).slice(0, 20),
+      heldWithdrawals: heldWithdrawals.get(id) ?? [],
+      withdrawSafety: c.telegramId ? (withdrawSafety.get(id) ?? { pinSet: false, pinLockedUntil: null, withdrawFrozen: false, frozenSource: null, frozenAt: null }) : null,
     };
   });
+}
+
+/** 第 4 批：TG 客户的提现安全（原型里只放在内存，刷新即恢复） */
+export const withdrawSafety = new Map<number, WithdrawSafety>();
+
+export function unfreezeCustomerWithdraw(id: number, reason: string, password: string, source = 'all'): Promise<CustomerDetail> {
+  return mutate(() => {
+    requirePerm('withdraw:unfreeze');
+    const r = requireReason(reason);
+    // 原型登录不核对密码，这里也只要求填了（真实接口核对管理员自己的登录密码，不对 CURRENT_PASSWORD_WRONG）
+    if (!password) throw new ApiError('errors.currentPasswordWrong', undefined, { status: 400, code: 'CURRENT_PASSWORD_WRONG' });
+    const s = withdrawSafety.get(id);
+    if (!s?.withdrawFrozen) throw new ApiError('errors.notWithdrawFrozen');
+    // 4b 审查 🔴R2：一个来源一条，只解除选的来源（'all' 全部）
+    const all = freezesOf(s);
+    const left = source === 'all' ? [] : all.filter((f) => f.source !== source);
+    if (left.length === all.length) throw new ApiError('errors.notWithdrawFrozen');
+    withdrawSafety.set(id, { ...s, withdrawFrozen: left.length > 0, frozenSource: left[0]?.source ?? null, frozenAt: left[0]?.at ?? null, freezes: left });
+    audit('customer.withdraw_unfreeze', String(id), true, r, { withdrawFrozen: all.map((f) => f.source).join(',') }, { withdrawFrozen: left.length ? left.map((f) => f.source).join(',') : 'no' });
+  }).then(() => getCustomer(id));
 }
 
 /** 详情类接口：空数据场景下返回的明细列表为空 */
@@ -594,16 +628,38 @@ export function getWithdrawal(id: string): Promise<WithdrawalDetail> {
             ]
           : deps.map((d) => ({ time: d.creditedAt ?? d.detectedAt, chain: d.chain, amount: d.amount })),
       recentWithdrawals: prevWd.map((x) => ({ time: x.submittedAt, chain: x.chain, amount: x.amount })),
+      safety: withdrawalSafety(c),
     };
   });
 }
 
-export function approveWithdrawal(id: string): Promise<Withdrawal> {
+/** 第 4 批审查：出金详情的安全情况（原型：账户冻结看客户状态，提现冻结看 withdrawSafety；安全事件原型里没有） */
+function withdrawalSafety(c: { id: number; status: string }) {
+  const s = withdrawSafety.get(c.id);
+  return {
+    accountFrozen: c.status === 'frozen',
+    withdrawFrozen: !!s?.withdrawFrozen,
+    withdrawFrozenSource: s?.frozenSource ?? null,
+    withdrawFrozenSources: s ? freezesOf(s).map((f) => f.source) : [],
+    securityEvents48h: withdrawEvents.get(c.id) ?? [],
+  };
+}
+
+/** 原型：客户最近 48 小时的安全事件（测试里设置） */
+export const withdrawEvents = new Map<number, { type: string; at: string }[]>();
+
+export function approveWithdrawal(id: string, firstChecked = false): Promise<Withdrawal> {
   return mutate(() => {
     requirePerm('withdrawal:review');
     const w = db.withdrawals.find((x) => x.id === id);
     if (!w) throw new ApiError('errors.notFound');
     if (w.status !== 'pending') throw new ApiError('errors.stateChanged');
+    // 第 4 批审查 🔴4a-1：客户账户冻结或提现冻结时不能通过（和后端 WITHDRAW_FROZEN 一致）
+    const sf = withdrawalSafety(db.customerById(w.customerId)!);
+    if (sf.accountFrozen || sf.withdrawFrozen) throw new ApiError('errors.customerWithdrawFrozen', undefined, { status: 403, code: 'WITHDRAW_FROZEN' });
+    // 第 4 批：首笔核实单没勾"已核实"不能通过（和后端 FIRST_CHECK_REQUIRED 一致）
+    if (w.firstCheck && !w.firstChecked && !firstChecked) throw new ApiError('errors.firstCheckRequired');
+    if (w.firstCheck && firstChecked) w.firstChecked = true;
     const large = compareAmounts(w.amount, db.systemConfigs.find((c) => c.key === 'withdraw.largeThreshold')!.value) >= 0;
     w.status = large ? 'delayed' : 'broadcasting';
     w.delayRemainingMinutes = large ? 360 : null;
@@ -1227,8 +1283,15 @@ export function updateTradingParams(p: TradingParamsInput, reason: string): Prom
 }
 
 // ============ 通知 ============
+/** #46 审查：客户安全提醒模板（和后端 NotifyAdminApi.securityTemplate 同一套规则） */
+export function securityTemplateCode(code: string): boolean {
+  const c = code.toUpperCase();
+  return ['WITHDRAW_', 'WHITELIST_', 'RECOVERY_', 'PIN_RESET_'].some((p) => c.startsWith(p))
+    || ['ACCOUNT_FROZEN', 'TELEGRAM_LINK_CHANGED', 'TG_EMERGENCY_LOGIN', 'LOGIN_NEW_DEVICE', 'EMAIL_CODE'].includes(c);
+}
+
 export function listTemplates() {
-  return respond(() => db.templates, { empty: () => [] as NotifyTemplate[] });
+  return respond(() => db.templates.map((t) => ({ ...t, security: securityTemplateCode(t.code) })), { empty: () => [] as NotifyTemplate[] });
 }
 
 export function updateTemplate(id: string, patch: Partial<Pick<NotifyTemplate, 'titleZh' | 'bodyZh' | 'titleEn' | 'bodyEn' | 'enabled'>>): Promise<void> {
@@ -1236,8 +1299,22 @@ export function updateTemplate(id: string, patch: Partial<Pick<NotifyTemplate, '
     requirePerm('notify_template:edit');
     const t = db.templates.find((x) => x.id === id);
     if (!t) throw new ApiError('errors.notFound');
+    // #46 复审：安全提醒、追保、强平不能停用（和后端同一个顺序：先于"内置模板"的检查）
+    if ((securityTemplateCode(t.code) || ['MARGIN_CALL', 'LIQUIDATED'].includes(t.code.toUpperCase())) && patch.enabled === false) {
+      throw new ApiError('errors.securityTemplateCannotDisable');
+    }
     // 内置模板不能禁用（禁用会导致出金结算等流程失败）
     if (t.builtIn && patch.enabled === false) throw new ApiError('errors.builtInCannotDisable');
+    // 第 6 批 TB-37：告警邮件模板不能在后台改
+    if (t.locked) throw new ApiError('errors.templateLocked');
+    // #46 审查：安全提醒只能改文案，不能停用，原来文案里的变量不能删
+    if (securityTemplateCode(t.code)) {
+      const missing = (['titleZh', 'bodyZh', 'titleEn', 'bodyEn'] as const).filter((f) => {
+        const nv = patch[f];
+        return nv !== undefined && (t[f].match(/\{[A-Za-z0-9_]+}/g) ?? []).some((v) => !nv.includes(v));
+      });
+      if (missing.length) throw new ApiError('errors.validationFailed', undefined, { status: 400, code: 'VALIDATION_FAILED', fields: missing.map((f) => ({ field: f, code: 'missingVariable' })) });
+    }
     const before = { titleZh: t.titleZh, bodyZh: t.bodyZh, titleEn: t.titleEn, bodyEn: t.bodyEn, enabled: t.enabled };
     Object.assign(t, patch, { updatedAt: nowString() });
     audit('notify.template_update', t.code, false, null, before, { titleZh: t.titleZh, bodyZh: t.bodyZh, titleEn: t.titleEn, bodyEn: t.bodyEn, enabled: t.enabled });
@@ -1469,3 +1546,269 @@ export const mockGuards = {
   adminName: () => currentAdmin().displayName,
   audit,
 };
+
+// ---------- 第 4 批 4b：找回申请、冻结时暂停的提现（原型：内存里，测试里设置） ----------
+/** 原型：客户冻结时暂停的提现（按客户号） */
+export const heldWithdrawals = new Map<number, HeldWithdrawal[]>();
+/** 原型：找回申请 */
+export const recoveries: Recovery[] = [];
+const recoveryEvents = new Map<string, RecoveryDetail['events']>();
+
+function recoveryEvent(id: string, action: string, note: string | null) {
+  const list = recoveryEvents.get(id) ?? [];
+  list.push({ action, actor: `admin:${currentAdmin().id}`, note, at: nowString() });
+  recoveryEvents.set(id, list);
+}
+
+function recoveryDetail(id: string): RecoveryDetail {
+  const r = recoveries.find((x) => x.id === id);
+  if (!r) throw new ApiError('errors.notFound');
+  return { recovery: { ...r }, events: [...(recoveryEvents.get(id) ?? [])] };
+}
+
+function requireAdminPassword(password: string) {
+  // 原型登录不核对密码，这里也只要求填了（真实接口核对管理员自己的登录密码，输错计入登录失败锁定）
+  if (!password) throw new ApiError('errors.currentPasswordWrong', undefined, { status: 400, code: 'CURRENT_PASSWORD_WRONG' });
+}
+
+export function listRecoveries(status?: string): Promise<Recovery[]> {
+  return mutateRead(() => ({ items: recoveries.filter((r) => !status || r.status === status).map((r) => ({ ...r })) })).then((x) => x.items);
+}
+
+export function getRecovery(id: string): Promise<RecoveryDetail> {
+  return mutateRead(() => recoveryDetail(id));
+}
+
+export function approveRecovery(id: string, note: string, password: string): Promise<RecoveryDetail> {
+  return mutate(() => {
+    requirePerm('recovery:review');
+    if (!note.trim()) throw new ApiError('errors.proofNoteRequired');
+    requireAdminPassword(password);
+    const r = recoveries.find((x) => x.id === id);
+    if (!r) throw new ApiError('errors.notFound');
+    if (r.status === 'objection') throw new ApiError('errors.recoveryNotReady');
+    if (r.status !== 'proof') throw new ApiError('errors.recoveryNotPending');
+    if (r.revokeRequested) throw new ApiError('errors.recoveryRevokePending');
+    r.status = 'approved';
+    r.proofNote = note.trim();
+    r.approvedBy = currentAdmin().displayName;
+    r.approvedAt = nowString();
+    r.executeAt = new Date(Date.now() + (r.kind === 'rebind' ? 24 : 48) * 3_600_000).toISOString();
+    recoveryEvent(id, 'approve', note.trim());
+    audit('recovery.approve', id, true, note.trim(), { status: 'proof' }, { status: 'approved' });
+    return recoveryDetail(id);
+  });
+}
+
+function closeRecovery(id: string, reason: string, to: 'rejected' | 'cancelled', action: string, from: Recovery['status'][]) {
+  requirePerm('recovery:review');
+  const r = requireReason(reason);
+  const x = recoveries.find((y) => y.id === id);
+  if (!x) throw new ApiError('errors.notFound');
+  if (!from.includes(x.status)) throw new ApiError(to === 'rejected' ? 'errors.recoveryNotPending' : 'errors.recoveryNotOpen');
+  x.status = to;
+  x.closedBy = currentAdmin().displayName;
+  x.closeReason = r;
+  x.closedAt = nowString();
+  recoveryEvent(id, action, r);
+  audit(`recovery.${action}`, id, true, r, null, { status: to });
+  return recoveryDetail(id);
+}
+
+export function rejectRecovery(id: string, reason: string): Promise<RecoveryDetail> {
+  return mutate(() => closeRecovery(id, reason, 'rejected', 'reject', ['objection', 'proof']));
+}
+
+export function revokeRecovery(id: string, reason: string): Promise<RecoveryDetail> {
+  return mutate(() => closeRecovery(id, reason, 'cancelled', 'revoke', ['objection', 'proof', 'approved']));
+}
+
+export function keepRecovery(id: string, reason: string, password: string): Promise<RecoveryDetail> {
+  return mutate(() => {
+    requirePerm('recovery:review');
+    const r = requireReason(reason);
+    requireAdminPassword(password);
+    const x = recoveries.find((y) => y.id === id);
+    if (!x) throw new ApiError('errors.notFound');
+    if ((x.status !== 'approved' && x.status !== 'proof') || !x.revokeRequested) throw new ApiError('errors.recoveryNoRevokeRequest');
+    x.revokeRequested = false;
+    x.revokeRequestedAt = null;
+    x.keptAt = nowString();
+    recoveryEvent(id, 'keep', r);
+    audit('recovery.keep', id, true, r, { revokeRequested: true }, { revokeRequested: false });
+    return recoveryDetail(id);
+  });
+}
+
+function heldFor(id: string): [number, HeldWithdrawal] {
+  for (const [cid, list] of heldWithdrawals) {
+    const h = list.find((x) => x.id === id);
+    if (h) return [cid, h];
+  }
+  throw new ApiError('errors.withdrawNotHeld');
+}
+
+export function releaseHeldWithdrawal(id: string, reason: string): Promise<Withdrawal> {
+  return mutate(() => {
+    requirePerm('withdrawal:review');
+    const r = requireReason(reason);
+    const [cid] = heldFor(id);
+    if (withdrawSafety.get(cid)?.withdrawFrozen || db.customerById(cid)?.status === 'frozen') throw new ApiError('errors.customerWithdrawFrozen');
+    heldWithdrawals.set(cid, (heldWithdrawals.get(cid) ?? []).filter((x) => x.id !== id));
+    audit('withdrawal.release_held', id, true, r, { held: true }, { held: false });
+    return { id } as unknown as Withdrawal;
+  });
+}
+
+export function cancelHeldWithdrawal(id: string, reason: string): Promise<Withdrawal> {
+  return mutate(() => {
+    requirePerm('withdrawal:emergency_cancel');
+    const r = requireReason(reason);
+    const [cid, h] = heldFor(id);
+    if (h.sentBefore) throw new ApiError('errors.withdrawSentBefore');
+    heldWithdrawals.set(cid, (heldWithdrawals.get(cid) ?? []).filter((x) => x.id !== id));
+    audit('withdrawal.cancel_held', id, true, r, { status: 'approved' }, { status: 'cancelled' });
+    return { id } as unknown as Withdrawal;
+  });
+}
+
+/** 第 4 批 4c 原型：解除 / 更换 Telegram 关联（只有超管） */
+export function changeCustomerTelegram(id: number, telegramId: string | null, username: string | null, reason: string, password: string): Promise<CustomerDetail> {
+  return mutate(() => {
+    if (currentAdmin().roleIds.length && !db.roles.find((r) => r.code === 'super_admin' && currentAdmin().roleIds.includes(r.id))) throw new ApiError('errors.forbidden');
+    const r = requireReason(reason);
+    requireAdminPassword(password);
+    const c = db.customerById(id);
+    if (!c) throw new ApiError('errors.notFound');
+    if (!telegramId && !c.telegramId) throw new ApiError('errors.notTgAccount');
+    if (telegramId && db.customers.some((x) => x.telegramId === telegramId)) throw new ApiError('errors.telegramTaken');
+    const old = c.telegramId ?? null;
+    if (telegramId) {
+      // 4c 审查：更换不一步到位——建一份已批准的换绑申请，24 小时后执行
+      if (recoveries.some((x) => x.customerId === id && ['objection', 'proof', 'approved'].includes(x.status))) throw new ApiError('errors.recoveryOpen');
+      recoveries.push({
+        id: String(900 + recoveries.length), kind: 'rebind', customerId: id, customerName: c.name, customerTelegram: old, kycStatus: c.kycStatus, applicantTgId: telegramId,
+        applicantTgUsername: username, status: 'approved', disputed: false, disputePinOk: false, disputeFrozen: false, objectionEndsAt: null, proofNote: `后台更换 Telegram 关联：${r}`,
+        approvedBy: currentAdmin().displayName, approvedAt: nowString(), executeAt: new Date(Date.now() + 24 * 3_600_000).toISOString(), revokeRequested: false, revokeRequestedAt: null,
+        closedBy: null, closeReason: null, closedAt: null, createdAt: nowString(),
+      });
+    } else {
+      c.telegramId = null;
+      c.telegramUsername = null;
+    }
+    const s = withdrawSafety.get(id) ?? { pinSet: false, pinLockedUntil: null, withdrawFrozen: false, frozenSource: null, frozenAt: null };
+    const list = [...freezesOf(s).filter((f) => f.source !== 'admin'), { source: 'admin' as const, reason: telegramId ? '后台更换 Telegram 关联' : '后台解除了 Telegram 关联', at: nowString() }];
+    withdrawSafety.set(id, { ...s, withdrawFrozen: true, frozenSource: list[0].source, frozenAt: list[0].at, freezes: list });
+    audit(telegramId ? 'customer.telegram_relink' : 'customer.telegram_unlink', String(id), true, r, { telegramId: old }, { telegramId });
+  }).then(() => getCustomer(id));
+}
+
+// ---------------- 第 5 批：应急开关（TB-34） ----------------
+/** 原型里"Amos 的后台账号"就是 1 号（负责人）；真实环境由后端配置 FX_ADMIN_OWNER_ID 写死编号 */
+const MOCK_OWNER_ID = 1;
+const emergencyLog: EmergencyChange[] = [
+  { id: 1, on: true, actor: 'admin:1', actorName: 'owner', reason: '演练：机器人被封时打开', at: '2026-11-20 10:00:00' },
+  { id: 2, on: false, actor: 'server', actorName: 'server:root', reason: '演练结束（服务器终端关）', at: '2026-11-20 10:30:00' },
+];
+
+function emergencyState(): EmergencyState {
+  const last = emergencyLog[emergencyLog.length - 1];
+  return {
+    on: last?.on ?? false,
+    changedAt: last?.at ?? null,
+    changedBy: last?.actorName ?? null,
+    reason: last?.reason ?? null,
+    canOperate: currentAdmin().id === MOCK_OWNER_ID,
+    ownerConfigured: true,
+    history: [...emergencyLog].reverse(),
+  };
+}
+
+export function getEmergency(): Promise<EmergencyState> {
+  return mutateRead(() => {
+    requirePerm('emergency:view');
+    return emergencyState();
+  });
+}
+
+export function setEmergency(on: boolean, reason: string, password: string): Promise<EmergencyState> {
+  return mutate(() => {
+    requirePerm('emergency:view');
+    if (currentAdmin().id !== MOCK_OWNER_ID) {
+      audit(on ? 'telegram.emergency_on' : 'telegram.emergency_off', 'telegram.emergency', true, 'NOT_OWNER', null, null);
+      throw new ApiError('errors.forbidden');
+    }
+    const r = requireReason(reason);
+    requireAdminPassword(password);
+    if (emergencyState().on === on) throw new ApiError('errors.emergencyUnchanged');
+    emergencyLog.push({ id: emergencyLog.length + 1, on, actor: `admin:${MOCK_OWNER_ID}`, actorName: currentAdmin().username, reason: r, at: nowString() });
+    audit(on ? 'telegram.emergency_on' : 'telegram.emergency_off', 'telegram.emergency', true, r, { on: !on }, { on });
+    return emergencyState();
+  });
+}
+
+// ---------------- 第 6 批：暂停受理人工申请（TB-38）、告警邮件撤销链接（TB-37） ----------------
+export const intakeLog: IntakeChange[] = [];
+
+function intakeState(): IntakeState {
+  const last = intakeLog[intakeLog.length - 1];
+  return {
+    paused: last?.paused ?? false,
+    changedAt: last?.at ?? null,
+    changedBy: last?.actorName ?? null,
+    reason: last?.reason ?? null,
+    canOperate: currentAdmin().id === MOCK_OWNER_ID,
+    ownerConfigured: true,
+    history: [...intakeLog].reverse(),
+  };
+}
+
+export function getRecoveryIntake(): Promise<IntakeState> {
+  return mutateRead(() => {
+    requirePerm('recovery:review');
+    return intakeState();
+  });
+}
+
+export function setRecoveryIntake(paused: boolean, reason: string, password: string): Promise<IntakeState> {
+  return mutate(() => {
+    requirePerm('recovery:review');
+    if (currentAdmin().id !== MOCK_OWNER_ID) {
+      audit(paused ? 'recovery.intake_pause' : 'recovery.intake_resume', 'recovery.intake', true, 'NOT_OWNER', null, null);
+      throw new ApiError('errors.forbidden');
+    }
+    const r = requireReason(reason);
+    requireAdminPassword(password);
+    if (intakeState().paused === paused) throw new ApiError('errors.intakeUnchanged');
+    intakeLog.push({ id: intakeLog.length + 1, paused, actor: `admin:${MOCK_OWNER_ID}`, actorName: currentAdmin().username, reason: r, at: nowString() });
+    audit(paused ? 'recovery.intake_pause' : 'recovery.intake_resume', 'recovery.intake', true, r, { paused: !paused }, { paused });
+    return intakeState();
+  });
+}
+
+/** 原型：令牌 demo-revoke-token-0001（对应第一份进行中的申请）能用一次 */
+export const MOCK_REVOKE_TOKEN = 'demo-revoke-token-0001';
+export const usedRevokeTokens = new Set<string>();
+
+export function peekRecoveryRevoke(token: string): Promise<RevokePeek> {
+  return respond(() => {
+    // 和后端一样：令牌还能用就返回申请（不管申请是不是已经结束），页面按状态决定能不能撤销
+    const r = recoveries[0];
+    if (token !== MOCK_REVOKE_TOKEN || usedRevokeTokens.has(token) || !r) return { valid: false, id: null, kind: null, customerId: null, status: null, executeAt: null };
+    return { valid: true, id: Number(r.id), kind: r.kind, customerId: r.customerId, status: r.status, executeAt: r.executeAt };
+  });
+}
+
+export function revokeRecoveryByLink(token: string): Promise<RevokeLinkResult> {
+  return mutate(() => {
+    if (token !== MOCK_REVOKE_TOKEN || usedRevokeTokens.has(token)) return 'invalid' as RevokeLinkResult;
+    usedRevokeTokens.add(token);
+    const r = recoveries[0];
+    if (!r || !['objection', 'proof', 'approved'].includes(r.status)) return 'not_open' as RevokeLinkResult;
+    r.status = 'cancelled';
+    r.closedBy = 'mail';
+    r.closeReason = '告警邮件里的撤销链接';
+    r.closedAt = nowString();
+    return 'cancelled' as RevokeLinkResult;
+  });
+}

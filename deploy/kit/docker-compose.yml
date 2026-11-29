@@ -65,6 +65,9 @@ services:
       # 测试环境官网不让搜索引擎收录（X-Robots-Tag: noindex + robots.txt 全部禁止，测试环境验收 T-2）；生产要让官网被收录时设 "false"。
       # 这个开关只管官网，客户端、后台、报价子域名在 Nginx 配置里写死永远不收录
       FX_NGINX_NOINDEX: "true"
+      # 第一阶段只走 Telegram（TB-33，TG 机器人第 2 批）：官网的"开始交易"、注册、登录去机器人（生产的机器人用户名在 docker-compose.production.yml）
+      FX_NGINX_BOT_URL: https://t.me/${FX_TG_BOT_USERNAME:-TradingAssistTestBot}
+      FX_NGINX_TG_ONLY: ${FX_PHASE1_TELEGRAM_ONLY:-false}
     volumes:
       # 只挂 Trading 自己那张证书（live 里是指向 archive 的相对链接，两个目录都要）；同机 TopUP 的证书和私钥不挂进来
       - /etc/letsencrypt/live/trading:/etc/letsencrypt/live/trading:ro
@@ -93,6 +96,9 @@ services:
       FX_REDIS_PORT: "6379"
       FX_REDIS_PASSWORD: ${FX_REDIS_PASSWORD:?缺少 FX_REDIS_PASSWORD}
       # JVM 上限：堆 144 + 元空间 104 + 代码缓存 40 + 直接内存 16 = 304，线程栈 512K × 约 80 + 本机内存，容器 348（开发机实测并发后约 287，测试服务器跑 30 分钟约 286）
+      # TG 机器人（第 1 批，11/27 开发机实测，同样的 JVM 参数，TelegramBots 10.4）：没填令牌时元空间约 82 MB、容器约 271 MB（峰值 292）；机器人开着 + 每秒约 20 条消息 3 分钟：
+      # 元空间约 91 MB（离 104m 只剩约 13 MB）、容器约 285 MB（峰值 318 / 348）、线程 60 → 68。测试机要填令牌前先 sudo trading set TR_META_APP 120m、TR_MEM_APP 380m
+      # （调完容器合计 996 MB，比 Amos 批准的 964 MB 多 32 MB：列在 Amos 统一验收清单里由 Amos 决定；trading set 改这两项只在测试环境可用）
       JAVA_TOOL_OPTIONS: -Xms64m -Xmx${TR_HEAP_APP:-144m} -XX:MaxMetaspaceSize=${TR_META_APP:-104m} -XX:ReservedCodeCacheSize=${TR_CODE_APP:-40m} -XX:MaxDirectMemorySize=${TR_DIRECT_APP:-16m} -Xss512k -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError -XX:TrimNativeHeapInterval=5000
       # 连接池（MySQL 最多 18 个连接：trading 12 + quote 3 + 备份 1 + 健康检查 1 + 余量 1）
       FX_DB_POOL_SIZE: ${TR_DB_POOL_APP:-12}
@@ -124,6 +130,27 @@ services:
       FX_PUSH_VAPID_SUBJECT: ${FX_PUSH_VAPID_SUBJECT:-}
       FX_ALERT_EMAILS: ${FX_ALERT_EMAILS:-}
       FX_RISK_ALERT_EMAILS: ${FX_RISK_ALERT_EMAILS:-}
+      # Telegram 机器人（TG 机器人第 1 批）：令牌只由 Amos 用 sudo trading set-key FX_TG_BOT_TOKEN 填，没填 = 机器人不启动（不建线程、不占内存）；
+      # 用户名 sudo trading set FX_TG_BOT_USERNAME 改，测试默认 TradingAssistTestBot（生产在 docker-compose.production.yml 里默认 TradingAssistBot）；
+      # 启动时核对令牌属于这个用户名，不一致不启动。网页地址（login_url 按钮）批 2 再填
+      FX_TG_BOT_TOKEN: ${FX_TG_BOT_TOKEN:-}
+      FX_TG_BOT_USERNAME: ${FX_TG_BOT_USERNAME:-TradingAssistTestBot}
+      FX_TG_WEB_URL: ${FX_TG_WEB_URL:-}
+      # 进入网页的方式：link（一次性链接，默认，验收反馈方案 ②：点了按钮在同一条消息上换成 60 秒链接，iOS 上一直在 Telegram 里打开）或 login-url（login_url 一键登录，要先 /setdomain）；
+      # 第一阶段只走 Telegram（TB-33）：关注册、邮箱登录、忘记密码，网页没有会话时显示"请在 Telegram 打开"。
+      # 默认关（第 2 批审查 🟡1），Amos 统一验收时 sudo trading set FX_PHASE1_TELEGRAM_ONLY true 打开
+      FX_TG_LOGIN_MODE: ${FX_TG_LOGIN_MODE:-link}
+      # 11/28 Amos 定：从机器人进网页的会话 7 天滑动有效期（7 天内用过就从那时再续 7 天）；sudo trading set FX_BOT_SESSION_DAYS 改（1～30）
+      FX_BOT_SESSION_DAYS: ${FX_BOT_SESSION_DAYS:-7}
+      FX_PHASE1_TELEGRAM_ONLY: ${FX_PHASE1_TELEGRAM_ONLY:-false}
+      # 第 5 批应急开关（TB-34）：另一个只管登录的机器人（网页「用 Telegram 登录」）。用户名 sudo trading set FX_TG_LOGIN_BOT_USERNAME，
+      # 令牌只由 Amos 用 sudo trading set-key FX_TG_LOGIN_BOT_TOKEN 填；都没填 = 开关打开了网页也不显示「用 Telegram 登录」。
+      # 能在后台开关的只有 Amos 的后台账号：sudo trading set FX_ADMIN_OWNER_ID <他的后台账号编号>（不写用户名）；没填 = 只能用 sudo trading set TR_TG_EMERGENCY_LOGIN
+      FX_TG_LOGIN_BOT_TOKEN: ${FX_TG_LOGIN_BOT_TOKEN:-}
+      FX_TG_LOGIN_BOT_USERNAME: ${FX_TG_LOGIN_BOT_USERNAME:-}
+      FX_ADMIN_OWNER_ID: ${FX_ADMIN_OWNER_ID:-}
+      # 第 6 批（TB-37）：告警邮件里撤销链接用的后台网址，按 ADMIN_DOMAIN 给（不用单独设）
+      FX_ADMIN_URL: https://${ADMIN_DOMAIN:?缺少 ADMIN_DOMAIN}
       # 测试管理员（做法 07）：只存令牌的 SHA-256，trading gen-test-admin 生成、test-admin-off 删除
       TEST_ADMIN_TOKEN_SHA256: ${TEST_ADMIN_TOKEN_SHA256:-}
     volumes:

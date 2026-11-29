@@ -45,6 +45,8 @@ export const listCustomers: typeof real.listCustomers = IS_MOCK ? mock.listCusto
 export const getCustomer: typeof real.getCustomer = IS_MOCK ? mock.getCustomer : real.getCustomer;
 /** POST /api/admin/customers/{id}/freeze（高危） */
 export const setCustomerFrozen: typeof real.setCustomerFrozen = IS_MOCK ? mock.setCustomerFrozen : real.setCustomerFrozen;
+/** POST /api/admin/customers/{id}/withdraw-unfreeze（高危，withdraw:unfreeze，第 4 批：人工解除提现冻结，要管理员密码） */
+export const unfreezeCustomerWithdraw: typeof real.unfreezeCustomerWithdraw = IS_MOCK ? mock.unfreezeCustomerWithdraw : real.unfreezeCustomerWithdraw;
 /** PUT /api/admin/customers/{id}/profile（高危，v2 E1：姓名、出生日期、国籍） */
 export const updateCustomerProfile: typeof real.updateCustomerProfile = IS_MOCK ? mock.updateCustomerProfile : real.updateCustomerProfile;
 /** GET /api/admin/customers/adjust-limits */
@@ -250,3 +252,39 @@ export const saveQuoteLicense: typeof real.saveQuoteLicense = IS_MOCK ? mockQuot
 export const setQuoteGate: typeof real.setQuoteGate = IS_MOCK ? mockQuote.setQuoteGate : real.setQuoteGate;
 /** GET /api/admin/quote-service/sources */
 export const getQuoteSources: typeof real.getQuoteSources = IS_MOCK ? mockQuote.getQuoteSources : real.getQuoteSources;
+
+// ---------- 第 4 批 4b：找回申请（权限 recovery:review，默认只有超管）、冻结时暂停的提现 ----------
+/** GET /api/admin/recoveries?status= */
+export const listRecoveries: typeof real.listRecoveries = IS_MOCK ? mock.listRecoveries : real.listRecoveries;
+/** GET /api/admin/recoveries/{id} */
+export const getRecovery: typeof real.getRecovery = IS_MOCK ? mock.getRecovery : real.getRecovery;
+/** POST /api/admin/recoveries/{id}/approve（高危：核对记录 + 后台密码；告警邮件） */
+export const approveRecovery: typeof real.approveRecovery = IS_MOCK ? mock.approveRecovery : real.approveRecovery;
+/** POST /api/admin/recoveries/{id}/reject（驳回换绑会封申请人的 TG） */
+export const rejectRecovery: typeof real.rejectRecovery = IS_MOCK ? mock.rejectRecovery : real.rejectRecovery;
+/** POST /api/admin/recoveries/{id}/revoke（Amos 本人撤销，直接生效） */
+export const revokeRecovery: typeof real.revokeRecovery = IS_MOCK ? mock.revokeRecovery : real.revokeRecovery;
+/** POST /api/admin/recoveries/{id}/keep（争议路径撤销请求：维持批准，后台密码） */
+export const keepRecovery: typeof real.keepRecovery = IS_MOCK ? mock.keepRecovery : real.keepRecovery;
+/** POST /api/admin/withdrawals/{id}/release-held（继续放款） */
+export const releaseHeldWithdrawal: typeof real.releaseHeldWithdrawal = IS_MOCK ? mock.releaseHeldWithdrawal : real.releaseHeldWithdrawal;
+/** POST /api/admin/withdrawals/{id}/cancel-held（取消并退回，高危） */
+export const cancelHeldWithdrawal: typeof real.cancelHeldWithdrawal = IS_MOCK ? mock.cancelHeldWithdrawal : real.cancelHeldWithdrawal;
+/** POST /api/admin/customers/{id}/telegram（第 4 批 4c：只有超管；高危、后台密码、告警邮件） */
+export const changeCustomerTelegram: typeof real.changeCustomerTelegram = IS_MOCK ? mock.changeCustomerTelegram : real.changeCustomerTelegram;
+
+// ---------- 第 5 批：应急开关（TB-34） ----------
+/** GET /api/admin/emergency */
+export const getEmergency: typeof real.getEmergency = IS_MOCK ? mock.getEmergency : real.getEmergency;
+/** POST /api/admin/emergency（只有 Amos 的后台账号；后台密码 + 原因；审计、告警邮件） */
+export const setEmergency: typeof real.setEmergency = IS_MOCK ? mock.setEmergency : real.setEmergency;
+
+// ---------- 第 6 批：暂停受理人工申请（TB-38）、告警邮件撤销链接（TB-37） ----------
+/** GET /api/admin/recovery-intake */
+export const getRecoveryIntake: typeof real.getRecoveryIntake = IS_MOCK ? mock.getRecoveryIntake : real.getRecoveryIntake;
+/** POST /api/admin/recovery-intake（只有 Amos 的后台账号；后台密码 + 原因；审计、告警邮件） */
+export const setRecoveryIntake: typeof real.setRecoveryIntake = IS_MOCK ? mock.setRecoveryIntake : real.setRecoveryIntake;
+/** POST /api/admin/public/recovery-revoke/peek（不用登录） */
+export const peekRecoveryRevoke: typeof real.peekRecoveryRevoke = IS_MOCK ? mock.peekRecoveryRevoke : real.peekRecoveryRevoke;
+/** POST /api/admin/public/recovery-revoke（不用登录；只能撤销） */
+export const revokeRecoveryByLink: typeof real.revokeRecoveryByLink = IS_MOCK ? mock.revokeRecoveryByLink : real.revokeRecoveryByLink;
