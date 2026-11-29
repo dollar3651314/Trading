@@ -141,6 +141,7 @@ case "$1" in
   compose) case " $* " in *" ps "*) echo fake-mysql-id ;; *" exec "*) [ -z "${FAKE_SQL_LOG:-}" ] || printf '%s\n' "$*" >> "$FAKE_SQL_LOG"
       # 应急开关的写事务回 FAKE_EM_CHANGED（默认 1 = 真的改了）；cancel-recovery 的写事务回请求编号 7，查结果回 FAKE_CANCEL_RESULT（默认 CANCELLED）
       case "$*" in *"SELECT COALESCE((SELECT turned_on"*) echo "${FAKE_EM_STATE:-0}" ;; *"START TRANSACTION; SET @cur"*) echo "${FAKE_EM_CHANGED:-1}" ;;
+        *realip.conf*) [ -z "${FAKE_RL_GW:-}" ] || echo "$FAKE_RL_GW" ;;
         *"account_recovery_cancel_request (recovery_id"*) echo 7 ;; *"SELECT COALESCE(result"*) echo "${FAKE_CANCEL_RESULT-CANCELLED}" ;;
         *START\ TRANSACTION*) ;; *) printf 'Uptime\t5\nmax_connections\t18\n' ;; esac ;; esac; exit 0 ;;
   # 轮流 / 独立模式的演练用：FAKE_TOPUP_RUNNING=1 时说 TopUP 的容器在跑；Trading 的容器一律"没在跑"
@@ -149,7 +150,8 @@ case "$1" in
   inspect) [ -n "${FAKE_QUOTE_HEALTHY:-}" ] && echo healthy; exit 0 ;;
   rm) exit 0 ;;
   # Trading 的 Docker 网络的子网（真实 IP 重叠检查用）：FAKE_SUBNETS
-  network) echo "${FAKE_SUBNETS:-}"; exit 0 ;;
+  # docker-gateway：trading_egress 网络的网关 FAKE_GATEWAY
+  network) case "$*" in *Gateway*) echo "${FAKE_GATEWAY:-}" ;; *) echo "${FAKE_SUBNETS:-}" ;; esac; exit 0 ;;
   # 镜像的版本号（trading update 用）：FAKE_REVISION
   image) [ -n "${FAKE_REVISION:-}" ] && echo "$FAKE_REVISION"; exit 0 ;;
   *) exit 1 ;;
@@ -274,6 +276,19 @@ if gw -e TR_REAL_IP_HEADER=X-Forwarded-For -e "TR_REAL_IP_FROM=172.18.0.0/16"; t
 else
   check "网关模式 Nginx 能起来（地址段不合法）" false
 fi
+# 11/29 docker-gateway：只信任本容器默认路由的网关（/32）。宿主机直接连容器地址时来源就是这个网关（和生产平台代理经发布端口进来一样）；
+# 同一网络里别的容器（有自己的地址）、容器自己连 127.0.0.1 都不信任
+netgw=$(docker network inspect "$net" --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
+if gw -e TR_REAL_IP_HEADER=X-Forwarded-For -e TR_REAL_IP_FROM=docker-gateway; then
+  gwaddr=$(docker inspect "$net-gw" --format "{{(index .NetworkSettings.Networks \"$net\").IPAddress}}")
+  docker exec "$net-gw" nginx -t > /dev/null 2>&1 && echo "  ✓ docker-gateway：nginx -t 通过" || { echo "  ✗ docker-gateway：nginx -t 没通过"; fail=1; }
+  check "docker-gateway：realip.conf 只写网络网关的 /32、带 real_ip_recursive on" bash -c 'c=$(docker exec "$1" cat /etc/nginx/trading/realip.conf) && [ "$(grep -c "^set_real_ip_from" <<< "$c")" = 1 ] && grep -qx "set_real_ip_from $2/32;" <<< "$c" && grep -qx "real_ip_recursive on;" <<< "$c" && docker logs "$1" 2>&1 | grep -q "只认 Docker 网关 $2"' _ "$net-gw" "$netgw"
+  check "docker-gateway：从网关来（宿主机连容器地址）用 X-Forwarded-For；平台追加时取最右边不可信的那个" bash -c 'o=$(curl -s --max-time 5 -H "X-Forwarded-For: 1.2.3.4" "http://$1:8082/api/x") && grep -q "xri=1.2.3.4 " <<< "$o" && o=$(curl -s --max-time 5 -H "X-Forwarded-For: 9.9.9.9, 1.2.3.4" "http://$1:8082/api/x") && grep -q "xri=1.2.3.4 " <<< "$o"' _ "$gwaddr"
+  check "docker-gateway：同一网络里别的容器（自己的地址）带的 X-Forwarded-For 不信任" bash -c '! docker exec "$1" curl -s --max-time 5 -H "X-Forwarded-For: 1.2.3.4" "http://$2:8082/api/x" | grep -q "xri=1.2.3.4 "' _ "$net-app" "$gwaddr"
+  check "docker-gateway：容器自己连 127.0.0.1 带的也不信任" glacks "xri=1.2.3.4 " 8082 /api/x -H 'X-Forwarded-For: 1.2.3.4'
+else
+  check "网关模式 Nginx 能起来（docker-gateway）" false
+fi
 : "$gwip"
 docker rm -f "$net-gw" "$net-app" > /dev/null 2>&1 || true
 
@@ -301,6 +316,8 @@ check "生产的每天备份时间 UTC 18:10 写在 trading 命令里（systemd 
 check "重跑安装（TR_FIRST）、这台已经部署成功过：不清 paused、不当作没部署过（照样先做更新前备份）" bash -c 'prod_env; rm -f "$tmp/tr/state/first-pending" "$tmp/tr/state/skip"; echo IMAGE_TAG=prod-$(printf "a%.0s" {1..40}) > "$tmp/tr/state/image.env"; echo "$(printf "c%.0s" {1..40})" > "$tmp/tr/state/paused"; o=$(tr_run TR_FIRST=1 FAKE_REVISION=$(printf "c%.0s" {1..40}) bash deploy/kit/trading update); [ -s "$tmp/tr/state/paused" ] && ! grep -q "发现新版本" <<< "$o" && rm -f "$tmp/tr/state/paused" && o=$(tr_run TR_FIRST=1 TR_UPDATE_MIN_DISK_MB=0 FAKE_REVISION=$(printf "c%.0s" {1..40}) bash deploy/kit/trading update); grep -q "当前 $(printf "a%.0s" {1..40})" <<< "$o" && grep -q "没有备份加密密钥" <<< "$o"'
 check "重跑安装（TR_FIRST）、第一次部署没起来（first-pending）：不跳过上次失败的版本、不做更新前备份" bash -c 'prod_env; echo IMAGE_TAG=prod-$(printf "c%.0s" {1..40}) > "$tmp/tr/state/image.env"; : > "$tmp/tr/state/first-pending"; printf "c%.0s" {1..40} > "$tmp/tr/state/skip"; o=$(tr_run TR_FIRST=1 TR_UPDATE_MIN_DISK_MB=0 FAKE_REVISION=$(printf "c%.0s" {1..40}) bash deploy/kit/trading update); grep -q "当前 无" <<< "$o" && ! grep -q "没有备份加密密钥" <<< "$o" && [ ! -e "$tmp/tr/state/skip" ]'
 check "生产：TR_REAL_IP_FROM 和 Trading 实际的 Docker 子网（docker network inspect）重叠也拒绝，不重叠照常" bash -c 'prod_env; ! tr_run FAKE_SUBNETS="10.99.0.0/16 192.168.5.0/24" bash deploy/kit/trading set TR_REAL_IP_FROM 10.99.3.0/24 > /dev/null && ! grep -q "^TR_REAL_IP_FROM=" "$tmp/tr/.env" && tr_run FAKE_SUBNETS="10.99.0.0/16" bash deploy/kit/trading set TR_REAL_IP_FROM 10.98.0.0/16 > /dev/null && grep -q "^TR_REAL_IP_FROM=10.98.0.0/16$" "$tmp/tr/.env"'
+check "生产：TR_REAL_IP_FROM docker-gateway 接受（原样存关键字，显示 trading_egress 的网关）；status 写「只认 Docker 网关」" bash -c 'prod_env "TR_REAL_IP_HEADER=X-Forwarded-For"; o=$(tr_run FAKE_GATEWAY=172.20.0.1 FAKE_SUBNETS="172.20.0.0/16" bash deploy/kit/trading set TR_REAL_IP_FROM docker-gateway) && grep -q "只信任 Trading 网络的 Docker 网关 172.20.0.1" <<< "$o" && grep -q "^TR_REAL_IP_FROM=docker-gateway$" "$tmp/tr/.env" && o=$(tr_run FAKE_GATEWAY=172.20.0.1 bash deploy/kit/trading status) && grep -q "真实 IP：开（X-Forwarded-For，只认 Docker 网关 172.20.0.1）" <<< "$o"'
+check "生产：除了 docker-gateway 关键字，别的和 Docker 网络重叠的写法照旧拒绝（网关地址本身、/32、关键字混写）" bash -c 'prod_env; for v in 172.20.0.1 172.20.0.1/32 "docker-gateway,10.1.0.0/16" docker-gateway/32 Docker-Gateway; do tr_run FAKE_GATEWAY=172.20.0.1 FAKE_SUBNETS="172.20.0.0/16" bash deploy/kit/trading set TR_REAL_IP_FROM "$v" > /dev/null && exit 1; done; ! grep -q "^TR_REAL_IP_FROM=" "$tmp/tr/.env"'
 check "生产：两次检查隔了 15 分钟以上报\"可能休眠\"；trading on（停过再启动）之后第一次检查不误报" bash -c 'prod_env; echo $(( $(date +%s) - 3600 )) > "$tmp/tr/state/watch-last-run"; rm -f "$tmp/tr/state/watch"; tr_run bash deploy/kit/trading watch > /dev/null; grep -q "休眠" "$tmp/tr/state/watch" || exit 1; echo $(( $(date +%s) - 3600 )) > "$tmp/tr/state/watch-last-run"; tr_run TR_MIN_MEM_MB=1 bash deploy/kit/trading on > /dev/null; rm -f "$tmp/tr/state/watch"; tr_run bash deploy/kit/trading watch > /dev/null; ! grep -q "休眠" "$tmp/tr/state/watch"'
 # 首次部署标记（state/first-pending）：版本健康运行后由 watch、on、rollback 删掉。健康检查用一个本机小服务假扮（127.0.0.1:18082 回 status、version）
 fp_health() { # fp_health <version>：起假的健康检查，打印进程号
