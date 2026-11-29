@@ -15,7 +15,9 @@ import org.springframework.stereotype.Component;
 /**
  * 方案 B（11/28 Amos）"非 Telegram 打开被拦次数"的匿名计数：客户端网页的引导页显示一次计一次，按平台大类（IOS / ANDROID / OTHER）、按天（UTC）分桶。
  * <ul>
- *   <li><b>只存计数</b>：Redis 键 {@code fx:tggate:<日期>:<平台>}，值是次数，9 天后自动过期；不存 IP、客户号、UA、Cookie；</li>
+ *   <li><b>计数只存次数</b>：Redis 键 {@code fx:tggate:<日期>:<平台>}，值是次数，9 天后自动过期；计数里没有 IP、客户号、UA、Cookie
+ *       （接口的限流键里有 IP，1 分钟过期，见 {@link TgGateController}）；</li>
+ *   <li>按显示次数计，不是人数；真实 IP 开启前（网关后面所有人共用一个地址）限流按网关地址算，可能被刷或少算，仅供参考；</li>
  *   <li>后台仪表盘看近 7 天合计（{@link #lastDays}），Amos 据此判断"反馈多不多"；</li>
  *   <li>Redis 不可用时不计、不报错（计数不能影响页面）。</li>
  * </ul>

@@ -559,7 +559,7 @@
     "updatedAt": "更新于 {{time}}",
     "tgGate": "非 Telegram 打开被拦次数（近 7 天）",
     "tgGateDetail": "iOS {{ios}} · 安卓 {{android}} · 其他 {{other}}",
-    "tgGateHint": "客户端网页只在 Telegram 内置浏览器里能用；在别的浏览器打开时显示引导页，每显示一次计一次（匿名）"
+    "tgGateHint": "仅供参考：按显示次数计，可能被刷或少算（真实 IP 开启前）"
   },
   "depositStatus": {
     "confirming": "确认中",
