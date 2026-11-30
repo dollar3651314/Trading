@@ -72,6 +72,8 @@ class OpenServiceTest {
 
   @BeforeEach
   void setUp() {
+    // 11/30 起报价服务第一次见到某个品种时用最后保存的 K 线当质量守卫的基准：清掉别的测试类留下的 K 线，这里的第一条报价照旧当基准
+    jdbc.update("DELETE FROM market_kline");
     c = new OpenClient(port, clock);
     when(router.current(anyString())).thenReturn(Optional.of(new QuoteSource("alltick", "primary")));
   }
@@ -172,30 +174,30 @@ class OpenServiceTest {
     gate(true);
     K ext = key("EXTERNAL");
     K internal = key("INTERNAL_TEST");
-    resale("alltick", "EURUSD");
-    push("EURUSD");
-    push("GBPUSD");
+    resale("alltick", "BTCUSD");
+    push("BTCUSD");
+    push("ETHUSD");
     Set<String> codes = new HashSet<>();
     for (JsonNode s : c.call(ext.id(), ext.secret(), "GET", "/v1/symbols").body().path("items")) codes.add(s.path("code").asString());
-    assertThat(codes).containsExactly("EURUSD");
-    var q = c.call(ext.id(), ext.secret(), "GET", "/v1/quotes?symbols=EURUSD,GBPUSD");
+    assertThat(codes).containsExactly("BTCUSD");
+    var q = c.call(ext.id(), ext.secret(), "GET", "/v1/quotes?symbols=BTCUSD,ETHUSD");
     assertThat(q.body().path("items")).hasSize(1);
-    assertThat(q.body().path("unavailable").get(0).asString()).isEqualTo("GBPUSD");
-    assertThat(c.call(ext.id(), ext.secret(), "GET", "/v1/klines?symbol=GBPUSD&tf=1m").status()).isEqualTo(400);
+    assertThat(q.body().path("unavailable").get(0).asString()).isEqualTo("ETHUSD");
+    assertThat(c.call(ext.id(), ext.secret(), "GET", "/v1/klines?symbol=ETHUSD&tf=1m").status()).isEqualTo(400);
     // 内部测试 Key 不看转售授权
     assertThat(c.call(internal.id(), internal.secret(), "GET", "/v1/symbols").body().path("items").size()).isGreaterThan(1);
     try (OpenClient.Ws ws = c.connect(ext.id(), ext.secret())) {
       await("hello", () -> !ws.of("hello").isEmpty());
-      ws.send("{\"op\":\"subscribe\",\"symbols\":[\"EURUSD\",\"GBPUSD\"]}");
+      ws.send("{\"op\":\"subscribe\",\"symbols\":[\"BTCUSD\",\"ETHUSD\"]}");
       await("订阅回执", () -> !ws.of("subscribed").isEmpty());
-      assertThat(ws.of("subscribed").getFirst().path("symbols").toString()).isEqualTo("[\"EURUSD\"]");
+      assertThat(ws.of("subscribed").getFirst().path("symbols").toString()).isEqualTo("[\"BTCUSD\"]");
       JsonNode err = ws.of("error").getFirst();
       assertThat(err.path("code").asString()).isEqualTo("SYMBOL_NOT_AVAILABLE");
-      assertThat(err.path("symbols").toString()).contains("GBPUSD");
-      push("GBPUSD");
-      push("EURUSD");
-      await("EURUSD 推过来", () -> ws.quotes("EURUSD").size() >= 2);
-      assertThat(ws.quotes("GBPUSD")).isEmpty();
+      assertThat(err.path("symbols").toString()).contains("ETHUSD");
+      push("ETHUSD");
+      push("BTCUSD");
+      await("BTCUSD 推过来", () -> ws.quotes("BTCUSD").size() >= 2);
+      assertThat(ws.quotes("ETHUSD")).isEmpty();
     }
   }
 
@@ -203,24 +205,24 @@ class OpenServiceTest {
   void AC_Q1_切到没有转售授权的备源_对外这个品种暂无报价_不输出价格() throws Exception {
     gate(true);
     K ext = key("EXTERNAL");
-    resale("alltick", "EURUSD");
-    push("EURUSD");
+    resale("alltick", "BTCUSD");
+    push("BTCUSD");
     try (OpenClient.Ws ws = c.connect(ext.id(), ext.secret())) {
       await("hello", () -> !ws.of("hello").isEmpty());
-      ws.send("{\"op\":\"subscribe\",\"symbols\":[\"EURUSD\"]}");
-      await("快照", () -> !ws.quotes("EURUSD").isEmpty());
-      assertThat(ws.quotes("EURUSD").getFirst().path("status").asString()).isEqualTo("OPEN");
-      assertThat(ws.quotes("EURUSD").getFirst().has("bid")).isTrue();
-      when(router.current("EURUSD")).thenReturn(Optional.of(new QuoteSource("itick", "backup")));
-      push("EURUSD");
-      await("切到备源后的一条", () -> ws.quotes("EURUSD").size() >= 2);
-      JsonNode last = ws.quotes("EURUSD").getLast();
+      ws.send("{\"op\":\"subscribe\",\"symbols\":[\"BTCUSD\"]}");
+      await("快照", () -> !ws.quotes("BTCUSD").isEmpty());
+      assertThat(ws.quotes("BTCUSD").getFirst().path("status").asString()).isEqualTo("OPEN");
+      assertThat(ws.quotes("BTCUSD").getFirst().has("bid")).isTrue();
+      when(router.current("BTCUSD")).thenReturn(Optional.of(new QuoteSource("itick", "backup")));
+      push("BTCUSD");
+      await("切到备源后的一条", () -> ws.quotes("BTCUSD").size() >= 2);
+      JsonNode last = ws.quotes("BTCUSD").getLast();
       assertThat(last.path("status").asString()).isEqualTo("NO_QUOTE");
       assertThat(last.has("bid")).isFalse();
       assertThat(last.has("ask")).isFalse();
     }
-    var q = c.call(ext.id(), ext.secret(), "GET", "/v1/quotes?symbols=EURUSD");
-    assertThat(q.body().path("unavailable").get(0).asString()).as("现在在用的源没授权，列表和报价都拿不到").isEqualTo("EURUSD");
+    var q = c.call(ext.id(), ext.secret(), "GET", "/v1/quotes?symbols=BTCUSD");
+    assertThat(q.body().path("unavailable").get(0).asString()).as("现在在用的源没授权，列表和报价都拿不到").isEqualTo("BTCUSD");
   }
 
   // ---- 审查 🔴：畸形路径不能绕过内部 Key 和对外签名 ----
@@ -598,17 +600,17 @@ class OpenServiceTest {
   void AC_Q5_AC_Q8_每个接口的字段和开发者文档逐字段一致_外部Key收到的只有白名单字段() throws Exception {
     gate(true);
     K k = key("EXTERNAL");
-    for (String s : List.of("EURUSD", "GBPUSD")) resale("alltick", s);
-    jdbc.update("UPDATE quote_symbol SET name_zh = '欧元/美元', name_en = 'EUR/USD' WHERE code = 'EURUSD'");
-    for (int i = 0; i < 3; i++) push("EURUSD");
+    for (String s : List.of("DOGEUSD", "ADAUSD")) resale("alltick", s);
+    jdbc.update("UPDATE quote_symbol SET name_zh = '狗狗币/美元', name_en = 'DOGE/USD' WHERE code = 'DOGEUSD'");
+    for (int i = 0; i < 3; i++) push("DOGEUSD");
     Map<String, Set<String>> doc = docFields();
     assertThat(doc.keySet()).contains("symbols.item", "quotes.item", "klines.item", "usage.limits", "usage.day", "ticket", "ws.quote", "ws.hello", "ws.bar");
 
     JsonNode sym = c.call(k.id(), k.secret(), "GET", "/v1/symbols").body().path("items").get(0);
     assertThat(names(sym)).isEqualTo(doc.get("symbols.item"));
-    JsonNode q = c.call(k.id(), k.secret(), "GET", "/v1/quotes?symbols=EURUSD").body().path("items").get(0);
+    JsonNode q = c.call(k.id(), k.secret(), "GET", "/v1/quotes?symbols=DOGEUSD").body().path("items").get(0);
     assertThat(names(q)).isEqualTo(doc.get("quotes.item"));
-    JsonNode kl = c.call(k.id(), k.secret(), "GET", "/v1/klines?symbol=EURUSD&tf=1m").body();
+    JsonNode kl = c.call(k.id(), k.secret(), "GET", "/v1/klines?symbol=DOGEUSD&tf=1m").body();
     assertThat(names(kl.path("items").get(0))).isEqualTo(doc.get("klines.item"));
     JsonNode u = c.call(k.id(), k.secret(), "GET", "/v1/usage").body();
     assertThat(names(u.path("limits"))).isEqualTo(doc.get("usage.limits"));
@@ -617,7 +619,7 @@ class OpenServiceTest {
     assertThat(names(c.call(k.id(), k.secret(), "POST", "/v1/ws-ticket").body())).isEqualTo(doc.get("ticket"));
 
     // K 线和交易应用图表（trading-app 转发的内部接口，按品种小数位格式化）同一根数值相同
-    JsonNode internalBar = c.internal("GET", "/internal/klines?symbol=EURUSD&tf=1m&limit=1", null).body().get(0);
+    JsonNode internalBar = c.internal("GET", "/internal/klines?symbol=DOGEUSD&tf=1m&limit=1", null).body().get(0);
     JsonNode bar = kl.path("items").get(kl.path("items").size() - 1);
     assertThat(bar.path("time").asLong()).isEqualTo(internalBar.path("time").asLong());
     for (String f : List.of("open", "high", "low", "close")) {
@@ -626,20 +628,20 @@ class OpenServiceTest {
 
     try (OpenClient.Ws ws = c.connect(k.id(), k.secret())) {
       await("hello", () -> !ws.of("hello").isEmpty());
-      ws.send("{\"op\":\"subscribe\",\"symbols\":[\"EURUSD\"]}");
+      ws.send("{\"op\":\"subscribe\",\"symbols\":[\"DOGEUSD\"]}");
       await("订阅生效", () -> !ws.of("subscribed").isEmpty());
-      ws.send("{\"op\":\"watchBars\",\"keys\":[\"EURUSD|1m\"]}");
+      ws.send("{\"op\":\"watchBars\",\"keys\":[\"DOGEUSD|1m\"]}");
       // watchBars 没有回执：隔一会儿推一条，直到收到 K 线变化
       await("报价、K 线、心跳", () -> {
-        if (ws.of("bar").isEmpty()) push("EURUSD");
-        return ws.quotes("EURUSD").size() >= 2 && !ws.of("bar").isEmpty() && !ws.of("heartbeat").isEmpty();
+        if (ws.of("bar").isEmpty()) push("DOGEUSD");
+        return ws.quotes("DOGEUSD").size() >= 2 && !ws.of("bar").isEmpty() && !ws.of("heartbeat").isEmpty();
       });
       assertThat(names(ws.of("hello").getFirst())).isEqualTo(doc.get("ws.hello"));
       assertThat(names(ws.of("subscribed").getFirst())).isEqualTo(doc.get("ws.subscribed"));
-      assertThat(names(ws.quotes("EURUSD").getFirst())).as("第一条是快照").isEqualTo(doc.get("ws.quote"));
+      assertThat(names(ws.quotes("DOGEUSD").getFirst())).as("第一条是快照").isEqualTo(doc.get("ws.quote"));
       Set<String> live = new LinkedHashSet<>(doc.get("ws.quote"));
       live.remove("snapshot");
-      assertThat(names(ws.quotes("EURUSD").getLast())).isEqualTo(live);
+      assertThat(names(ws.quotes("DOGEUSD").getLast())).isEqualTo(live);
       assertThat(names(ws.of("bar").getFirst())).isEqualTo(doc.get("ws.bar"));
       assertThat(names(ws.of("heartbeat").getFirst())).isEqualTo(doc.get("ws.heartbeat"));
       // AC-Q8：外部 Key 收到的全部 REST 响应和推送，字段都在文档白名单里；没有报价商名、能否开仓、加点、客户、持仓、敞口、阈值

@@ -35,6 +35,12 @@ public enum ConfigKey {
   NOTIFY_MARGIN_CALL_THROTTLE_MINUTES("notify.marginCallThrottleMinutes", Unit.MINUTES, "notify", BigDecimal.ONE),
   /** 单个客户的持仓上限（USD 名义价值，含挂单）：在风控页改（权限 risk:user_limit），不在系统配置页 */
   RISK_PER_USER_LIMIT("risk.perUserLimitUsd", Unit.USDT, "risk", BigDecimal.ONE, false),
+  /**
+   * 11/30 外汇初始限额（Amos 批准外汇接 biquote 时的安全措施，迁移 V47）：外汇品种（类别 fx）单笔名义价值上限、一个客户外汇持仓 + 挂单合计上限（USD）。
+   * 在系统配置页改（分组 fxLimit）；默认 2,000 / 10,000
+   */
+  RISK_FX_MAX_ORDER_USD("risk.fx.maxOrderUsd", Unit.USDT, "fxLimit", BigDecimal.ONE),
+  RISK_FX_MAX_USER_USD("risk.fx.maxUserUsd", Unit.USDT, "fxLimit", BigDecimal.ONE),
   /** 追保线（保证金水平 %，100 即 100%）：在交易参数页改（权限 params:edit），不在系统配置页 */
   TRADING_MARGIN_CALL_LEVEL("trading.marginCallLevel", Unit.PERCENT, "trading", BigDecimal.ONE, false),
   /**

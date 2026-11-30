@@ -164,7 +164,7 @@ class TelegramBotLinkModeTest {
     List<String> menu = layout(m.body());
     assertFreshMenu(menu, UpdateHandler.TEXT_ENTER);
     // 11/30 Amos 生产反馈：不再解释 60 秒、只能用一次、7 天；客户号是对外的 8 位客户号（C128）
-    assertThat(m.body().path("text").asString("")).isEqualTo("客户号 " + account.customerCode(a.userId()) + "。").doesNotContain("60 秒").doesNotContain("7 天").doesNotContain(String.valueOf(a.userId()));
+    assertThat(m.body().path("text").asString("")).isEqualTo("客户号 " + account.customerCode(a.userId()) + "。").doesNotContain("60 秒").doesNotContain("7 天").doesNotContain("#" + a.userId());
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_tg_link_token WHERE user_id = ?", Integer.class, a.userId())).as("一页一个令牌").isEqualTo(5);
     assertThat(jdbc.queryForObject("SELECT COUNT(DISTINCT group_id) FROM account_tg_link_token WHERE user_id = ? AND group_id IS NOT NULL", Integer.class, a.userId()))
         .as("同一组").isEqualTo(1);

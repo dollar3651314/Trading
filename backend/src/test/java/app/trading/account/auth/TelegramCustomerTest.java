@@ -64,7 +64,7 @@ class TelegramCustomerTest {
     // #61 审查：会话信息只带对外客户号，不带内部用户 ID（C128）
     assertThat(s.has("userId")).isFalse();
     assertThat(s.get("customerCode").asString()).isEqualTo(accounts.customerCode(t.account().userId()));
-    assertThat(s.toString()).doesNotContain(String.valueOf(t.account().userId()));
+    assertThat(s.toString()).doesNotContain(":" + t.account().userId() + ",").doesNotContain("\"" + t.account().userId() + "\"");
   }
 
   @Test

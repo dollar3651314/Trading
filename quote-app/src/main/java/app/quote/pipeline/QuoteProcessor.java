@@ -9,8 +9,10 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -50,13 +52,15 @@ public class QuoteProcessor {
   private final Map<String, Instant> lastReceived = new ConcurrentHashMap<>();
   private final MeterRegistry metrics;
   private final Counter received;
-  private final Set<String> deviationPaused = ConcurrentHashMap.newKeySet();
+  /** 品种 → 暂停开仓的原因 */
+  private final Map<String, Set<String>> openPaused = new ConcurrentHashMap<>();
 
   QuoteProcessor(SymbolCatalog catalog, QuoteProperties props, Clock clock, MeterRegistry metrics, QuoteStream stream, KlineService klines) {
     this.klines = klines;
     this.catalog = catalog;
     this.props = props;
-    this.guard = new QualityGuard(props);
+    this.guard = new QualityGuard(props, sym -> catalog.get(sym).map(app.quote.catalog.QuoteSymbol::category).orElse(null), catalog::isOpen,
+        sym -> lastSaved(klines, sym));
     this.clock = clock;
     this.metrics = metrics;
     this.stream = stream;
@@ -127,15 +131,82 @@ public class QuoteProcessor {
    * 报价源偏差（两家价格对不上）：trading-app 暂停这个品种<b>开仓</b>；偏差回落后恢复。变了就在处理线程上把最新报价按新状态再推一条。
    */
   public void setDeviationPaused(String symbol, boolean paused) {
-    boolean changed = paused ? deviationPaused.add(symbol) : deviationPaused.remove(symbol);
-    if (changed) onStripe(symbol, () -> {
+    setOpenPaused(symbol, "deviation", paused);
+  }
+
+  /**
+   * 11/30：按原因暂停/恢复这个品种开仓（deviation 两家偏差 / stale 正在用的源过期 / reference 参考价粗校验偏差）。
+   * 报价帧的状态由 {@code QuoteRouter.current} 给出（任何一个原因都显示 deviation，trading-app 照旧"暂停开仓"，不用改）；
+   * 这里只在"有没有暂停"变了时把最新报价按新状态再推一条。
+   */
+  public void setOpenPaused(String symbol, String reason, boolean paused) {
+    boolean[] changed = {false};
+    openPaused.compute(symbol, (k, set) -> {
+      Set<String> s2 = set == null ? ConcurrentHashMap.newKeySet() : set;
+      boolean before = !s2.isEmpty();
+      if (paused) s2.add(reason);
+      else s2.remove(reason);
+      changed[0] = before != !s2.isEmpty();
+      return s2.isEmpty() ? null : s2;
+    });
+    if (changed[0]) onStripe(symbol, () -> {
       CleanQuote c = book.get(symbol);
       if (c != null) stream.publish(c);
     });
   }
 
+  /** 这个品种是否因为报价源问题暂停开仓（任何一个原因） */
   public boolean isDeviationPaused(String symbol) {
-    return deviationPaused.contains(symbol);
+    return openPaused.containsKey(symbol);
+  }
+
+  /** 暂停开仓的原因（没有暂停时为空） */
+  public Set<String> openPausedReasons(String symbol) {
+    Set<String> s = openPaused.get(symbol);
+    return s == null ? Set.of() : Set.copyOf(s);
+  }
+
+  /** 重启后质量守卫的基准：最后一根已保存的 1 分钟 K 线的收盘价，时间取这根 K 线结束的时刻 */
+  static Optional<QualityGuard.Seed> lastSaved(KlineService klines, String symbol) {
+    List<app.quote.kline.Bar> bars = klines.history(symbol, app.quote.protocol.Timeframe.M1, 1);
+    if (bars.isEmpty()) return Optional.empty();
+    app.quote.kline.Bar b = bars.getLast();
+    return Optional.of(new QualityGuard.Seed(b.close(), Instant.ofEpochSecond(b.time() + app.quote.protocol.Timeframe.M1.seconds)));
+  }
+
+  /** 质量守卫：备源 / 参考价是否认同某个价位（{@code feed.QuoteRouter} 设置，情况 (b) 自动重新起算基准用） */
+  public void setRebaseConfirmer(java.util.function.BiPredicate<String, BigDecimal> c) {
+    guard.setConfirmer(c);
+  }
+
+  /** 质量守卫：报价一直被判异常、等确认的品种 → 最新被拒的价格 */
+  public Map<String, BigDecimal> guardHeld() {
+    return guard.held();
+  }
+
+  /** 质量守卫：since 以后"管理员确认了、但下一条报价对不上确认价"的记录 */
+  public java.util.List<QualityGuard.Rebase> guardConfirmMismatches(Instant since) {
+    return guard.confirmMismatches(since);
+  }
+
+  /** 质量守卫：since 以后重新起算基准的记录 */
+  public java.util.List<QualityGuard.Rebase> guardRebases(Instant since) {
+    return guard.rebases(since);
+  }
+
+  /**
+   * 管理员确认重新起算基准（服务器命令 sudo trading quote-rebase 经 {@link GuardRebaseRequests}）：在这个品种的处理线程上做，最多等 5 秒。
+   * 只对正在等确认的品种有效
+   */
+  public boolean confirmGuardRebase(String symbol, String by) {
+    java.util.concurrent.CompletableFuture<Boolean> f = new java.util.concurrent.CompletableFuture<>();
+    onStripe(symbol, () -> f.complete(guard.confirmRebase(symbol, clock.instant(), by)));
+    try {
+      return f.get(5, java.util.concurrent.TimeUnit.SECONDS);
+    } catch (Exception e) {
+      if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+      return false;
+    }
   }
 
   /** 官网"示例行情"：模拟价直接推 sample（不经过质量守卫，不进交易链路） */

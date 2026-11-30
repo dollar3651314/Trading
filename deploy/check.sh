@@ -26,7 +26,7 @@ check "网关模式的 Nginx 启动脚本（sh）没有 shellcheck 警告" shell
 echo "== docker compose config"
 sed -E 's/^([A-Z0-9_]+)=$/\1=check-only-not-a-secret/' deploy/kit/.env.example > "$tmp/.env"
 # 不是密钥、有格式要求的几项留空（和服务器上没填时一样）
-sed -i -E 's/^(TR_ENV|TR_QUOTE_BIND|TR_REAL_IP_FROM|TR_REAL_IP_HEADER|TR_SHARE_WITH_TOPUP)=.*/\1=/' "$tmp/.env"
+sed -i -E 's/^(TR_ENV|TR_QUOTE_BIND|TR_REAL_IP_FROM|TR_REAL_IP_HEADER|TR_SHARE_WITH_TOPUP|FX_QUOTE_BINANCE_FUTURES_ENABLED|FX_QUOTE_BIQUOTE_ENABLED)=.*/\1=/' "$tmp/.env"
 echo "IMAGE_TAG=0000000000000000000000000000000000000000" > "$tmp/image.env"
 cfg() { docker compose --project-name trading --project-directory deploy/kit -f deploy/kit/docker-compose.yml --env-file "$tmp/.env" --env-file "$tmp/image.env" config "$@"; }
 check "compose 能解析" cfg -q
@@ -143,11 +143,20 @@ case "$1" in
       case "$*" in *"SELECT COALESCE((SELECT turned_on"*) echo "${FAKE_EM_STATE:-0}" ;; *"START TRANSACTION; SET @cur"*) echo "${FAKE_EM_CHANGED:-1}" ;;
         *realip.conf*) [ -z "${FAKE_RL_GW:-}" ] || echo "$FAKE_RL_GW" ;;
         *"account_recovery_cancel_request (recovery_id"*) echo 7 ;; *"SELECT COALESCE(result"*) echo "${FAKE_CANCEL_RESULT-CANCELLED}" ;;
+        *"quote_guard_rebase_request (symbol"*)
+          # FAKE_SQL_FAIL=timeout：一直不回（配 TR_SQL_TIMEOUT=1 演练超时）；=error：像 mysql 客户端一样在标准错误输出报错、退出码 1
+          case "${FAKE_SQL_FAIL:-}" in timeout) sleep 5 ;; error) echo "ERROR 1146 (42S02) at line 1: Table 'quote.quote_guard_rebase_request' doesn't exist" >&2; exit 1 ;; esac
+          echo 9 ;;
+        *"SELECT IFNULL(result"*) echo "${FAKE_REBASE_RESULT-CONFIRMED}" ;;
         *START\ TRANSACTION*) ;; *) printf 'Uptime\t5\nmax_connections\t18\n' ;; esac ;; esac; exit 0 ;;
   # 轮流 / 独立模式的演练用：FAKE_TOPUP_RUNNING=1 时说 TopUP 的容器在跑；Trading 的容器一律"没在跑"
   ps) case " $* " in *project=topup*) [ -z "${FAKE_TOPUP_RUNNING:-}" ] || echo fake-topup-id ;; *project=trading*) [ -z "${FAKE_TRADING_RUNNING:-}" ] || echo fake-trading-id ;; esac; exit 0 ;;
   # 报价服务容器的健康状态（wait_healthy 用）：FAKE_QUOTE_HEALTHY=1 时 healthy
-  inspect) [ -n "${FAKE_QUOTE_HEALTHY:-}" ] && echo healthy; exit 0 ;;
+  # MySQL 看门狗（11/30）：查 mysql 的进程号回 FAKE_MYSQL_PID（0 = 查不到、用记下的 cgroup 目录）
+  inspect) case "$*" in *State.Pid*) echo "${FAKE_MYSQL_PID-}"; exit 0 ;; esac; [ -n "${FAKE_QUOTE_HEALTHY:-}" ] && echo healthy; exit 0 ;;
+  # MySQL 看门狗：ping（docker exec）的退出码 FAKE_PING_RC（默认 1 = 没回应）；docker restart 记到 FAKE_RESTART_LOG
+  exec) exit "${FAKE_PING_RC:-1}" ;;
+  restart) [ -z "${FAKE_RESTART_LOG:-}" ] || echo "$2" >> "$FAKE_RESTART_LOG"; exit 0 ;;
   rm) exit 0 ;;
   # Trading 的 Docker 网络的子网（真实 IP 重叠检查用）：FAKE_SUBNETS
   # docker-gateway：trading_egress 网络的网关 FAKE_GATEWAY
@@ -206,7 +215,7 @@ check "生产：不挂证书（平台网关做 HTTPS）" jqp '[.services[].volum
 check "生产：每个容器 mem_limit = memswap_limit，合计 2,432 MB（1,024 + 512 + 768 + 64 + 64，生产方案 03 页）" jqp '([.services[] | (.mem_limit == .memswap_limit)] | all) and (([.services[].mem_limit | tonumber] | add) == (2432 * 1024 * 1024)) and ((.services["trading-app"].mem_limit | tonumber) == 1024 * 1048576) and ((.services["quote-app"].mem_limit | tonumber) == 512 * 1048576) and ((.services.mysql.mem_limit | tonumber) == 768 * 1048576)'
 check "生产：JVM 堆 + 元空间 + 代码缓存 + 直接内存（800、328）没超过容器上限" bash -c 'grep -q "Xmx\${TR_HEAP_APP:-512m} -XX:MaxMetaspaceSize=\${TR_META_APP:-160m} -XX:ReservedCodeCacheSize=\${TR_CODE_APP:-64m} -XX:MaxDirectMemorySize=\${TR_DIRECT_APP:-64m}" deploy/kit/docker-compose.production.yml && grep -q "Xmx\${TR_HEAP_QUOTE:-160m} -XX:MaxMetaspaceSize=\${TR_META_QUOTE:-112m} -XX:ReservedCodeCacheSize=\${TR_CODE_QUOTE:-40m} -XX:MaxDirectMemorySize=\${TR_DIRECT_QUOTE:-16m}" deploy/kit/docker-compose.production.yml'
 check "生产：CPU 上限 trading-app 2、quote-app 1、mysql 1、redis / web 各 0.5" jqp '.services["trading-app"].cpus == 2 and .services["quote-app"].cpus == 1 and .services.mysql.cpus == 1 and .services.redis.cpus == 0.5 and .services["trading-web"].cpus == 0.5'
-check "生产：不是测试环境（FX_ENV_LABEL 空、测试管理员哈希空），报价 live、开发者文档 auto、授权检查关、只开币安现货" jqp '.services["trading-app"].environment.FX_ENV_LABEL == "" and .services["trading-app"].environment.TEST_ADMIN_TOKEN_SHA256 == "" and .services["trading-app"].environment.FX_QUOTE_MARKET_SOURCE == "live" and .services["quote-app"].environment.FX_QUOTE_MARKET_SOURCE == "live" and .services["quote-app"].environment.FX_QUOTE_OPEN_DOCS == "auto" and .services["quote-app"].environment.FX_QUOTE_LICENSE_ENFORCE == "false" and .services["quote-app"].environment.FX_QUOTE_BINANCE_ENABLED == "true" and .services["quote-app"].environment.FX_QUOTE_BINANCE_FUTURES_ENABLED == "false"'
+check "生产：不是测试环境（FX_ENV_LABEL 空、测试管理员哈希空），报价 live、开发者文档 auto、授权检查关、币安现货和永续（11/30 黄金接币安）、biquote（11/30）" jqp '.services["trading-app"].environment.FX_ENV_LABEL == "" and .services["trading-app"].environment.TEST_ADMIN_TOKEN_SHA256 == "" and .services["trading-app"].environment.FX_QUOTE_MARKET_SOURCE == "live" and .services["quote-app"].environment.FX_QUOTE_MARKET_SOURCE == "live" and .services["quote-app"].environment.FX_QUOTE_OPEN_DOCS == "auto" and .services["quote-app"].environment.FX_QUOTE_LICENSE_ENFORCE == "false" and .services["quote-app"].environment.FX_QUOTE_BINANCE_ENABLED == "true" and .services["quote-app"].environment.FX_QUOTE_BINANCE_FUTURES_ENABLED == "true" and .services["quote-app"].environment.FX_QUOTE_BIQUOTE_ENABLED == "true"'
 check "生产：第一次启动只开加密货币、余额告警 5,000，官网只列 10 个加密货币、不显示价格（R-1、R-5）" jqp '.services["trading-app"].environment.FX_INIT_ENABLED_CATEGORIES == "crypto" and .services["trading-app"].environment.FX_INIT_BALANCE_MIN_USDT == "5000" and .services["trading-app"].environment.FX_PUBLIC_QUOTES_SOURCE == "simulated" and (.services["trading-app"].environment.FX_PUBLIC_QUOTES_SYMBOLS | split(",") | length == 10)'
 check "生产：Nginx 用平台网关模板、官网可以收录（只管 8084）、真实 IP 默认关" jqp '.services["trading-web"].environment.NGINX_ENVSUBST_TEMPLATE_DIR == "/etc/nginx/templates-gateway" and .services["trading-web"].environment.TR_NGINX_MODE == "gateway" and .services["trading-web"].environment.FX_NGINX_NOINDEX == "false" and .services["trading-web"].environment.TR_REAL_IP_HEADER == "off"'
 check "生产：MySQL 不写二进制日志、连接数 40 够两个连接池 + 备份 + 健康检查、缓冲池 384M" jqp '(.services.mysql.command | index("--disable-log-bin")) and (.services.mysql.command | index("--innodb-buffer-pool-size=384M")) and ((.services.mysql.command[] | select(startswith("--max-connections=")) | ltrimstr("--max-connections=") | tonumber) >= ((.services["trading-app"].environment.FX_DB_POOL_SIZE | tonumber) + (.services["quote-app"].environment.FX_QUOTE_DB_POOL_SIZE | tonumber) + 2))'
@@ -335,6 +344,10 @@ check "生产的每天备份时间 UTC 18:10 写在 trading 命令里（systemd 
 check "重跑安装（TR_FIRST）、这台已经部署成功过：不清 paused、不当作没部署过（照样先做更新前备份）" bash -c 'prod_env; rm -f "$tmp/tr/state/first-pending" "$tmp/tr/state/skip"; echo IMAGE_TAG=prod-$(printf "a%.0s" {1..40}) > "$tmp/tr/state/image.env"; echo "$(printf "c%.0s" {1..40})" > "$tmp/tr/state/paused"; o=$(tr_run TR_FIRST=1 FAKE_REVISION=$(printf "c%.0s" {1..40}) bash deploy/kit/trading update); [ -s "$tmp/tr/state/paused" ] && ! grep -q "发现新版本" <<< "$o" && rm -f "$tmp/tr/state/paused" && o=$(tr_run TR_FIRST=1 TR_UPDATE_MIN_DISK_MB=0 FAKE_REVISION=$(printf "c%.0s" {1..40}) bash deploy/kit/trading update); grep -q "当前 $(printf "a%.0s" {1..40})" <<< "$o" && grep -q "没有备份加密密钥" <<< "$o"'
 check "重跑安装（TR_FIRST）、第一次部署没起来（first-pending）：不跳过上次失败的版本、不做更新前备份" bash -c 'prod_env; echo IMAGE_TAG=prod-$(printf "c%.0s" {1..40}) > "$tmp/tr/state/image.env"; : > "$tmp/tr/state/first-pending"; printf "c%.0s" {1..40} > "$tmp/tr/state/skip"; o=$(tr_run TR_FIRST=1 TR_UPDATE_MIN_DISK_MB=0 FAKE_REVISION=$(printf "c%.0s" {1..40}) bash deploy/kit/trading update); grep -q "当前 无" <<< "$o" && ! grep -q "没有备份加密密钥" <<< "$o" && [ ! -e "$tmp/tr/state/skip" ]'
 check "生产：TR_REAL_IP_FROM 和 Trading 实际的 Docker 子网（docker network inspect）重叠也拒绝，不重叠照常" bash -c 'prod_env; ! tr_run FAKE_SUBNETS="10.99.0.0/16 192.168.5.0/24" bash deploy/kit/trading set TR_REAL_IP_FROM 10.99.3.0/24 > /dev/null && ! grep -q "^TR_REAL_IP_FROM=" "$tmp/tr/.env" && tr_run FAKE_SUBNETS="10.99.0.0/16" bash deploy/kit/trading set TR_REAL_IP_FROM 10.98.0.0/16 > /dev/null && grep -q "^TR_REAL_IP_FROM=10.98.0.0/16$" "$tmp/tr/.env"'
+check "11/30 黄金接币安：status 显示币安永续行情的开关（默认开；离线演练不连外网）；set FX_QUOTE_BINANCE_FUTURES_ENABLED 只认 true / false" bash -c 'prod_env; o=$(tr_run bash deploy/kit/trading status) && grep -q "币安永续行情（黄金、白银）：开（离线演练" <<< "$o" && ! tr_run bash deploy/kit/trading set FX_QUOTE_BINANCE_FUTURES_ENABLED yes > /dev/null && tr_run bash deploy/kit/trading set FX_QUOTE_BINANCE_FUTURES_ENABLED false > /dev/null && grep -q "^FX_QUOTE_BINANCE_FUTURES_ENABLED=false$" "$tmp/tr/.env" && o=$(tr_run bash deploy/kit/trading status) && grep -q "币安永续行情（黄金、白银）：关" <<< "$o"'
+check "11/30 黄金接币安：测试环境和生产的 compose 都默认打开币安永续、可以用 .env 关" bash -c 'grep -q "FX_QUOTE_BINANCE_FUTURES_ENABLED: \${FX_QUOTE_BINANCE_FUTURES_ENABLED:-true}" deploy/kit/docker-compose.yml && grep -q "FX_QUOTE_BINANCE_FUTURES_ENABLED: \${FX_QUOTE_BINANCE_FUTURES_ENABLED:-true}" deploy/kit/docker-compose.production.yml'
+check "11/30 biquote：status 显示 biquote 行情的开关（默认开；离线演练不连外网）；set FX_QUOTE_BIQUOTE_ENABLED 只认 true / false" bash -c 'prod_env; o=$(tr_run bash deploy/kit/trading status) && grep -q "biquote 行情（外汇、黄金白银、加密货币备源）：开（离线演练" <<< "$o" && ! tr_run bash deploy/kit/trading set FX_QUOTE_BIQUOTE_ENABLED yes > /dev/null && tr_run bash deploy/kit/trading set FX_QUOTE_BIQUOTE_ENABLED false > /dev/null && grep -q "^FX_QUOTE_BIQUOTE_ENABLED=false$" "$tmp/tr/.env" && o=$(tr_run bash deploy/kit/trading status) && grep -q "biquote 行情（外汇、黄金白银、加密货币备源）：关" <<< "$o"'
+check "11/30 biquote：测试环境和生产的 compose 都默认打开 biquote、可以用 .env 关" bash -c 'grep -q "FX_QUOTE_BIQUOTE_ENABLED: \${FX_QUOTE_BIQUOTE_ENABLED:-true}" deploy/kit/docker-compose.yml && grep -q "FX_QUOTE_BIQUOTE_ENABLED: \${FX_QUOTE_BIQUOTE_ENABLED:-true}" deploy/kit/docker-compose.production.yml'
 check "生产：TR_REAL_IP_FROM docker-gateway 接受（原样存关键字，显示 trading_egress 的网关）；status 写「只认 Docker 网关」" bash -c 'prod_env "TR_REAL_IP_HEADER=X-Forwarded-For"; o=$(tr_run FAKE_GATEWAY=172.20.0.1 FAKE_SUBNETS="172.20.0.0/16" bash deploy/kit/trading set TR_REAL_IP_FROM docker-gateway) && grep -q "只信任 Trading 网络的 Docker 网关 172.20.0.1" <<< "$o" && grep -q "^TR_REAL_IP_FROM=docker-gateway$" "$tmp/tr/.env" && o=$(tr_run FAKE_GATEWAY=172.20.0.1 bash deploy/kit/trading status) && grep -q "真实 IP：开（X-Forwarded-For，只认 Docker 网关 172.20.0.1）" <<< "$o"'
 check "生产：除了 docker-gateway 关键字，别的和 Docker 网络重叠的写法照旧拒绝（网关地址本身、/32、关键字混写）" bash -c 'prod_env; for v in 172.20.0.1 172.20.0.1/32 "docker-gateway,10.1.0.0/16" docker-gateway/32 Docker-Gateway; do tr_run FAKE_GATEWAY=172.20.0.1 FAKE_SUBNETS="172.20.0.0/16" bash deploy/kit/trading set TR_REAL_IP_FROM "$v" > /dev/null && exit 1; done; ! grep -q "^TR_REAL_IP_FROM=" "$tmp/tr/.env"'
 check "生产：两次检查隔了 15 分钟以上报\"可能休眠\"；trading on（停过再启动）之后第一次检查不误报" bash -c 'prod_env; echo $(( $(date +%s) - 3600 )) > "$tmp/tr/state/watch-last-run"; rm -f "$tmp/tr/state/watch"; tr_run bash deploy/kit/trading watch > /dev/null; grep -q "休眠" "$tmp/tr/state/watch" || exit 1; echo $(( $(date +%s) - 3600 )) > "$tmp/tr/state/watch-last-run"; tr_run TR_MIN_MEM_MB=1 bash deploy/kit/trading on > /dev/null; rm -f "$tmp/tr/state/watch"; tr_run bash deploy/kit/trading watch > /dev/null; ! grep -q "休眠" "$tmp/tr/state/watch"'
@@ -439,6 +452,50 @@ check "cancel-recovery：只认编号、原因必填；写撤销请求和审计�
   out=$(em_run env TR_CANCEL_WAIT_S=1 FAKE_CANCEL_RESULT= bash deploy/kit/trading cancel-recovery 14 "x") || exit 1; grep -q "已排队" <<< "$out" || exit 1
   : > "$tmp/em-sql"; env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_SQL_LOG="$tmp/em-sql" bash deploy/kit/trading cancel-recovery 12 "停着" > /dev/null 2>&1 && exit 1
   [ -s "$tmp/em-sql" ] && exit 1; true'
+check "11/30 quote-rebase：只认品种代码、原因必填；在报价库写请求、交易库写审计（原因十六进制）、等报价服务的结果；确认了发告警邮件；Trading 停着不写" bash -c '
+  mail_env ""
+  em_run bash deploy/kit/trading quote-rebase "eur;usd" "x" > /dev/null && exit 1; [ -s "$tmp/em-sql" ] && exit 1
+  em_run bash deploy/kit/trading quote-rebase EURUSD " " < /dev/null > /dev/null && exit 1; [ -s "$tmp/em-sql" ] && exit 1
+  out=$(em_run env TR_REBASE_WAIT_S=3 bash deploy/kit/trading quote-rebase EURUSD "x'"'"'); DROP") || exit 1; grep -q "EURUSD 已确认" <<< "$out" || exit 1
+  grep -q "INSERT INTO quote.quote_guard_rebase_request (symbol, requested_by, reason, created_at) VALUES ('"'"'EURUSD'"'"', '"'"'server:root'"'"', LEFT(CONVERT(UNHEX('"'"'7827293b2044524f50'"'"') USING utf8mb4), 500)" "$tmp/em-sql" && grep -q "'"'"'quote.guard_rebase'"'"'" "$tmp/em-sql" && ! grep -q "DROP" "$tmp/em-sql" || exit 1
+  grep -q "已发邮件：\[测试\] Trading 报价新价位已确认 EURUSD" "$tmp/tr/logs/trading.log" || exit 1
+  out=$(em_run env TR_REBASE_WAIT_S=3 FAKE_REBASE_RESULT=NOT_HELD bash deploy/kit/trading quote-rebase EURUSD "x") || exit 1; grep -q "没有在等确认" <<< "$out" || exit 1
+  out=$(em_run env TR_REBASE_WAIT_S=3 FAKE_REBASE_RESULT=NOT_FOUND bash deploy/kit/trading quote-rebase NOPE "x") && exit 1; grep -q "没有品种 NOPE" <<< "$out" || exit 1
+  : > "$tmp/em-sql"; env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_SQL_LOG="$tmp/em-sql" bash deploy/kit/trading quote-rebase EURUSD "停着" > /dev/null 2>&1 && exit 1
+  [ -s "$tmp/em-sql" ] && exit 1; exit 0'
+check "11/30 备份：mysqldump 在单独的临时容器里跑（trading_internal 网络、按服务名 mysql 连、有内存上限、密码只经 -e MYSQL_PWD），不再 exec 进 mysql 容器；被打断时删临时容器" bash -c '
+  f=deploy/kit/trading
+  grep -q "^DUMP_CONTAINER=trading-backup-dump$" "$f" || exit 1
+  grep -q "MYSQL_PWD=\$(envget MYSQL_ROOT_PASSWORD) timeout -k 10 \$((DUMP_TIMEOUT + 30)) docker run --rm --name \"\$DUMP_CONTAINER\" --network trading_internal" "$f" || exit 1
+  grep -q "\-\-memory \"\${mem}m\" \-\-memory-swap \"\${mem}m\" \-e MYSQL_PWD \-\-entrypoint sh" "$f" || exit 1
+  grep -q "mysqldump -h mysql -uroot --single-transaction --quick" "$f" || exit 1
+  ! grep -q "exec -T mysql .*mysqldump" "$f" || exit 1
+  ! sed -n "/^dump_encrypted()/,/^}/p" "$f" | grep -q "exec -T mysql" || exit 1
+  sed -n "/^kill_container_dumps()/,/^}/p" "$f" | grep -q "docker rm -f \"\$DUMP_CONTAINER\"" || exit 1'
+check "11/30 mysql：glibc 分配器参数（最多 2 块分配区、128 KB 以上直接向系统要、用完就还）" jqc '.services.mysql.environment as $e | $e.MALLOC_ARENA_MAX == "2" and $e.MALLOC_MMAP_THRESHOLD_ == "131072" and $e.MALLOC_TRIM_THRESHOLD_ == "131072"'
+check "11/30 mysql：生产叠加后同样有 glibc 分配器参数" jqp '.services.mysql.environment as $e | $e.MALLOC_ARENA_MAX == "2" and $e.MALLOC_MMAP_THRESHOLD_ == "131072" and $e.MALLOC_TRIM_THRESHOLD_ == "131072"'
+check "11/30 写数据库的命令分清「数据库没响应（超时）」和「SQL 出错」（打印 mysql 的错误文字），都不报成功" bash -c '
+  mail_env ""
+  out=$(em_run env TR_SQL_TIMEOUT=1 FAKE_SQL_FAIL=timeout bash deploy/kit/trading quote-rebase EURUSD "x") && exit 1; grep -q "数据库 1 秒没有响应（超时），没有改" <<< "$out" || exit 1
+  out=$(em_run env FAKE_SQL_FAIL=error bash deploy/kit/trading quote-rebase EURUSD "x") && exit 1; grep -q "数据库返回错误（退出码 1），没有改：ERROR 1146 (42S02)" <<< "$out" && ! grep -q "已确认" <<< "$out" || exit 1
+  grep -q "mysql_write \"\$sql\" \"应急开关没有改\"" deploy/kit/trading && grep -q "\"没有撤销\" | tr -cd" deploy/kit/trading || exit 1'
+check "11/30 MySQL 看门狗：ping 没回应并且 mysql 容器「触到上限」次数一直涨，连续 4 次才重启 mysql、发告警邮件；30 分钟内不重启第二次；只是没回应（没顶上限）不重启；Docker 查不到进程号时用记下的 cgroup 目录" bash -c '
+  mail_env ""; d="$tmp/wd"; rm -rf "$d"; mkdir -p "$d/cg"; : > "$tmp/restart-log"; rm -f "$tmp/tr/state/mysql-watchdog"
+  echo "$d/cg" > "$tmp/tr/state/mysql-cgroup"
+  wd() { echo "max $1" > "$d/cg/memory.events"; env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_TRADING_RUNNING=1 FAKE_MYSQL_PID=0 FAKE_RESTART_LOG="$tmp/restart-log" FAKE_CURL_ARGS="$tmp/curl-args" ${2:-} bash deploy/kit/trading memguard > /dev/null 2>&1; }
+  # 没顶上限（max 不涨）：不重启
+  for i in 1 2 3 4 5 6; do wd 7; done; [ -s "$tmp/restart-log" ] && exit 1
+  # 一直顶上限：第 4 次连续才重启
+  wd 10; wd 11; wd 12; [ -s "$tmp/restart-log" ] && exit 1
+  wd 13; grep -qx "trading-mysql-1" "$tmp/restart-log" || exit 1
+  grep -q "已发邮件：\[测试\] Trading MySQL 卡住，已自动重启" "$tmp/tr/logs/trading.log" || exit 1
+  # 30 分钟内又卡住：不重启第二次，只发一封"又卡住了"
+  : > "$tmp/restart-log"; for m in 20 21 22 23 24; do wd $m; done; [ -s "$tmp/restart-log" ] && exit 1
+  grep -q "MySQL 又卡住了" "$tmp/tr/logs/trading.log" || exit 1
+  # ping 有回应：计数清零
+  wd 30 FAKE_PING_RC=0; read -r _ s _ < "$tmp/tr/state/mysql-watchdog"; [ "$s" = 0 ] || exit 1
+  # TR_MYSQL_WATCHDOG=off：什么都不做
+  rm -f "$tmp/tr/state/mysql-watchdog"; for m in 40 41 42 43 44; do wd $m TR_MYSQL_WATCHDOG=off; done; [ -s "$tmp/restart-log" ] && exit 1; exit 0'
 check "status 的\"Amos 填的\"列出 set-key 清单里的每一项（验收反馈：以前漏了 FX_TG_LOGIN_BOT_TOKEN），只说是否、不显示值；登录机器人单独一行" bash -c '
   printf "FX_TG_LOGIN_BOT_TOKEN=not_a_real_token_check_only\nFX_TG_LOGIN_BOT_USERNAME=TradingLoginTestBot\n" > "$tmp/tr/.env"
   out=$(tr_run bash deploy/kit/trading status) || true

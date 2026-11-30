@@ -65,9 +65,27 @@ abstract class TradingTestSupport {
   @Autowired JdbcTemplate jdbc;
   @Autowired MockMvc mvc;
   @MockitoBean MailApi mail;
+  @Autowired app.trading.common.config.SystemConfig config;
 
   void quote(String symbol, String bid, String ask) {
     processor.process(new RawQuote(symbol, new BigDecimal(bid), new BigDecimal(ask), NOW));
+  }
+
+  /**
+   * 11/30 外汇初始限额（迁移 V47 默认单笔 2,000、合计 10,000 USD）：这些交易测试测的是别的规则，用的外汇手数（例如 USDJPY 1 手 = 10 万 USD）
+   * 本来就超过新限额，所以这里统一放宽到 10 亿（单客户总持仓上限 300 万照旧生效）；外汇限额本身由 {@code FxLimitTest} 用默认值测
+   */
+  @BeforeEach
+  void fxLimitsOutOfTheWay() {
+    config.setBySystem(app.trading.common.config.ConfigKey.RISK_FX_MAX_ORDER_USD, "1000000000", java.time.LocalDateTime.now());
+    config.setBySystem(app.trading.common.config.ConfigKey.RISK_FX_MAX_USER_USD, "1000000000", java.time.LocalDateTime.now());
+  }
+
+  /** 审查 🟡6：每个用例结束改回迁移 V47 的默认值，别的测试（同一个库）看到的仍是默认值 */
+  @org.junit.jupiter.api.AfterEach
+  void fxLimitsBackToDefaults() {
+    config.setBySystem(app.trading.common.config.ConfigKey.RISK_FX_MAX_ORDER_USD, "2000", java.time.LocalDateTime.now());
+    config.setBySystem(app.trading.common.config.ConfigKey.RISK_FX_MAX_USER_USD, "10000", java.time.LocalDateTime.now());
   }
 
   @BeforeEach

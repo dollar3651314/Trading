@@ -21,6 +21,10 @@
 
   <!-- 客户传来的公开编号换成内部 ID：只查这个客户自己的 -->
   <select id="idByPublicCode" resultType="java.lang.Long">SELECT id FROM account_recovery WHERE public_code = #{code} AND user_id = #{userId}</select>
+  <!-- 过渡兼容（2026-12-31 后删）：旧的数字按钮只认这个客户自己、还在进行中的申请，条件全在 SQL 里 -->
+  <select id="legacyOpenId" resultType="java.lang.Long">
+    SELECT id FROM account_recovery WHERE id = #{id} AND user_id = #{userId} AND status IN ('OBJECTION', 'PROOF', 'APPROVED')
+  </select>
   <select id="publicCodeOf" resultType="string">SELECT public_code FROM account_recovery WHERE id = #{id}</select>
   <update id="fillPublicCode">UPDATE account_recovery SET public_code = #{code} WHERE id = #{id} AND public_code IS NULL</update>
 

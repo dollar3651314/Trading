@@ -353,8 +353,7 @@ class RecoveryService implements RecoveryApi {
   @Override
   public java.util.Optional<Long> legacyOpenId(long userId, long recoveryId) {
     // 过渡兼容，2026-12-31 之后删掉（见 RecoveryApi.legacyOpenId）
-    RecoveryMapper.Row r = mapper.byId(recoveryId);
-    return r != null && r.userId == userId && OPEN.contains(r.status) ? java.util.Optional.of(r.id) : java.util.Optional.empty();
+    return java.util.Optional.ofNullable(mapper.legacyOpenId(recoveryId, userId));
   }
 
   @Override

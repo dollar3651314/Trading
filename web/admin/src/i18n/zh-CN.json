@@ -372,6 +372,7 @@
   "configGroup": {
     "adjust": "余额调整",
     "deposit": "入金",
+    "fxLimit": "外汇限额",
     "hotWallet": "热钱包余额告警",
     "notify": "通知",
     "payment": "钱包提供方余额告警",
@@ -396,6 +397,8 @@
     "login_lockThreshold": "登录失败锁定次数",
     "notify_marginCallThrottleMinutes": "追保通知节流",
     "payment_balance_minUsdt": "钱包提供方可用余额告警下限（USDT）",
+    "risk_fx_maxOrderUsd": "外汇单笔名义价值上限（USD）",
+    "risk_fx_maxUserUsd": "一个客户外汇持仓 + 挂单合计上限（USD）",
     "telegram_enabled": "Telegram 机器人总开关",
     "telegram_signup_allowIds": "允许授权开户的 Telegram 用户编号",
     "telegram_withdraw_enabled": "Telegram 客户提现（第 4 批验收后打开）",
