@@ -276,4 +276,75 @@ class QualityGuardTest {
     Instant later = next.plusSeconds(1);
     assertThat(g.evaluate(q("EURUSD", "1.20000", "1.20002", later), later)).as("确认已经作废，1.20 又是异常").isEqualTo(QuoteStatus.ABNORMAL);
   }
+
+  // ---- 12/02 审查：重启后用最后保存的价格当基准；断档扫描上限按"没跨过休市"处理 ----
+
+  /** 带启动基准：EURUSD 的最后保存价 1.10001（时间 seedAt）；isOpen 同 withWeekend */
+  static QualityGuard seeded(Instant seedAt, java.util.function.BiPredicate<String, Instant> isOpen) {
+    return new QualityGuard(BY_CLASS, sym -> "EURUSD".equals(sym) ? "fx" : null, isOpen,
+        sym -> "EURUSD".equals(sym) ? java.util.Optional.of(new QualityGuard.Seed(new BigDecimal("1.10001"), seedAt)) : java.util.Optional.empty());
+  }
+
+  static final java.util.function.BiPredicate<String, Instant> ALWAYS_OPEN = (sym, t) -> true;
+
+  @Test
+  void 重启后第一条报价和最后保存的价格比_超出阈值是异常_不再不经检查就接受() {
+    QualityGuard g = seeded(T0.minusSeconds(60), ALWAYS_OPEN);
+    assertThat(g.evaluate(q("EURUSD", "1.13300", "1.13302", T0), T0)).as("重启 1 分钟，跳了 3%").isEqualTo(QuoteStatus.ABNORMAL);
+    assertThat(g.evaluate(q("EURUSD", "1.10100", "1.10102", T0.plusSeconds(1)), T0.plusSeconds(1))).as("接近保存的价格").isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.rebases(T0.minusSeconds(3600))).isEmpty();
+  }
+
+  @Test
+  void 重启时保存的价格已经超过5分钟_中间没跨休市_第一条超出阈值的报价按情况b等确认_备源认同才接受() {
+    QualityGuard g = seeded(T0.minus(Duration.ofMinutes(10)), ALWAYS_OPEN);
+    assertThat(g.evaluate(q("EURUSD", "1.13300", "1.13302", T0), T0)).isEqualTo(QuoteStatus.ABNORMAL);
+    assertThat(g.held()).as("马上进入等确认").containsOnlyKeys("EURUSD");
+    java.util.concurrent.atomic.AtomicBoolean agrees = new java.util.concurrent.atomic.AtomicBoolean(true);
+    g.setConfirmer((sym, mid) -> agrees.get());
+    Instant t = T0.plusSeconds(1);
+    assertThat(g.evaluate(q("EURUSD", "1.13300", "1.13302", t), t)).as("备源认同").isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.rebases(T0)).singleElement().satisfies(r -> assertThat(r.how()).isEqualTo("confirmed"));
+  }
+
+  @Test
+  void 重启时保存的价格是休市前的_跨过休市_第一条跳空的报价自动接受并记一条() {
+    Instant close = T0.minus(Duration.ofHours(47));
+    Instant open = T0.minus(Duration.ofMinutes(1));
+    QualityGuard g = seeded(T0.minus(Duration.ofHours(48)), (sym, t) -> t.isBefore(close) || !t.isBefore(open));
+    assertThat(g.evaluate(q("EURUSD", "1.12000", "1.12002", T0), T0)).isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.rebases(T0.minus(Duration.ofDays(3)))).singleElement().satisfies(r -> {
+      assertThat(r.how()).isEqualTo("gap");
+      assertThat(r.from()).isEqualByComparingTo("1.10001");
+    });
+  }
+
+  @Test
+  void 没有保存的价格_第一条报价照旧当基准() {
+    QualityGuard g = seeded(T0, ALWAYS_OPEN);
+    assertThat(g.evaluate(q("XAUUSD", "4170.0", "4170.4", T0), T0)).isEqualTo(QuoteStatus.FRESH);
+  }
+
+  @Test
+  void 断档超过2万分钟不再逐分钟检查_按没有跨过休市处理_要确认() {
+    // 休市在第 15～16 天之间（超过 2 万分钟 ≈ 13.9 天才出现），断档 20 天
+    Instant close = T0.minus(Duration.ofDays(5));
+    Instant open = T0.minus(Duration.ofDays(4));
+    QualityGuard g = seeded(T0.minus(Duration.ofDays(20)), (sym, t) -> t.isBefore(close) || !t.isBefore(open));
+    assertThat(g.evaluate(q("EURUSD", "1.13300", "1.13302", T0), T0)).as("扫到上限还没看到休市：不自动接受").isEqualTo(QuoteStatus.ABNORMAL);
+    assertThat(g.held()).containsOnlyKeys("EURUSD");
+    assertThat(QualityGuard.CROSSED_CLOSE_SCAN_LIMIT).isEqualTo(20000);
+  }
+
+  @Test
+  void 启动基准取最后一根保存的1分钟K线的收盘价_时间是这根K线结束的时刻() {
+    app.quote.kline.KlineService klines = org.mockito.Mockito.mock(app.quote.kline.KlineService.class);
+    long start = T0.getEpochSecond() - 120;
+    org.mockito.Mockito.when(klines.history("EURUSD", app.quote.protocol.Timeframe.M1, 1)).thenReturn(java.util.List.of(
+        new app.quote.kline.Bar("EURUSD", app.quote.protocol.Timeframe.M1, start, new BigDecimal("1.1"), new BigDecimal("1.2"), new BigDecimal("1.0"),
+            new BigDecimal("1.15"), 3)));
+    org.mockito.Mockito.when(klines.history("GBPUSD", app.quote.protocol.Timeframe.M1, 1)).thenReturn(java.util.List.of());
+    assertThat(QuoteProcessor.lastSaved(klines, "EURUSD")).contains(new QualityGuard.Seed(new BigDecimal("1.15"), Instant.ofEpochSecond(start + 60)));
+    assertThat(QuoteProcessor.lastSaved(klines, "GBPUSD")).isEmpty();
+  }
 }

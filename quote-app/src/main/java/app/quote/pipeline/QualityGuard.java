@@ -64,6 +64,12 @@ public class QualityGuard {
   private final Function<String, String> categoryOf;
   /** 品种在某个时刻是否开市（判断断档中间有没有跨过休市）；没给时当作一直开市（断档一律按 (b)） */
   private final java.util.function.BiPredicate<String, Instant> isOpen;
+  /** 启动后每个品种第一次用到时的基准（最后一根已保存的 1 分钟 K 线的收盘价），没有为空 */
+  private final Function<String, java.util.Optional<Seed>> seeder;
+
+  /** 启动时的基准：mid = 价格，at = 这个价格的时间（当作"最后一次正常报价"和"最后一次收到报价"的时间） */
+  public record Seed(BigDecimal mid, Instant at) {}
+
   /** 管理员确认后，下一条报价对不上确认价的记录（告警邮件） */
   private final Deque<Rebase> mismatches = new java.util.concurrent.ConcurrentLinkedDeque<>();
   private final Map<String, State> states = new ConcurrentHashMap<>();
@@ -86,16 +92,53 @@ public class QualityGuard {
 
   /** isOpen：品种在某个时刻是否开市（{@code SymbolCatalog.isOpen}） */
   QualityGuard(QuoteProperties p, Function<String, String> categoryOf, java.util.function.BiPredicate<String, Instant> isOpen) {
+    this(p, categoryOf, isOpen, sym -> java.util.Optional.empty());
+  }
+
+  /**
+   * seeder：12/02 审查——重启后没有基准，第一条报价以前不经检查就被接受。现在每个品种第一次用到时，用最后一根已保存的 K 线收盘价当基准
+   * （时间当作"最后一次正常报价"）：第一条报价超出阈值时照常判异常；基准已经超过 rebase-after，只有中间跨过了休市才自动接受，
+   * 否则按情况 (b) 等备源 / 参考价认同或管理员确认
+   */
+  QualityGuard(QuoteProperties p, Function<String, String> categoryOf, java.util.function.BiPredicate<String, Instant> isOpen,
+      Function<String, java.util.Optional<Seed>> seeder) {
     this.p = p;
     this.categoryOf = categoryOf;
     this.isOpen = isOpen;
+    this.seeder = seeder;
   }
 
-  /** from 到 to 之间这个品种有没有休市的时候（每分钟看一次，最多看 2 万次；更长的断档当作跨过了休市） */
+  private State newState(String symbol) {
+    State s = new State();
+    try {
+      seeder.apply(symbol).ifPresent(seed -> {
+        s.mid = seed.mid();
+        s.acceptedAt = seed.at();
+        s.seenAt = seed.at();
+        log.info("品种 {} 用最后保存的价格 {}（{}）当质量守卫的基准", symbol, seed.mid(), seed.at());
+      });
+    } catch (RuntimeException e) {
+      log.warn("品种 {} 读取启动基准失败（没有基准，第一条报价当基准）：{}", symbol, e.toString());
+    }
+    return s;
+  }
+
+  /** 断档最多按分钟看这么多次（约 13.9 天） */
+  static final int CROSSED_CLOSE_SCAN_LIMIT = 20000;
+
+  /**
+   * from 到 to 之间这个品种有没有休市的时候，每分钟看一次（交易时段按分钟配置，分钟粒度够用）。
+   * 最多看 {@link #CROSSED_CLOSE_SCAN_LIMIT} 次：防止很长的断档（例如品种停用了几个月）每条报价都扫几十万次。
+   * 12/02 审查：超过上限时<b>按"没有跨过休市"处理</b>（fail closed）——新价超出阈值就按情况 (b) 等备源 / 参考价认同或管理员确认，
+   * 不自动接受（以前是当作跨过了休市、自动接受）
+   */
   private boolean crossedClose(String symbol, Instant from, Instant to) {
     int n = 0;
     for (Instant t = from; t.isBefore(to); t = t.plusSeconds(60)) {
-      if (++n > 20000) return true;
+      if (++n > CROSSED_CLOSE_SCAN_LIMIT) {
+        log.warn("品种 {} 的断档太长（{} → {}），超过 {} 分钟不再逐分钟检查，按没有跨过休市处理（要确认）", symbol, from, to, CROSSED_CLOSE_SCAN_LIMIT);
+        return false;
+      }
       if (!isOpen.test(symbol, t)) return true;
     }
     return !isOpen.test(symbol, to.minusMillis(1));
@@ -113,7 +156,7 @@ public class QualityGuard {
     if (q.ask().subtract(q.bid()).divide(mid, MC).compareTo(t.maxSpreadRate()) > 0) return QuoteStatus.ABNORMAL;
     if (Math.abs(now.toEpochMilli() - q.time().toEpochMilli()) > p.staleAfter().toMillis()) return QuoteStatus.STALE;
 
-    State s = states.computeIfAbsent(q.symbol(), k -> new State());
+    State s = states.computeIfAbsent(q.symbol(), this::newState);
     Instant prevSeen = s.seenAt;
     s.seenAt = now;
     Instant from = now.minus(p.volatilityWindow());
