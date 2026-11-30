@@ -62,12 +62,13 @@ class BiquoteRoutingTest {
   /** 和 quote.yml 一样的保护参数：外汇、贵金属 5 秒过期暂停开仓；贵金属 5 秒切备源、偏差 0.4% 切备源；EURUSD 对币安 EURUSDT 粗校验 1% */
   static QuoteFeedsProperties props(boolean biquote, boolean binance) {
     QuoteFeedsProperties.Policies policies = new QuoteFeedsProperties.Policies(Map.of(
-        "fx", new QuoteFeedsProperties.Policy(Duration.ofSeconds(5), null, null, null),
-        "METAL", new QuoteFeedsProperties.Policy(Duration.ofSeconds(5), Duration.ofSeconds(5), new BigDecimal("0.004"), "switch")), null);
+        "fx", new QuoteFeedsProperties.Policy(Duration.ofSeconds(5), null, null, null, null, Duration.ofSeconds(20)),
+        "METAL", new QuoteFeedsProperties.Policy(Duration.ofSeconds(5), Duration.ofSeconds(5), new BigDecimal("0.004"), "switch", new BigDecimal("0.002"),
+            Duration.ofSeconds(20))), null);
     return new QuoteFeedsProperties("alltick", Duration.ofSeconds(10), Duration.ofSeconds(30), new BigDecimal("0.005"), Duration.ofSeconds(5), BigDecimal.ONE,
         Duration.ofSeconds(60), null, null, null, null, null,
         new QuoteFeedsProperties.Binance(binance, "ws://127.0.0.1:1", true, "ws://127.0.0.1:1/public", null, 0, null), ROUTES,
-        new QuoteFeedsProperties.Biquote(biquote, null, false), policies,
+        new QuoteFeedsProperties.Biquote(biquote, null, false, null), policies,
         List.of(new QuoteFeedsProperties.ReferenceCheck("EURUSD", "binance:spot:EURUSDT", new BigDecimal("0.01"))));
   }
 
@@ -131,34 +132,104 @@ class BiquoteRoutingTest {
     assertThat(r.current("XAUUSD")).contains(new QuoteSource("binance", "backup"));
   }
 
+  /** 黄金一秒一组报价：币安永续中间价 base（每秒微动，避免触发价格冻结），biquote 比它高 dev（例如 0.0041 = 0.41%） */
+  void gold(QuoteRouter r, int i, String dev) {
+    BigDecimal base = d("4171.10").add(d("0.01").multiply(BigDecimal.valueOf(i)));
+    BigDecimal bq = base.multiply(BigDecimal.ONE.add(d(dev))).setScale(2, java.math.RoundingMode.HALF_UP);
+    r.onQuote("biquote", "XAUUSD", bq.subtract(d("0.15")), bq.add(d("0.15")), null);
+    r.onQuote("binance", "XAUUSDT", base.subtract(d("0.10")), base.add(d("0.10")), null);
+  }
+
   @Test
-  void 黄金_偏差超过千分之四按策略切到币安永续_不暂停开仓_告警_回落后按正常规则切回() {
+  void 黄金_偏差超过千分之四按策略切到币安永续_不暂停开仓_告警_偏差期间不切回() {
     QuoteRouter r = router(props(true, true));
-    r.onQuote("biquote", "XAUUSD", d("4170.50"), d("4170.80"), null);
-    r.onQuote("binance", "XAUUSDT", d("4171.00"), d("4171.20"), null); // 偏差约 0.01%：正常
+    gold(r, 0, "0.0001");
+    assertThat(r.current("XAUUSD")).contains(new QuoteSource("biquote", "primary"));
     assertThat(r.deviationSwitched()).isEmpty();
-    r.onQuote("biquote", "XAUUSD", d("4200.00"), d("4200.40"), null); // 偏差约 0.7%
+    clock.advance(Duration.ofSeconds(1));
+    gold(r, 1, "0.007");
     assertThat(r.current("XAUUSD")).contains(new QuoteSource("binance", "backup"));
     assertThat(r.deviationSwitched()).singleElement().asString().contains("XAUUSD → binance");
     assertThat(r.deviations()).isEmpty();
     verify(processor, never()).setDeviationPaused(anyString(), anyBoolean());
     verify(processor, never()).setOpenPaused(anyString(), anyString(), anyBoolean());
     // 偏差期间主源一直有新价也不切回
-    for (int i = 0; i < 40; i++) {
+    for (int i = 2; i < 42; i++) {
       clock.advance(Duration.ofSeconds(1));
-      r.onQuote("biquote", "XAUUSD", d("4200.00"), d("4200.40"), null);
-      r.onQuote("binance", "XAUUSDT", d("4171.00"), d("4171.20"), null);
+      gold(r, i, "0.007");
     }
     assertThat(r.current("XAUUSD")).contains(new QuoteSource("binance", "backup"));
-    // 偏差回落：不再算"偏差切换"，主源连续 30 秒正常后切回
-    r.onQuote("biquote", "XAUUSD", d("4170.90"), d("4171.10"), null);
-    assertThat(r.deviationSwitched()).isEmpty();
-    for (int i = 0; i <= 31; i++) {
+  }
+
+  @Test
+  void 黄金_偏差回落后还要连续30秒低于千分之二才切回_30秒内仍用备源() {
+    QuoteRouter r = router(props(true, true));
+    gold(r, 0, "0.0001");
+    clock.advance(Duration.ofSeconds(1));
+    gold(r, 1, "0.007");
+    assertThat(r.current("XAUUSD")).contains(new QuoteSource("binance", "backup"));
+    // 回落到 0.1%：biquote 一直在报价（它自己的"连续正常"计时从没断过），也要再等 30 秒
+    for (int i = 2; i < 31; i++) {
       clock.advance(Duration.ofSeconds(1));
-      r.onQuote("biquote", "XAUUSD", d("4170.90"), d("4171.10"), null);
-      r.onQuote("binance", "XAUUSDT", d("4171.00"), d("4171.20"), null);
+      gold(r, i, "0.001");
+      assertThat(r.current("XAUUSD")).as("回落后第 %d 秒", i - 1).contains(new QuoteSource("binance", "backup"));
+    }
+    assertThat(r.deviationSwitched()).as("切换状态还在").hasSize(1);
+    for (int i = 31; i < 34; i++) {
+      clock.advance(Duration.ofSeconds(1));
+      gold(r, i, "0.001");
     }
     assertThat(r.current("XAUUSD")).contains(new QuoteSource("biquote", "primary"));
+    assertThat(r.deviationSwitched()).isEmpty();
+  }
+
+  @Test
+  void 黄金_偏差在千分之四附近来回_不来回切换_中途超过千分之二就重新计时() {
+    QuoteRouter r = router(props(true, true));
+    gold(r, 0, "0.0001");
+    String[] devs = {"0.0041", "0.0039", "0.0041", "0.0035", "0.0039", "0.0025"};
+    java.util.List<String> seen = new java.util.ArrayList<>();
+    for (int i = 1; i <= 90; i++) {
+      clock.advance(Duration.ofSeconds(1));
+      gold(r, i, devs[i % devs.length]);
+      seen.add(r.current("XAUUSD").orElseThrow().feed());
+    }
+    int firstBackup = seen.indexOf("binance");
+    assertThat(firstBackup).as("第一次超过 0.4% 就切").isGreaterThanOrEqualTo(0);
+    assertThat(seen.subList(firstBackup, seen.size())).as("之后一直用备源，不来回切").containsOnly("binance");
+    // 偏差先降到 0.15% 待 20 秒，又跳到 0.25%（高于切回阈值）：重新计时
+    for (int i = 91; i <= 110; i++) {
+      clock.advance(Duration.ofSeconds(1));
+      gold(r, i, "0.0015");
+    }
+    clock.advance(Duration.ofSeconds(1));
+    gold(r, 111, "0.0025");
+    for (int i = 112; i <= 135; i++) {
+      clock.advance(Duration.ofSeconds(1));
+      gold(r, i, "0.0015");
+    }
+    assertThat(r.current("XAUUSD")).as("重新计时后还不到 30 秒").contains(new QuoteSource("binance", "backup"));
+    for (int i = 136; i <= 145; i++) {
+      clock.advance(Duration.ofSeconds(1));
+      gold(r, i, "0.0015");
+    }
+    assertThat(r.current("XAUUSD")).contains(new QuoteSource("biquote", "primary"));
+  }
+
+  @Test
+  void 外汇黄金_价格冻结超过20秒暂停开仓_价格一动就恢复_加密货币不检查() {
+    QuoteRouter r = router(props(true, true));
+    for (int i = 0; i <= 21; i++) {
+      r.onQuote("biquote", "EURUSD", d("1.16001"), d("1.16003"), null); // 一直在推，但价格不变
+      r.onQuote("binance", "BTCUSDT", d("68000.1"), d("68000.3"), null);
+      if (i < 21) clock.advance(Duration.ofSeconds(1));
+    }
+    r.checkStaleAll();
+    verify(processor).setOpenPaused("EURUSD", "stale", true);
+    verify(processor, never()).setOpenPaused(org.mockito.ArgumentMatchers.eq("BTCUSD"), anyString(), anyBoolean());
+    assertThat(r.stalePaused()).anyMatch(x -> x.startsWith("EURUSD"));
+    r.onQuote("biquote", "EURUSD", d("1.16002"), d("1.16004"), null);
+    verify(processor).setOpenPaused("EURUSD", "stale", false);
   }
 
   @Test
@@ -263,8 +334,8 @@ class BiquoteRoutingTest {
   void 保护参数_品种优先于类别优先于全局_on_deviation只认pause和switch() {
     QuoteFeedsProperties p = new QuoteFeedsProperties(null, Duration.ofSeconds(10), null, new BigDecimal("0.005"), null, null, null, null, null, null, null, null,
         null, Map.of(), null, new QuoteFeedsProperties.Policies(
-            Map.of("metal", new QuoteFeedsProperties.Policy(Duration.ofSeconds(5), Duration.ofSeconds(5), new BigDecimal("0.004"), "switch")),
-            Map.of("xagusd", new QuoteFeedsProperties.Policy(null, null, new BigDecimal("0.008"), null))), null);
+            Map.of("metal", new QuoteFeedsProperties.Policy(Duration.ofSeconds(5), Duration.ofSeconds(5), new BigDecimal("0.004"), "switch", null, null)),
+            Map.of("xagusd", new QuoteFeedsProperties.Policy(null, null, new BigDecimal("0.008"), null, null, null))), null);
     QuoteFeedsProperties.Policy silver = p.policy("XAGUSD", "metal");
     assertThat(silver.maxDeviation()).isEqualByComparingTo("0.008");
     assertThat(silver.failoverAfter()).isEqualTo(Duration.ofSeconds(5));
@@ -274,17 +345,17 @@ class BiquoteRoutingTest {
     assertThat(eur.failoverAfter()).isEqualTo(Duration.ofSeconds(10));
     assertThat(eur.maxDeviation()).isEqualByComparingTo("0.005");
     assertThat(eur.switchOnDeviation()).isFalse();
-    assertThatThrownBy(() -> new QuoteFeedsProperties.Policy(null, null, null, "ignore")).hasMessageContaining("pause 或 switch");
+    assertThatThrownBy(() -> new QuoteFeedsProperties.Policy(null, null, null, "ignore", null, null)).hasMessageContaining("pause 或 switch");
   }
 
   @Test
   void 参考价的源写错或和品种代码重复时启动失败() {
     QuoteFeedsProperties bad = new QuoteFeedsProperties("alltick", null, null, null, null, null, null, null, null, null, null, null,
-        new QuoteFeedsProperties.Binance(true, "ws://127.0.0.1:1", false, null, null, 0, null), ROUTES, new QuoteFeedsProperties.Biquote(true, null, false), null,
+        new QuoteFeedsProperties.Binance(true, "ws://127.0.0.1:1", false, null, null, 0, null), ROUTES, new QuoteFeedsProperties.Biquote(true, null, false, null), null,
         List.of(new QuoteFeedsProperties.ReferenceCheck("EURUSD", "biquote:hub:GBPUSD", null)));
     assertThatThrownBy(() -> router(bad)).hasMessageContaining("已经用在别的品种");
     QuoteFeedsProperties unknown = new QuoteFeedsProperties("alltick", null, null, null, null, null, null, null, null, null, null, null, null, ROUTES,
-        new QuoteFeedsProperties.Biquote(true, null, false), null, List.of(new QuoteFeedsProperties.ReferenceCheck("EURUSD", "nope:x:EURUSD", null)));
+        new QuoteFeedsProperties.Biquote(true, null, false, null), null, List.of(new QuoteFeedsProperties.ReferenceCheck("EURUSD", "nope:x:EURUSD", null)));
     assertThatThrownBy(() -> router(unknown)).hasMessageContaining("不认识的报价源");
   }
 }

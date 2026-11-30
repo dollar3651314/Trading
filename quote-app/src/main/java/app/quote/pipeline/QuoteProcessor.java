@@ -57,7 +57,7 @@ public class QuoteProcessor {
     this.klines = klines;
     this.catalog = catalog;
     this.props = props;
-    this.guard = new QualityGuard(props);
+    this.guard = new QualityGuard(props, sym -> catalog.get(sym).map(app.quote.catalog.QuoteSymbol::category).orElse(null));
     this.clock = clock;
     this.metrics = metrics;
     this.stream = stream;

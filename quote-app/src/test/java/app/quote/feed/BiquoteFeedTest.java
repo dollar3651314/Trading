@@ -63,10 +63,14 @@ class BiquoteFeedTest {
   }
 
   QuoteFeedsProperties props() {
+    return props(null);
+  }
+
+  QuoteFeedsProperties props(Duration silent) {
     String hub = "http://127.0.0.1:" + server.baseUrl().substring(server.baseUrl().lastIndexOf(':') + 1) + "/hubs/tick";
     return new QuoteFeedsProperties("alltick", Duration.ofSeconds(10), Duration.ofSeconds(30), new BigDecimal("0.005"), Duration.ofSeconds(5), BigDecimal.ONE,
         Duration.ofSeconds(60), Duration.ofMillis(50), Duration.ofMillis(400), Duration.ofSeconds(30), null, null, null, Map.of(),
-        new QuoteFeedsProperties.Biquote(true, hub, true), null, null);
+        new QuoteFeedsProperties.Biquote(true, hub, true, silent), null, null);
   }
 
   @Test
@@ -140,8 +144,39 @@ class BiquoteFeedTest {
   @Test
   void 没有要订阅的代码时不连接() {
     feed = new BiquoteFeed(new QuoteFeedsProperties(null, null, null, null, null, null, null, null, null, null, null, null, null, Map.of(),
-        new QuoteFeedsProperties.Biquote(true, "http://127.0.0.1:1/hubs/tick", true), null, null), Map.of(), new Sink(), new SimpleMeterRegistry());
+        new QuoteFeedsProperties.Biquote(true, "http://127.0.0.1:1/hubs/tick", true, null), null, null), Map.of(), new Sink(), new SimpleMeterRegistry());
     feed.start();
     assertThat(feed.status()).isEmpty();
+  }
+
+  @Test
+  void 连着但不推_开市时超过silent_reconnect_after没有tick就主动重连并重新订阅_休市不管() throws Exception {
+    server = new FakeWsServer();
+    server.onMessage = (c, m) -> {
+      if (m.contains("\"protocol\":\"json\"")) c.send("{}" + RS);
+    };
+    java.util.concurrent.atomic.AtomicBoolean open = new java.util.concurrent.atomic.AtomicBoolean(false);
+    feed = new BiquoteFeed(props(Duration.ofMillis(400)), Map.of("hub", List.of("EURUSD")), new Sink(), new SimpleMeterRegistry(), now -> open.get());
+    feed.start();
+    FakeWsServer.Conn c = server.awaitConnection("/hubs/tick", 1, WAIT);
+    assertThat(c.nextContaining("\"Subscribe\"", WAIT)).isNotNull();
+    // 休市：一直不推也不重连
+    Thread.sleep(1200);
+    assertThat(server.handshakes.get()).isEqualTo(1);
+    // 开市了还是不推：主动断开、重连、重新订阅
+    open.set(true);
+    FakeWsServer.Conn c2 = server.awaitConnection("/hubs/tick", 2, WAIT);
+    assertThat(c2.nextContaining("\"Subscribe\"", WAIT)).contains("EURUSD");
+    assertThat(feed.status().getFirst().lastError()).contains("没有推送");
+    // 有推送就不再重连
+    await("重连后已连接", () -> feed.status().getFirst().state() == QuoteFeed.State.CONNECTED);
+    int before = server.handshakes.get();
+    FakeWsServer.Conn cur = server.awaitConnection("/hubs/tick", before, WAIT);
+    long end = System.nanoTime() + 1_500_000_000L;
+    while (System.nanoTime() < end) {
+      cur.send(tick("EURUSD", "1.16001", "1.16003", ""));
+      Thread.sleep(100);
+    }
+    assertThat(server.handshakes.get()).isEqualTo(before);
   }
 }

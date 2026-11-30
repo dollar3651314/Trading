@@ -103,14 +103,16 @@ public record QuoteFeedsProperties(String primary, Duration failoverAfter, Durat
    * @param enabled 开关 {@code FX_QUOTE_BIQUOTE_ENABLED}（代码默认关，部署配置默认开）
    * @param hubUrl hub 地址
    * @param skipNegotiation 跳过 negotiate 直接连 WebSocket（测试用假服务器时打开；正式环境走正常的 negotiate）
+   * @param silentReconnectAfter "连着但不推"：订阅的品种有开市的、却这么久没有收到任何 tick → 主动断开、重连、重新订阅（默认 15 秒，审查 🟡2）
    */
-  public record Biquote(boolean enabled, String hubUrl, boolean skipNegotiation) {
+  public record Biquote(boolean enabled, String hubUrl, boolean skipNegotiation, Duration silentReconnectAfter) {
     public Biquote {
       hubUrl = blank(hubUrl) ? "https://biquote.io/hubs/tick" : stripSlash(hubUrl.strip());
+      silentReconnectAfter = silentReconnectAfter == null || !silentReconnectAfter.isPositive() ? Duration.ofSeconds(15) : silentReconnectAfter;
     }
 
     public static Biquote off() {
-      return new Biquote(false, null, false);
+      return new Biquote(false, null, false, null);
     }
   }
 
@@ -121,8 +123,12 @@ public record QuoteFeedsProperties(String primary, Duration failoverAfter, Durat
    * @param failoverAfter 主源这个品种多久没报价切备源（覆盖全局的 failover-after）
    * @param maxDeviation 主备两家中间价的最大偏差（覆盖全局的 max-deviation）
    * @param onDeviation 超过偏差时：pause（暂停开仓、固定用主源，原来的做法）或 switch（切到备源并告警）
+   * @param switchBackDeviation switch 策略切回主源的阈值（审查 🔴1：回差带）：偏差要低于它、并且主源有新价，连续满 failback-after 才切回；
+   *     为空时用 maxDeviation 的一半
+   * @param frozenPauseAfter 价格冻结：开市时正在用的源的买卖价这么久一点没变 → 当作过期，暂停开仓（审查 🟡3）；为空或 0 = 不检查
    */
-  public record Policy(Duration stalePauseAfter, Duration failoverAfter, BigDecimal maxDeviation, String onDeviation) {
+  public record Policy(Duration stalePauseAfter, Duration failoverAfter, BigDecimal maxDeviation, String onDeviation, BigDecimal switchBackDeviation,
+      Duration frozenPauseAfter) {
     public Policy {
       if (onDeviation != null && !onDeviation.isBlank() && !"pause".equalsIgnoreCase(onDeviation.strip()) && !"switch".equalsIgnoreCase(onDeviation.strip())) {
         throw new IllegalArgumentException("quote.feeds.policies 的 on-deviation 只能是 pause 或 switch，现在是 " + onDeviation);
@@ -133,11 +139,17 @@ public record QuoteFeedsProperties(String primary, Duration failoverAfter, Durat
     Policy or(Policy p) {
       if (p == null) return this;
       return new Policy(stalePauseAfter != null ? stalePauseAfter : p.stalePauseAfter, failoverAfter != null ? failoverAfter : p.failoverAfter,
-          maxDeviation != null ? maxDeviation : p.maxDeviation, onDeviation != null ? onDeviation : p.onDeviation);
+          maxDeviation != null ? maxDeviation : p.maxDeviation, onDeviation != null ? onDeviation : p.onDeviation,
+          switchBackDeviation != null ? switchBackDeviation : p.switchBackDeviation, frozenPauseAfter != null ? frozenPauseAfter : p.frozenPauseAfter);
     }
 
     public boolean switchOnDeviation() {
       return "switch".equalsIgnoreCase(onDeviation);
+    }
+
+    /** 切回主源的偏差阈值（回差带的下沿） */
+    public BigDecimal switchBack() {
+      return switchBackDeviation != null ? switchBackDeviation : maxDeviation.divide(BigDecimal.TWO);
     }
   }
 
@@ -165,7 +177,7 @@ public record QuoteFeedsProperties(String primary, Duration failoverAfter, Durat
 
   /** 这个品种的保护参数（品种 > 类别 > 全局默认） */
   public Policy policy(String symbol, String category) {
-    Policy base = new Policy(Duration.ZERO, failoverAfter, maxDeviation, "pause");
+    Policy base = new Policy(Duration.ZERO, failoverAfter, maxDeviation, "pause", null, Duration.ZERO);
     Policy c = category == null ? null : policies.categories().get(category.toLowerCase(Locale.ROOT));
     Policy s = policies.symbols().get(symbol.toUpperCase(Locale.ROOT));
     return (s == null ? (c == null ? base : c.or(base)) : s.or(c == null ? base : c.or(base)));

@@ -7,6 +7,7 @@ import com.microsoft.signalr.TransportEnum;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -65,8 +66,16 @@ public class BiquoteFeed implements QuoteFeed {
   private volatile long reconnects;
   private volatile int failures;
   private volatile boolean stopped;
+  /** 订阅的品种现在有没有开市的（"连着但不推"只在开市时算） */
+  private final java.util.function.Predicate<Instant> anyOpen;
 
   public BiquoteFeed(QuoteFeedsProperties props, Map<String, List<String>> codesByChannel, QuoteSink sink, MeterRegistry metrics) {
+    this(props, codesByChannel, sink, metrics, now -> true);
+  }
+
+  public BiquoteFeed(QuoteFeedsProperties props, Map<String, List<String>> codesByChannel, QuoteSink sink, MeterRegistry metrics,
+      java.util.function.Predicate<Instant> anyOpen) {
+    this.anyOpen = anyOpen;
     this.props = props;
     this.codes = codesByChannel.values().stream().flatMap(List::stream).map(c -> c.toUpperCase(Locale.ROOT)).distinct().sorted().toList();
     this.sink = sink;
@@ -87,6 +96,35 @@ public class BiquoteFeed implements QuoteFeed {
   public void start() {
     if (codes.isEmpty()) return;
     scheduler.execute(this::connect);
+    long every = Math.max(50, Math.min(1000, props.biquote().silentReconnectAfter().toMillis() / 3));
+    scheduler.scheduleWithFixedDelay(this::checkSilent, every, every, TimeUnit.MILLISECONDS);
+  }
+
+  /**
+   * "连着但不推"（审查 🟡2）：连接状态是已连接，订阅的品种有开市的，却超过 silent-reconnect-after 没收到任何 tick
+   * → 主动断开，按正常的重连流程重连并重新订阅
+   */
+  private void checkSilent() {
+    try {
+      HubConnection h = hub;
+      if (stopped || h == null || state != State.CONNECTED) return;
+      Instant now = Instant.now();
+      Instant last = lastMessageAt == null || (connectedSince != null && connectedSince.isAfter(lastMessageAt)) ? connectedSince : lastMessageAt;
+      if (last == null || Duration.between(last, now).compareTo(props.biquote().silentReconnectAfter()) <= 0) return;
+      if (!anyOpen.test(now)) return;
+      log.warn("报价源 biquote 连着但 {} 秒没有推送，主动断开重连", Duration.between(last, now).toSeconds());
+      lastError = "连着但超过 " + props.biquote().silentReconnectAfter().toSeconds() + " 秒没有推送，主动重连";
+      state = State.DISCONNECTED;
+      hub = null; // 让 onClosed 不再重复安排重连
+      try {
+        h.stop();
+      } catch (RuntimeException ignored) {
+        // 断开时不管
+      }
+      scheduleReconnect();
+    } catch (RuntimeException e) {
+      log.warn("检查 biquote 推送失败：{}", e.toString());
+    }
   }
 
   private void connect() {

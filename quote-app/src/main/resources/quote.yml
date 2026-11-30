@@ -57,6 +57,18 @@ quote:
     max-tick-jump-rate: 0.10
     max-volatility-rate: 0.05
     volatility-window: 60s
+    # 12/01 审查：按品种类别覆盖点差、单次跳变、60 秒波动的阈值（外汇最严、贵金属居中；加密货币和其他类别用上面的全局值）
+    guards:
+      fx:
+        max-spread-rate: ${FX_QUOTE_GUARD_FX_MAX_SPREAD:0.003}
+        max-tick-jump-rate: ${FX_QUOTE_GUARD_FX_MAX_JUMP:0.008}
+        max-volatility-rate: ${FX_QUOTE_GUARD_FX_MAX_VOLATILITY:0.02}
+      metal:
+        max-spread-rate: ${FX_QUOTE_GUARD_METAL_MAX_SPREAD:0.01}
+        max-tick-jump-rate: ${FX_QUOTE_GUARD_METAL_MAX_JUMP:0.03}
+        max-volatility-rate: ${FX_QUOTE_GUARD_METAL_MAX_VOLATILITY:0.035}
+    # 异常报价不记成基准；最后一次正常报价超过这么久（休市、断线、真的跳空）才用新价重新起算
+    rebase-after: 5m
     # K 线保留条数（v2 第 11.2 节，quote-app 的 kline/KlineRetention，第 2 批第二步从 trading-app 搬来）：每个品种每个周期只保留最近 N 根，每天 UTC 20:10 分批清理一次
     kline-retention:
       enabled: true
@@ -152,19 +164,26 @@ quote:
       enabled: ${FX_QUOTE_BIQUOTE_ENABLED:false}
       hub-url: ${FX_QUOTE_BIQUOTE_HUB_URL:https://biquote.io/hubs/tick}
       skip-negotiation: false
+      # 连着但不推：订阅的品种有开市的、这么久没收到任何 tick → 主动断开重连、重新订阅
+      silent-reconnect-after: ${FX_QUOTE_BIQUOTE_SILENT_RECONNECT_AFTER:15s}
     # 11/30 安全措施：按类别（fx 外汇 / metal 贵金属 / crypto …）或品种（大写代码）覆盖保护参数，品种 > 类别 > 上面的全局值
     #   stale-pause-after：正在用的源超过这么久没新价、或数据商标了过期（biquote stale=true）→ 暂停开仓（平仓照常），有新价自动恢复；不写 = 不检查
+    #   frozen-pause-after：开市时正在用的源买卖价这么久一点没变（价格冻结）→ 同样暂停开仓；不写 = 不检查
     #   failover-after：多久没报价切备源；max-deviation：两家偏差阈值；on-deviation：pause（暂停开仓，默认）/ switch（切到备源、照常开仓、告警）
+    #   switch-back-deviation：switch 之后偏差要低于它、两边都有新价、连续满 failback-after（30 秒）才切回主源（回差带，避免在阈值附近来回切）
     policies:
       categories:
         fx:
           stale-pause-after: ${FX_QUOTE_FX_STALE_PAUSE_AFTER:5s}
+          frozen-pause-after: ${FX_QUOTE_FX_FROZEN_PAUSE_AFTER:20s}
         metal:
           stale-pause-after: ${FX_QUOTE_METAL_STALE_PAUSE_AFTER:5s}
+          frozen-pause-after: ${FX_QUOTE_METAL_FROZEN_PAUSE_AFTER:20s}
           failover-after: ${FX_QUOTE_METAL_FAILOVER_AFTER:5s}
           # biquote 现货参考价 对 币安永续：永续有资金费率带来的基差（平时一般在千分之一到二，推断，上线后观察），阈值放到 0.4%
           max-deviation: ${FX_QUOTE_METAL_MAX_DEVIATION:0.004}
           on-deviation: switch
+          switch-back-deviation: ${FX_QUOTE_METAL_SWITCH_BACK_DEVIATION:0.002}
     # 参考价粗校验（只比较、不当备源）：品种当前价和参考源的中间价偏差超过阈值 → 告警并暂停开仓。外汇没有备源，用币安现货 EURUSDT 粗看 biquote 有没有离谱
     references:
       - symbol: EURUSD

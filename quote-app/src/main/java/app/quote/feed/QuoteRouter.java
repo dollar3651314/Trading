@@ -68,7 +68,8 @@ public class QuoteRouter implements QuoteSink {
     LIVE
   }
 
-  private record Last(BigDecimal bid, BigDecimal ask, Instant receivedAt, Instant streakSince) {
+  /** changedAt：这家买卖价最后一次变化的时间（价格冻结检查用） */
+  private record Last(BigDecimal bid, BigDecimal ask, Instant receivedAt, Instant streakSince, Instant changedAt) {
     BigDecimal mid() {
       return bid.add(ask).divide(BigDecimal.TWO, MC);
     }
@@ -86,6 +87,8 @@ public class QuoteRouter implements QuoteSink {
     BigDecimal deviation;
     /** 11/30：偏差过大时按策略切到了备源（switch），偏差回落前不切回主源 */
     boolean devSwitched;
+    /** 审查 🔴1：偏差切换后，偏差从什么时候起一直低于切回阈值（并且两边都有新价）；中途不满足就清空重新计时 */
+    Instant devOkSince;
     /** 11/30：正在用的源过期（没新价或数据商标了 stale）而暂停开仓 */
     boolean stalePaused;
     /** 被数据商标成过期的报价源（biquote stale=true） */
@@ -281,6 +284,11 @@ public class QuoteRouter implements QuoteSink {
     return routes.values().stream().filter(r -> r.feeds.stream().anyMatch(x -> x.feed().equals(feed) && x.channel().equals(channel))).map(r -> r.symbol).toList();
   }
 
+  /** 这家报价源负责的品种现在有没有开市的 */
+  public boolean anyOpen(String feed, Instant now) {
+    return symbolsOf(feed).stream().anyMatch(sym -> catalog.isOpen(sym, now));
+  }
+
   /** 11/30：因为报价过期暂停开仓的品种 */
   public List<String> stalePaused() {
     List<String> out = new ArrayList<>();
@@ -321,7 +329,11 @@ public class QuoteRouter implements QuoteSink {
 
   /** 有没有品种配了"过期暂停开仓"（告警项要不要出现） */
   public boolean stalePauseConfigured() {
-    return routes.values().stream().anyMatch(r -> policy(r).stalePauseAfter() != null && policy(r).stalePauseAfter().isPositive());
+    return routes.values().stream().anyMatch(r -> positive(policy(r).stalePauseAfter()) || positive(policy(r).frozenPauseAfter()));
+  }
+
+  private static boolean positive(Duration d) {
+    return d != null && d.isPositive();
   }
 
   private boolean referencePaused(String symbol) {
@@ -370,23 +382,32 @@ public class QuoteRouter implements QuoteSink {
     }
   }
 
-  /** 正在用的源超过 stale-pause-after 没新价、或者被数据商标了过期 → 暂停开仓（平仓照常）；有新价了恢复 */
+  /**
+   * 正在用的源超过 stale-pause-after 没新价、或者被数据商标了过期、或者买卖价超过 frozen-pause-after 一点没变（价格冻结，审查 🟡3）
+   * → 暂停开仓（平仓照常）；恢复了自动取消
+   */
   private void checkStale(Route r, Instant now) {
-    Duration after = policy(r).stalePauseAfter();
-    if (after == null || !after.isPositive()) return;
+    QuoteFeedsProperties.Policy pol = policy(r);
+    Duration after = pol.stalePauseAfter();
+    Duration frozen = pol.frozenPauseAfter();
+    boolean checkAge = after != null && after.isPositive();
+    boolean checkFrozen = frozen != null && frozen.isPositive();
+    if (!checkAge && !checkFrozen) return;
     if (!catalog.isOpen(r.symbol, now)) {
       setStale(r, false); // 休市不算过期
       return;
     }
     Last a = r.last.get(r.activeFeed());
-    boolean stale = r.staleFeeds.contains(r.activeFeed()) || a == null || Duration.between(a.receivedAt(), now).compareTo(after) > 0;
+    boolean stale = r.staleFeeds.contains(r.activeFeed())
+        || (checkAge && (a == null || Duration.between(a.receivedAt(), now).compareTo(after) > 0))
+        || (checkFrozen && a != null && Duration.between(a.changedAt(), now).compareTo(frozen) > 0);
     setStale(r, stale);
   }
 
   private void setStale(Route r, boolean stale) {
     if (stale == r.stalePaused) return;
     r.stalePaused = stale;
-    if (stale) log.warn("品种 {} 正在用的报价源 {} 过期（超过 {} 秒没有新报价或数据商标了过期），暂停开仓", r.symbol, r.activeFeed(), policy(r).stalePauseAfter().toSeconds());
+    if (stale) log.warn("品种 {} 正在用的报价源 {} 过期（太久没有新报价、价格冻结或数据商标了过期），暂停开仓", r.symbol, r.activeFeed());
     else log.info("品种 {} 报价恢复，恢复开仓", r.symbol);
     processor.setOpenPaused(r.symbol, "stale", stale);
   }
@@ -433,7 +454,8 @@ public class QuoteRouter implements QuoteSink {
     synchronized (r) {
       Last prev = r.last.get(feed);
       boolean gap = prev == null || Duration.between(prev.receivedAt(), now).compareTo(policy(r).failoverAfter()) > 0;
-      r.last.put(feed, new Last(bid, ask, now, gap ? now : prev.streakSince()));
+      boolean same = prev != null && prev.bid().compareTo(bid) == 0 && prev.ask().compareTo(ask) == 0;
+      r.last.put(feed, new Last(bid, ask, now, gap ? now : prev.streakSince(), same ? prev.changedAt() : now));
       choose(r, now);
       crossCheck(r, now);
       checkStale(r, now);
@@ -467,7 +489,7 @@ public class QuoteRouter implements QuoteSink {
     if (r == null) return;
     synchronized (r) {
       synchronized (x) {
-        x.last = new Last(bid, ask, now, now);
+        x.last = new Last(bid, ask, now, now, now);
         referenceCheck(x, r, now);
       }
     }
@@ -529,6 +551,37 @@ public class QuoteRouter implements QuoteSink {
   }
 
   /**
+   * switch 策略（审查 🔴1 加回差带）：偏差超过 max-deviation → 切到备源；之后要偏差低于 switch-back-deviation（默认一半）、两边都有新价，
+   * <b>连续满 failback-after</b> 才切回主源，中间任何一次不满足就重新计时。偏差在阈值附近来回时不会来回切。
+   */
+  private void switchOnDeviation(Route r, QuoteFeedsProperties.Policy pol, BigDecimal dev, boolean over, Instant now) {
+    if (!r.devSwitched) {
+      if (!over) return;
+      r.devSwitched = true;
+      r.devOkSince = null;
+      r.deviation = dev;
+      if (r.active != 1) r.active = 1;
+      log.warn("品种 {} 两家报价偏差 {}，超过阈值 {}，按策略切到备源 {}", r.symbol, dev, pol.maxDeviation(), r.feeds.get(1).feed());
+      return;
+    }
+    if (r.active != 1) r.active = 1;
+    boolean ok = dev != null && dev.compareTo(pol.switchBack()) < 0;
+    if (dev != null && !ok) r.deviation = dev;
+    if (!ok) {
+      r.devOkSince = null;
+      return;
+    }
+    if (r.devOkSince == null) r.devOkSince = now;
+    if (Duration.between(r.devOkSince, now).compareTo(props.failbackAfter()) >= 0) {
+      r.devSwitched = false;
+      r.devOkSince = null;
+      r.deviation = null;
+      r.active = 0;
+      log.info("品种 {} 两家报价偏差连续 {} 秒低于 {}，切回主源 {}", r.symbol, props.failbackAfter().toSeconds(), pol.switchBack(), r.feeds.get(0).feed());
+    }
+  }
+
+  /**
    * 交叉校验：两家的中间价偏差超过阈值时，按策略二选一：
    * pause（默认）→ 暂停开仓，并固定用主源（主源这时一定有新价）；
    * switch（11/30 黄金：biquote 主、币安永续备）→ 切到备源、不暂停开仓，发告警；偏差回落前不切回主源。
@@ -539,30 +592,17 @@ public class QuoteRouter implements QuoteSink {
     BigDecimal max = pol.maxDeviation();
     Last p = r.last.get(r.feeds.get(0).feed());
     Last b = r.last.get(r.feeds.get(1).feed());
-    boolean over = false;
     BigDecimal dev = null;
     if (fresh(p, now, props.crossCheckMaxAge()) && fresh(b, now, props.crossCheckMaxAge())) {
       dev = p.mid().subtract(b.mid()).abs().divide(b.mid(), MC);
-      over = dev.compareTo(max) > 0;
-    } else if (r.devSwitched) {
-      over = true; // 一边没有新价时保持已切换的状态，等两边都有新价再判断
-      dev = r.deviation;
     }
+    boolean over = dev != null && dev.compareTo(max) > 0;
     if (pol.switchOnDeviation()) {
       if (r.blocked) { // 策略改过（理论上不会）：先把暂停清掉
         r.blocked = false;
         processor.setDeviationPaused(r.symbol, false);
       }
-      if (over != r.devSwitched) {
-        r.devSwitched = over;
-        if (over) {
-          log.warn("品种 {} 两家报价偏差 {}，超过阈值 {}，按策略切到备源 {}", r.symbol, dev, max, r.feeds.get(1).feed());
-        } else {
-          log.info("品种 {} 两家报价偏差恢复正常，按正常规则切回主源", r.symbol);
-        }
-      }
-      if (over && r.active != 1) r.active = 1;
-      r.deviation = over ? dev : null;
+      switchOnDeviation(r, pol, dev, over, now);
       return;
     }
     boolean block = over;

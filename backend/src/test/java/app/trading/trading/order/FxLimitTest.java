@@ -6,7 +6,6 @@ import app.trading.common.config.ConfigKey;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -22,11 +21,6 @@ class FxLimitTest extends TradingTestSupport {
     // 用迁移 V47 写入的默认值（父类为了别的测试放宽了，这里改回来）
     config.setBySystem(ConfigKey.RISK_FX_MAX_ORDER_USD, "2000", LocalDateTime.now());
     config.setBySystem(ConfigKey.RISK_FX_MAX_USER_USD, "10000", LocalDateTime.now());
-  }
-
-  @AfterEach
-  void restore() {
-    fxLimitsOutOfTheWay();
   }
 
   @Test

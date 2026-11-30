@@ -82,53 +82,94 @@ class LicenseOffLiveTest {
     assertThat(registry.enforced()).as("默认不检查").isFalse();
     assertThat(registry.all()).as("一条授权登记都没有").isEmpty();
 
-    push("EURUSD");
-    push("GBPUSD");
-    assertThat(stream.latest("EURUSD").orElseThrow().tradable()).as("没有交易用途授权也能开仓").isTrue();
-    assertThat(stream.latest("GBPUSD").orElseThrow().tradable()).isTrue();
+    push("BTCUSD");
+    push("ETHUSD");
+    assertThat(stream.latest("BTCUSD").orElseThrow().tradable()).as("没有交易用途授权也能开仓").isTrue();
+    assertThat(stream.latest("ETHUSD").orElseThrow().tradable()).isTrue();
 
-    var gate = c.internal("PUT", "/internal/open/gate", "{\"open\":true,\"amosApproved\":true,\"by\":\"owner\",\"reason\":\"测试\"}");
-    assertThat(gate.status()).isEqualTo(200);
-    var cl = c.internal("POST", "/internal/open/clients", "{\"name\":\"授权关闭测试" + System.nanoTime() + "\",\"email\":\"dev@example.com\",\"note\":\"测试\"}");
-    var k = c.internal("POST", "/internal/open/keys", "{\"clientId\":" + cl.body().path("id").asLong() + ",\"kind\":\"EXTERNAL\",\"symbols\":[]}");
-    assertThat(k.status()).isEqualTo(200);
-    String id = k.body().path("key").path("keyId").asString();
-    String secret = k.body().path("secret").asString();
-
-    Set<String> codes = new HashSet<>();
-    for (JsonNode s : c.call(id, secret, "GET", "/v1/symbols").body().path("items")) codes.add(s.path("code").asString());
-    assertThat(codes).as("没有转售授权的品种外部 Key 也拿得到").contains("EURUSD", "GBPUSD");
-    var q = c.call(id, secret, "GET", "/v1/quotes?symbols=EURUSD,GBPUSD");
+    Key k = externalKey("授权关闭测试");
+    Set<String> codes = symbols(k);
+    assertThat(codes).as("没有转售授权的品种外部 Key 也拿得到（加密货币；外汇、贵金属见下一个用例）").contains("BTCUSD", "ETHUSD");
+    var q = c.call(k.id, k.secret, "GET", "/v1/quotes?symbols=BTCUSD,ETHUSD");
     assertThat(q.status()).isEqualTo(200);
     assertThat(q.body().path("items")).hasSize(2);
   }
 
   @Test
-  void biquote条款不允许转发_正在用biquote的品种外部Key拿不到_授权检查关着也一样_切走后恢复() throws Exception {
-    when(router.current("EURUSD")).thenReturn(Optional.of(new QuoteSource("biquote", "primary")));
+  void 外汇贵金属一律不给外部Key_不管现在用哪家源_列表报价K线推送都没有_内部测试Key照常() throws Exception {
     push("EURUSD");
-    push("GBPUSD");
-    assertThat(stream.latest("EURUSD").orElseThrow().tradable()).as("交易照常（条款允许商用、给自己的用户看）").isTrue();
+    push("XAUUSD");
+    push("BTCUSD");
+    Key k = externalKey("外汇不对外测试");
+    Set<String> codes = symbols(k);
+    assertThat(codes).contains("BTCUSD").doesNotContain("EURUSD", "GBPUSD", "XAUUSD", "XAGUSD");
+    var q = c.call(k.id, k.secret, "GET", "/v1/quotes?symbols=EURUSD,XAUUSD,BTCUSD");
+    assertThat(q.body().path("items")).hasSize(1);
+    assertThat(q.body().path("unavailable").toString()).contains("EURUSD").contains("XAUUSD");
+    assertThat(c.call(k.id, k.secret, "GET", "/v1/klines?symbol=XAUUSD&tf=1m").body().toString()).contains("SYMBOL_NOT_AVAILABLE");
+    try (OpenClient.Ws ws = c.connect(k.id, k.secret)) {
+      waitFor(() -> !ws.of("hello").isEmpty());
+      ws.send("{\"op\":\"subscribe\",\"symbols\":[\"EURUSD\",\"XAUUSD\",\"BTCUSD\"]}");
+      waitFor(() -> !ws.of("subscribed").isEmpty());
+      assertThat(ws.of("subscribed").getFirst().path("symbols").toString()).isEqualTo("[\"BTCUSD\"]");
+      assertThat(ws.of("error").getFirst().path("symbols").toString()).contains("EURUSD").contains("XAUUSD");
+      push("EURUSD");
+      push("XAUUSD");
+      push("BTCUSD");
+      waitFor(() -> ws.quotes("BTCUSD").size() >= 2);
+      assertThat(ws.quotes("EURUSD")).isEmpty();
+      assertThat(ws.quotes("XAUUSD")).isEmpty();
+    }
+    // 内部测试 Key 不受影响（staging-e2e 用它查 EURUSD）
+    var cl = c.internal("POST", "/internal/open/clients", "{\"name\":\"内部" + System.nanoTime() + "\",\"email\":\"dev@example.com\",\"note\":\"测试\"}");
+    var ik = c.internal("POST", "/internal/open/keys", "{\"clientId\":" + cl.body().path("id").asLong() + ",\"kind\":\"INTERNAL_TEST\",\"symbols\":[]}");
+    var iq = c.call(ik.body().path("key").path("keyId").asString(), ik.body().path("secret").asString(), "GET", "/v1/quotes?symbols=EURUSD");
+    assertThat(iq.body().path("items")).hasSize(1);
+  }
 
+  @Test
+  void biquote条款不允许转发_加密货币正在用备源biquote时外部Key拿不到_授权检查关着也一样_切回后恢复() throws Exception {
+    when(router.current("BTCUSD")).thenReturn(Optional.of(new QuoteSource("biquote", "backup")));
+    push("BTCUSD");
+    push("ETHUSD");
+    assertThat(stream.latest("BTCUSD").orElseThrow().tradable()).as("交易照常（条款允许商用、给自己的用户看）").isTrue();
+
+    Key k = externalKey("biquote测试");
+    assertThat(symbols(k)).contains("ETHUSD").doesNotContain("BTCUSD");
+    var q = c.call(k.id, k.secret, "GET", "/v1/quotes?symbols=BTCUSD,ETHUSD");
+    assertThat(q.body().path("items")).hasSize(1);
+    assertThat(q.body().path("unavailable").toString()).contains("BTCUSD");
+    assertThat(c.call(k.id, k.secret, "GET", "/v1/klines?symbol=BTCUSD&tf=1m").body().toString()).contains("SYMBOL_NOT_AVAILABLE");
+
+    // 切回币安：自动恢复
+    when(router.current("BTCUSD")).thenReturn(Optional.of(new QuoteSource("binance", "primary")));
+    assertThat(symbols(k)).contains("BTCUSD");
+  }
+
+  record Key(String id, String secret) {}
+
+  /** 打开对外总开关，建一个外部 Key */
+  Key externalKey(String name) throws Exception {
     var gate = c.internal("PUT", "/internal/open/gate", "{\"open\":true,\"amosApproved\":true,\"by\":\"owner\",\"reason\":\"测试\"}");
     assertThat(gate.status()).isEqualTo(200);
-    var cl = c.internal("POST", "/internal/open/clients", "{\"name\":\"biquote测试" + System.nanoTime() + "\",\"email\":\"dev@example.com\",\"note\":\"测试\"}");
+    var cl = c.internal("POST", "/internal/open/clients", "{\"name\":\"" + name + System.nanoTime() + "\",\"email\":\"dev@example.com\",\"note\":\"测试\"}");
     var k = c.internal("POST", "/internal/open/keys", "{\"clientId\":" + cl.body().path("id").asLong() + ",\"kind\":\"EXTERNAL\",\"symbols\":[]}");
-    String id = k.body().path("key").path("keyId").asString();
-    String secret = k.body().path("secret").asString();
+    assertThat(k.status()).isEqualTo(200);
+    return new Key(k.body().path("key").path("keyId").asString(), k.body().path("secret").asString());
+  }
 
+  Set<String> symbols(Key k) throws Exception {
     Set<String> codes = new HashSet<>();
-    for (JsonNode s : c.call(id, secret, "GET", "/v1/symbols").body().path("items")) codes.add(s.path("code").asString());
-    assertThat(codes).contains("GBPUSD").doesNotContain("EURUSD");
-    var q = c.call(id, secret, "GET", "/v1/quotes?symbols=EURUSD,GBPUSD");
-    assertThat(q.body().path("items")).hasSize(1);
-    assertThat(q.body().path("unavailable").toString()).contains("EURUSD");
-    assertThat(c.call(id, secret, "GET", "/v1/klines?symbol=EURUSD&tf=1m").body().toString()).contains("SYMBOL_NOT_AVAILABLE");
+    for (JsonNode s : c.call(k.id, k.secret, "GET", "/v1/symbols").body().path("items")) codes.add(s.path("code").asString());
+    return codes;
+  }
 
-    // 换到别的源（例如以后接了有转售授权的源）：自动恢复
-    when(router.current("EURUSD")).thenReturn(Optional.of(new QuoteSource("alltick", "backup")));
-    codes.clear();
-    for (JsonNode s : c.call(id, secret, "GET", "/v1/symbols").body().path("items")) codes.add(s.path("code").asString());
-    assertThat(codes).contains("EURUSD");
+  static void waitFor(java.util.function.BooleanSupplier ok) throws InterruptedException {
+    long end = System.nanoTime() + 10_000_000_000L;
+    while (System.nanoTime() < end) {
+      if (ok.getAsBoolean()) return;
+      Thread.sleep(50);
+    }
+    throw new AssertionError("等了 10 秒还没有");
   }
 }

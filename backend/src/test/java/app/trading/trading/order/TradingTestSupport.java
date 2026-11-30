@@ -81,6 +81,13 @@ abstract class TradingTestSupport {
     config.setBySystem(app.trading.common.config.ConfigKey.RISK_FX_MAX_USER_USD, "1000000000", java.time.LocalDateTime.now());
   }
 
+  /** 审查 🟡6：每个用例结束改回迁移 V47 的默认值，别的测试（同一个库）看到的仍是默认值 */
+  @org.junit.jupiter.api.AfterEach
+  void fxLimitsBackToDefaults() {
+    config.setBySystem(app.trading.common.config.ConfigKey.RISK_FX_MAX_ORDER_USD, "2000", java.time.LocalDateTime.now());
+    config.setBySystem(app.trading.common.config.ConfigKey.RISK_FX_MAX_USER_USD, "10000", java.time.LocalDateTime.now());
+  }
+
   @BeforeEach
   void baseQuotes() {
     quote("XAUUSD", "4126.35", "4126.75");
