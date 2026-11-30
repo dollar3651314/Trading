@@ -138,7 +138,7 @@ class TelegramWebLoginTest {
     assertThat(r.getHeader("Set-Cookie")).contains("HttpOnly").contains("SameSite=Strict").contains("Max-Age=604800");
     Cookie c = cookieOf(r);
     assertThat(mvc.perform(get("/api/me/session").cookie(c)).andReturn().getResponse().getContentAsString())
-        .contains("\"userId\":\"" + a.userId() + "\"").contains("\"email\":null").contains("\"fromTelegram\":true");
+        .contains("\"customerCode\":\"" + account.customerCode(a.userId()) + "\"").contains("\"email\":null").contains("\"fromTelegram\":true");
     assertThat(jdbc.queryForObject("SELECT kind FROM account_session WHERE user_id = ? ORDER BY id DESC LIMIT 1", String.class, a.userId())).isEqualTo("BOT");
     // 11/28 Amos 定：机器人会话 7 天滑动有效期，没有最长时间（以前是闲置 30 分钟、最长 12 小时）
     assertThat(jdbc.queryForObject("SELECT max_expires_at IS NULL FROM account_session WHERE user_id = ? ORDER BY id DESC LIMIT 1", Boolean.class, a.userId())).isTrue();

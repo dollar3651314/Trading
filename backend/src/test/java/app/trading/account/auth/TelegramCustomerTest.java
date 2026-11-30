@@ -37,6 +37,7 @@ class TelegramCustomerTest {
   @Autowired TelegramAccountApi telegram;
   @Autowired SessionService sessions;
   @Autowired CustomerAdminApi customers;
+  @Autowired app.trading.account.api.AccountApi accounts;
   @Autowired ObjectMapper json;
 
   record Tg(TgAccount account, Cookie cookie) {}
@@ -60,7 +61,10 @@ class TelegramCustomerTest {
     JsonNode s = call(get("/api/me/session"), t.cookie(), null, 200);
     assertThat(s.get("email").isNull()).isTrue();
     assertThat(s.get("telegramUsername").asString()).isEqualTo(t.account().username());
-    assertThat(s.get("userId").asString()).isEqualTo(String.valueOf(t.account().userId()));
+    // #61 审查：会话信息只带对外客户号，不带内部用户 ID（C128）
+    assertThat(s.has("userId")).isFalse();
+    assertThat(s.get("customerCode").asString()).isEqualTo(accounts.customerCode(t.account().userId()));
+    assertThat(s.toString()).doesNotContain(String.valueOf(t.account().userId()));
   }
 
   @Test
@@ -68,6 +72,10 @@ class TelegramCustomerTest {
     Tg t = open(null);
     JsonNode p = call(get("/api/me/profile"), t.cookie(), null, 200);
     assertThat(p.get("email").isNull()).isTrue();
+    // #61 审查：资料也只带对外客户号
+    assertThat(p.has("userId")).isFalse();
+    assertThat(p.get("customerCode").asString()).isEqualTo(accounts.customerCode(t.account().userId()));
+    assertThat(p.toString()).doesNotContain("\"" + t.account().userId() + "\"");
     assertThat(p.get("firstName").isNull()).isTrue();
     assertThat(p.get("locked").asBoolean()).isFalse();
     String body = "{\"firstName\":\"San\",\"lastName\":\"Zhang\",\"birthDate\":\"1990-05-01\",\"nationality\":\"CN\"}";

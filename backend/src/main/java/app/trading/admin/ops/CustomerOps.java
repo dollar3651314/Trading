@@ -38,7 +38,7 @@ class CustomerOps {
 
   /** 字段和原型 CustomerSummary 一致；TG 机器人第 1 批：email 可空（纯 Telegram 客户），加 telegramId、telegramUsername（列表显示"TG @用户名"） */
   record Summary(long id, String name, String email, String nationality, String status, String kycStatus, String balance, int openPositions,
-      String registeredAt, String lastLoginAt, String telegramId, String telegramUsername) {}
+      String registeredAt, String lastLoginAt, String telegramId, String telegramUsername, String customerCode) {}
 
   record Kyc(String status, String docType, String docNumber, String reviewedAt, String rejectReason) {}
 
@@ -55,7 +55,7 @@ class CustomerOps {
       String registeredAt, String lastLoginAt, String lastLoginIp, String lastLoginIpAt, String firstName, String middleName, String lastName,
       String birthDate, String frozenReason, Kyc kyc, Account account, List<PositionView> positions, List<LedgerView> ledger,
       List<TradingOps.ClosedView> closedPositions, String telegramId, String telegramUsername, WithdrawSafety withdrawSafety,
-      List<HeldView> heldWithdrawals) {}
+      List<HeldView> heldWithdrawals, String customerCode) {}
 
   /**
    * 冻结时暂停的已审核待放款提现（第 4 批 4b 审查 🟡1：解除冻结后不自动继续，后台逐笔选"继续放款"或"取消并退回"）。
@@ -138,7 +138,7 @@ class CustomerOps {
 
   Summary summary(CustomerAdminApi.Customer c, BigDecimal balance, Integer positions) {
     return new Summary(c.id(), c.name(), c.email(), c.nationality(), apiStatus(c.status()), apiStatus(c.kycStatus()), Ops.money(balance == null ? BigDecimal.ZERO : balance),
-        positions == null ? 0 : positions, Ops.time(c.registeredAt()), Ops.time(c.lastLoginAt()), tgId(c), c.telegramUsername());
+        positions == null ? 0 : positions, Ops.time(c.registeredAt()), Ops.time(c.lastLoginAt()), tgId(c), c.telegramUsername(), c.customerCode());
   }
 
   /** TG 用户编号按字符串给前端（超过 JS 安全整数也不丢精度） */
@@ -184,7 +184,7 @@ class CustomerOps {
         Ops.time(c.registeredAt()), Ops.time(c.lastLoginAt()), d.lastLoginIp(), Ops.time(d.lastLoginIpAt()), d.firstName(), d.middleName(), d.lastName(),
         birth == null ? null : birth.toString(), d.frozenReason(), kyc, account, positions, lines, closed, tgId(c), c.telegramUsername(), safety(c.id()),
         withdraws.held(id).stream().map(h -> new HeldView(String.valueOf(h.publicNo()), Ops.money(h.amount()), h.network(), h.address(), Ops.time(h.heldAt()),
-            h.reason(), h.sentBefore())).toList());
+            h.reason(), h.sentBefore())).toList(), c.customerCode());
   }
 
   private WithdrawSafety safety(long userId) {

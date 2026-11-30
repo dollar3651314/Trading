@@ -257,7 +257,7 @@ export function seed(): Db {
   const orderFrozen = orders.reduce((s, o) => s + dec(o.frozenMargin), 0n);
   return {
     profile: {
-      userId: 'U10086',
+      customerCode: 'K7M2Q9XA',
       email: 'ouyang.siyuan.trading.account@example-mail.com',
       firstName: '思远',
       middleName: '',

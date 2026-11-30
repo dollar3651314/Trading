@@ -52,6 +52,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class WebFreezeFlowTest {
 
   @Autowired WebFreezeService service;
+  @Autowired app.trading.account.api.AccountApi accounts;
   @Autowired TelegramAccountApi telegram;
   @Autowired WithdrawPinApi pins;
   @Autowired SystemConfig config;
@@ -97,8 +98,13 @@ class WebFreezeFlowTest {
     return uid;
   }
 
+  /** 11/30：填对外客户号（C128），不再填内部 ID */
   WebFreezeService.Form kyc(long uid, String name, String last4) {
-    return new WebFreezeService.Form(String.valueOf(uid), name, last4, null, null, captcha(), "ac34");
+    return kyc(accounts.customerCode(uid), name, last4);
+  }
+
+  WebFreezeService.Form kyc(String customerNo, String name, String last4) {
+    return new WebFreezeService.Form(customerNo, name, last4, null, null, captcha(), "ac34");
   }
 
   List<String> sources(long uid) {
@@ -120,17 +126,21 @@ class WebFreezeFlowTest {
     String ip = ip();
     String wrong = service.submit(ip, "fp-aaaaaaaa", kyc(uid, "韩梅梅", "4321"));
     String wrong2 = service.submit(ip, null, kyc(uid, "李雷", "0000"));
-    String unknown = service.submit(ip, null, kyc(999_999_999_999L, "李雷", "4321"));
+    String unknown = service.submit(ip, null, kyc("ZZZZZZZZ", "李雷", "4321"));
+    // 11/30：纯数字的内部 ID 不认——信息全对也不冻结（回同一句，记一条找不到目标的提交）
+    String numeric = service.submit(ip, null, kyc(String.valueOf(uid), "李雷", "4321"));
     assertThat(sources(uid)).isEmpty();
-    String ok = service.submit(ip, null, kyc(uid, "李 雷", "4321"));
-    assertThat(List.of(wrong, wrong2, unknown, ok)).containsOnly(WebFreezeService.ACCEPTED);
+    // 客户号不分大小写、可以带横线和 #
+    String c = accounts.customerCode(uid);
+    String ok = service.submit(ip, null, kyc("#" + c.substring(0, 4).toLowerCase() + "-" + c.substring(4), "李 雷", "4321"));
+    assertThat(List.of(wrong, wrong2, unknown, numeric, ok)).containsOnly(WebFreezeService.ACCEPTED);
     assertThat(sources(uid)).containsExactly("WEB_REQUEST");
     assertThat(service.submit(ip, null, kyc(uid, "李雷", "4321"))).isEqualTo(WebFreezeService.ACCEPTED);
     assertThat(jdbc.queryForList("SELECT result FROM wallet_freeze_request WHERE target_user_id = ? ORDER BY id", String.class, uid))
         .containsExactly("WRONG", "WRONG", "FROZEN", "ALREADY");
-    var bad = new WebFreezeService.Form(String.valueOf(uid), "李雷", "4321", null, null, captcha(), "XXXX");
+    var bad = new WebFreezeService.Form(accounts.customerCode(uid), "李雷", "4321", null, null, captcha(), "XXXX");
     assertThat(code(() -> service.submit(ip, null, bad))).isEqualTo("CAPTCHA_INVALID");
-    var reused = new WebFreezeService.Form(String.valueOf(uid), "李雷", "4321", null, null, "0".repeat(32), "AC34");
+    var reused = new WebFreezeService.Form(accounts.customerCode(uid), "李雷", "4321", null, null, "0".repeat(32), "AC34");
     assertThat(code(() -> service.submit(ip, null, reused))).as("不存在 / 用过的验证码").isEqualTo("CAPTCHA_INVALID");
   }
 
@@ -164,10 +174,10 @@ class WebFreezeFlowTest {
   void 没做KYC的核对最近一笔充值的金额和日期() {
     long uid = customer(false);
     String ip = ip();
-    service.submit(ip, null, new WebFreezeService.Form(String.valueOf(uid), null, null, "123.4", "2026-10-01", captcha(), "AC34"));
-    service.submit(ip, null, new WebFreezeService.Form(String.valueOf(uid), null, null, "123.45", "2026-10-02", captcha(), "AC34"));
+    service.submit(ip, null, new WebFreezeService.Form(accounts.customerCode(uid), null, null, "123.4", "2026-10-01", captcha(), "AC34"));
+    service.submit(ip, null, new WebFreezeService.Form(accounts.customerCode(uid), null, null, "123.45", "2026-10-02", captcha(), "AC34"));
     assertThat(sources(uid)).isEmpty();
-    service.submit(ip, null, new WebFreezeService.Form(String.valueOf(uid), "随便", "9999", "123.450", "2026-10-01", captcha(), "AC34"));
+    service.submit(ip, null, new WebFreezeService.Form(accounts.customerCode(uid), "随便", "9999", "123.450", "2026-10-01", captcha(), "AC34"));
     assertThat(sources(uid)).containsExactly("WEB_REQUEST");
   }
 
@@ -208,7 +218,7 @@ class WebFreezeFlowTest {
     MockHttpServletResponse c = mvc.perform(post("/api/public/withdraw-freeze/captcha").param("fp", "fp-" + UUID.randomUUID().toString().substring(0, 8))).andReturn().getResponse();
     assertThat(c.getStatus()).isEqualTo(200);
     assertThat(c.getContentAsString()).contains("\"id\"").contains("\"pngBase64\":\"iVBORw0KGgo");
-    String body = "{\"customerNo\":\"" + uid + "\",\"name\":\"李雷\",\"docLast4\":\"4321\",\"captchaId\":\"" + captcha() + "\",\"captcha\":\"AC34\",\"fp\":\"fp-dddddddd\"}";
+    String body = "{\"customerNo\":\"" + accounts.customerCode(uid) + "\",\"name\":\"李雷\",\"docLast4\":\"4321\",\"captchaId\":\"" + captcha() + "\",\"captcha\":\"AC34\",\"fp\":\"fp-dddddddd\"}";
     var started = mvc.perform(post("/api/public/withdraw-freeze").contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
     assertThat(started.getRequest().isAsyncStarted()).as("补时间走异步，不占请求线程").isTrue();
     MockHttpServletResponse r = mvc.perform(asyncDispatch(started)).andReturn().getResponse();

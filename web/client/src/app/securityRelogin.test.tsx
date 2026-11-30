@@ -38,7 +38,7 @@ function routes() {
 }
 
 beforeEach(() => {
-  localStorage.setItem('fx.session', JSON.stringify({ token: 't', userId: '1', email: null }));
+  localStorage.setItem('fx.session', JSON.stringify({ token: 't', customerCode: 'K7M2Q9XA', email: null }));
 });
 afterEach(() => {
   localStorage.removeItem('fx.session');
@@ -66,7 +66,7 @@ describe('安全事件以后去「重新授权」提示页', () => {
     expect(await screen.findByTestId('tg-reason')).toHaveTextContent('「重新授权」');
     r.unmount();
 
-    localStorage.setItem('fx.session', JSON.stringify({ token: 't', userId: '1', email: null }));
+    localStorage.setItem('fx.session', JSON.stringify({ token: 't', customerCode: 'K7M2Q9XA', email: null }));
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ code: 'UNAUTHORIZED', message: 'x', fields: [] }), { status: 401 })));
     renderPage(routes(), '/positions');
     expect(await screen.findByText('持仓页')).toBeInTheDocument();

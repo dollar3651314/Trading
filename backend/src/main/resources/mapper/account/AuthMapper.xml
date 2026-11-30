@@ -12,8 +12,12 @@
   </select>
 
   <insert id="insertUser" useGeneratedKeys="true" keyProperty="id">
-    INSERT INTO account_user (email, password_hash) VALUES (#{email}, #{passwordHash})
+    INSERT INTO account_user (email, password_hash, customer_code) VALUES (#{email}, #{passwordHash}, #{customerCode})
   </insert>
+
+  <select id="customerCode" resultType="string">SELECT customer_code FROM account_user WHERE id = #{userId}</select>
+  <update id="fillCustomerCode">UPDATE account_user SET customer_code = #{code} WHERE id = #{userId} AND customer_code IS NULL</update>
+  <select id="userIdByCustomerCode" resultType="java.lang.Long">SELECT id FROM account_user WHERE customer_code = #{code}</select>
 
   <insert id="insertProfile">
     INSERT INTO account_profile (user_id, first_name, middle_name, last_name, birth_date, nationality)

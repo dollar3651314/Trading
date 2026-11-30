@@ -453,7 +453,7 @@
     "goKyc": "Review",
     "id": "User ID",
     "keyword": "Customer",
-    "keywordPh": "Name / email / user ID",
+    "keywordPh": "Name / email / user ID / customer code",
     "kyc": "KYC",
     "kycApprovedEditWarning": "This customer has passed KYC. Changing the name or date of birth will no longer match the ID document; the change will be flagged in the audit log.",
     "kycTitle": "Identity verification (KYC)",
@@ -532,7 +532,8 @@
       "confirmRelink": "Change",
       "confirmUnlink": "Remove",
       "relinkScheduled": "Change scheduled: runs in 24 hours and can be cancelled under Recovery requests"
-    }
+    },
+    "customerCode": "Customer code"
   },
   "dashboard": {
     "failedTasks": "Failed tasks",

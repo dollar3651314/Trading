@@ -89,7 +89,7 @@ describe('应急开关：用 Telegram 登录', () => {
 
   it('小部件给的身份原样交给后端；成功后先说 24 小时后才能提现，点进入交易才进去', async () => {
     tgEmergencyLogin.mockResolvedValue({ withdrawAt: '2026-11-28T14:05:00Z' });
-    restoreSession.mockResolvedValue({ userId: 1, email: null });
+    restoreSession.mockResolvedValue({ customerCode: 'K7M2Q9XA', email: null });
     hint();
     await widgetReady();
     const user = { id: 6100000001, first_name: 'Li', username: 'li', auth_date: 1790000000, hash: 'ab'.repeat(32) };

@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 function session(fromTelegram: boolean) {
-  localStorage.setItem('fx.session', JSON.stringify({ token: 't', userId: '1', email: null, ...(fromTelegram ? { fromTelegram: true } : {}) }));
+  localStorage.setItem('fx.session', JSON.stringify({ token: 't', customerCode: 'K7M2Q9XA', email: null, ...(fromTelegram ? { fromTelegram: true } : {}) }));
 }
 
 describe('添加到主屏幕引导', () => {
