@@ -57,6 +57,10 @@ public class QualityGuard {
     /** 管理员确认过的价格（告警里显示的 rejectedMid）和确认人；下一条报价要在阈值内接近它才当新基准 */
     volatile BigDecimal confirmedMid;
     volatile String confirmedBy;
+    /** 12/02 复审：读启动基准失败了，下一条报价再读；读到之前不接受任何报价（保持等确认） */
+    boolean seedPending;
+    /** 上一次读启动基准的时间（读失败后最多每 {@link #SEED_RETRY} 重读一次，数据库连不上时不让每条报价都去等连接） */
+    Instant seedTriedAt;
     final Deque<Point> window = new ArrayDeque<>();
   }
 
@@ -108,8 +112,17 @@ public class QualityGuard {
     this.seeder = seeder;
   }
 
+  /** 读启动基准失败后多久重读一次 */
+  static final Duration SEED_RETRY = Duration.ofSeconds(5);
+
   private State newState(String symbol) {
     State s = new State();
+    s.seedPending = !loadSeed(s, symbol);
+    return s;
+  }
+
+  /** 读启动基准并填进去；返回是否读成功（没有保存过的价格也算成功） */
+  private boolean loadSeed(State s, String symbol) {
     try {
       seeder.apply(symbol).ifPresent(seed -> {
         s.mid = seed.mid();
@@ -117,10 +130,11 @@ public class QualityGuard {
         s.seenAt = seed.at();
         log.info("品种 {} 用最后保存的价格 {}（{}）当质量守卫的基准", symbol, seed.mid(), seed.at());
       });
+      return true;
     } catch (RuntimeException e) {
-      log.warn("品种 {} 读取启动基准失败（没有基准，第一条报价当基准）：{}", symbol, e.toString());
+      log.warn("品种 {} 读取启动基准失败，下一条报价再读；读到之前这个品种保持异常：{}", symbol, e.toString());
+      return false;
     }
-    return s;
   }
 
   /** 断档最多按分钟看这么多次（约 13.9 天） */
@@ -157,6 +171,29 @@ public class QualityGuard {
     if (Math.abs(now.toEpochMilli() - q.time().toEpochMilli()) > p.staleAfter().toMillis()) return QuoteStatus.STALE;
 
     State s = states.computeIfAbsent(q.symbol(), this::newState);
+    // 12/02 复审：启动基准没读到（例如数据库一时连不上）→ 每条报价重读；读到之前不接受报价（不能不经检查就当基准），
+    // 进"等确认"并告警（quote.guard-hold）；管理员确认告警里的价格后，接近它的报价可以当新基准
+    if (s.seedPending) {
+      boolean retry = s.seedTriedAt == null || Duration.between(s.seedTriedAt, now).compareTo(SEED_RETRY) >= 0;
+      if (retry) s.seedTriedAt = now;
+      if (retry && loadSeed(s, q.symbol())) {
+        s.seedPending = false;
+      } else {
+        BigDecimal want = s.confirmedMid;
+        if (want != null && mid.subtract(want).abs().divide(want, MC).compareTo(t.maxTickJumpRate()) <= 0) {
+          s.seedPending = false;
+          s.confirmedMid = null;
+          rebase(s, q.symbol(), now, mid, "admin", s.confirmedBy);
+        } else {
+          s.confirmedMid = null;
+          if (!s.held) log.error("品种 {} 读不到启动基准，报价先不接受，等数据库恢复或管理员确认（sudo trading quote-rebase）", q.symbol());
+          s.held = true;
+          s.rejectedMid = mid;
+          s.seenAt = now;
+          return QuoteStatus.ABNORMAL;
+        }
+      }
+    }
     Instant prevSeen = s.seenAt;
     s.seenAt = now;
     Instant from = now.minus(p.volatilityWindow());

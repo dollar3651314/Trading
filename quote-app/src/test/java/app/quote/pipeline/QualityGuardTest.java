@@ -347,4 +347,45 @@ class QualityGuardTest {
     assertThat(QuoteProcessor.lastSaved(klines, "EURUSD")).contains(new QualityGuard.Seed(new BigDecimal("1.15"), Instant.ofEpochSecond(start + 60)));
     assertThat(QuoteProcessor.lastSaved(klines, "GBPUSD")).isEmpty();
   }
+
+  // ---- 12/02 复审：读启动基准失败时不能不经检查就接受第一条报价 ----
+
+  @Test
+  void 读启动基准失败_第一条报价不接受_进等确认_每5秒重读_读到以后按基准判断() {
+    java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+    java.util.concurrent.atomic.AtomicBoolean dbDown = new java.util.concurrent.atomic.AtomicBoolean(true);
+    QualityGuard g = new QualityGuard(BY_CLASS, sym -> "fx", ALWAYS_OPEN, sym -> {
+      calls.incrementAndGet();
+      if (dbDown.get()) throw new IllegalStateException("数据库连不上");
+      return java.util.Optional.of(new QualityGuard.Seed(new BigDecimal("1.10001"), T0.minusSeconds(30)));
+    });
+    assertThat(g.evaluate(q("EURUSD", "1.13300", "1.13302", T0), T0)).as("读不到基准：不接受").isEqualTo(QuoteStatus.ABNORMAL);
+    assertThat(g.held()).containsOnlyKeys("EURUSD");
+    int afterFirst = calls.get();
+    assertThat(g.evaluate(q("EURUSD", "1.10001", "1.10003", T0.plusSeconds(2)), T0.plusSeconds(2))).as("5 秒内不重读，照样不接受").isEqualTo(QuoteStatus.ABNORMAL);
+    assertThat(calls.get()).isEqualTo(afterFirst);
+    dbDown.set(false);
+    Instant t = T0.plusSeconds(6);
+    assertThat(g.evaluate(q("EURUSD", "1.13300", "1.13302", t), t)).as("重读到基准 1.10001：跳 3% 是异常").isEqualTo(QuoteStatus.ABNORMAL);
+    Instant t2 = t.plusSeconds(1);
+    assertThat(g.evaluate(q("EURUSD", "1.10010", "1.10012", t2), t2)).as("接近基准").isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.held()).isEmpty();
+  }
+
+  @Test
+  void 读启动基准一直失败_管理员确认告警里的价格后_接近它的报价当新基准() {
+    QualityGuard g = new QualityGuard(BY_CLASS, sym -> "fx", ALWAYS_OPEN, sym -> {
+      throw new IllegalStateException("数据库连不上");
+    });
+    assertThat(g.evaluate(q("EURUSD", "1.13300", "1.13302", T0), T0)).isEqualTo(QuoteStatus.ABNORMAL);
+    assertThat(g.held().get("EURUSD")).isEqualByComparingTo("1.13301");
+    assertThat(g.confirmRebase("EURUSD", T0, "server:ops")).isTrue();
+    Instant t = T0.plusSeconds(1);
+    assertThat(g.evaluate(q("EURUSD", "1.13310", "1.13312", t), t)).isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.rebases(T0)).singleElement().satisfies(r -> {
+      assertThat(r.how()).isEqualTo("admin");
+      assertThat(r.by()).isEqualTo("server:ops");
+    });
+    assertThat(g.held()).isEmpty();
+  }
 }
