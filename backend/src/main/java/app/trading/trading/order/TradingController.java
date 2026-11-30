@@ -207,7 +207,7 @@ class TradingController {
     List<OrderMapper.LedgerRow> rows = mapper.userLedger(uid, types, since, (p - 1) * size, size);
     Map<Long, String> remarks = new java.util.HashMap<>();
     if (!rows.isEmpty()) for (var r : mapper.ledgerRemarks(rows.stream().map(r -> r.id).toList())) remarks.put(r.id, r.remark);
-    List<LedgerView> items = rows.stream().map(r -> new LedgerView(String.valueOf(r.id), ledgerType(r.entryType), money(r.amount), ref(remarks.get(r.id)),
+    List<LedgerView> items = rows.stream().map(r -> new LedgerView(r.publicCode, ledgerType(r.entryType), money(r.amount), ref(remarks.get(r.id)),
         iso(r.createdAt))).toList();
     return new Page<>(items, mapper.countUserLedger(uid, types, since), p, size);
   }

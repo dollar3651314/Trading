@@ -3,7 +3,7 @@
 <!-- 白名单、提现单、提现事件。只有 wallet 模块使用。 -->
 <mapper namespace="app.trading.wallet.withdraw.WithdrawMapper">
 
-  <sql id="wlCols">id, user_id, network, address, address_key, label, active_at, created_at</sql>
+  <sql id="wlCols">id, public_code, user_id, network, address, address_key, label, active_at, created_at</sql>
   <sql id="wdCols">id, public_no, user_id, network, address, amount, fee, status, rule_type, source, first_check, first_checked_by, held_at, held_reason, send_attempts, cooling_ends_at, delay_ends_at, tx_hash, reject_reason, created_at, last_check_id</sql>
 
   <select id="whitelist" resultType="app.trading.wallet.withdraw.WhitelistRow">
@@ -19,9 +19,12 @@
   </select>
 
   <insert id="insertWhitelist" useGeneratedKeys="true" keyProperty="id">
-    INSERT INTO wallet_whitelist (user_id, network, address, address_key, label, active_at, created_at)
-    VALUES (#{userId}, #{network}, #{address}, #{addressKey}, #{label}, #{activeAt}, #{createdAt})
+    INSERT INTO wallet_whitelist (public_code, user_id, network, address, address_key, label, active_at, created_at)
+    VALUES (#{publicCode}, #{userId}, #{network}, #{address}, #{addressKey}, #{label}, #{activeAt}, #{createdAt})
   </insert>
+
+  <!-- 客户传来的白名单公开编号（W-xxxx，V46）换成内部 ID：只查这个客户自己的 -->
+  <select id="whitelistIdByCode" resultType="java.lang.Long">SELECT id FROM wallet_whitelist WHERE public_code = #{code} AND user_id = #{userId}</select>
 
   <delete id="deleteWhitelist">
     DELETE FROM wallet_whitelist WHERE user_id = #{userId} AND id = #{id}

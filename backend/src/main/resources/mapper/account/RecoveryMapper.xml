@@ -3,7 +3,7 @@
 <!-- 找回申请（第 4 批 4b，迁移 V39）：人工换绑、没邮箱忘记提现密码。时间一律 UTC（应用时钟传进来）。 -->
 <mapper namespace="app.trading.account.recovery.RecoveryMapper">
 
-  <sql id="cols">id, kind, user_id, applicant_tg_id, applicant_tg_username, status, disputed, disputed_at, dispute_pin_ok, dispute_frozen,
+  <sql id="cols">id, public_code, kind, user_id, applicant_tg_id, applicant_tg_username, status, disputed, disputed_at, dispute_pin_ok, dispute_frozen,
     objection_ends_at, proof_note, approved_by, approved_at, execute_at, revoke_requested_by, revoke_requested_at, kept_at, closed_by, close_reason,
     closed_at, created_at</sql>
 
@@ -15,9 +15,14 @@
   </select>
 
   <insert id="insert" useGeneratedKeys="true" keyProperty="id">
-    INSERT INTO account_recovery (kind, user_id, applicant_tg_id, applicant_tg_username, status, objection_ends_at, created_at)
-    VALUES (#{kind}, #{userId}, #{applicantTgId}, #{applicantTgUsername}, #{status}, #{objectionEndsAt}, #{createdAt})
+    INSERT INTO account_recovery (public_code, kind, user_id, applicant_tg_id, applicant_tg_username, status, objection_ends_at, created_at)
+    VALUES (#{publicCode}, #{kind}, #{userId}, #{applicantTgId}, #{applicantTgUsername}, #{status}, #{objectionEndsAt}, #{createdAt})
   </insert>
+
+  <!-- 客户传来的公开编号换成内部 ID：只查这个客户自己的 -->
+  <select id="idByPublicCode" resultType="java.lang.Long">SELECT id FROM account_recovery WHERE public_code = #{code} AND user_id = #{userId}</select>
+  <select id="publicCodeOf" resultType="string">SELECT public_code FROM account_recovery WHERE id = #{id}</select>
+  <update id="fillPublicCode">UPDATE account_recovery SET public_code = #{code} WHERE id = #{id} AND public_code IS NULL</update>
 
   <select id="byId" resultType="app.trading.account.recovery.RecoveryMapper$Row">
     SELECT <include refid="cols"/> FROM account_recovery WHERE id = #{id}

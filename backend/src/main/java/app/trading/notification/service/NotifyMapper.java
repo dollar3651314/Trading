@@ -29,7 +29,7 @@ interface NotifyMapper {
 
   long countUnread(@Param("userId") long userId);
 
-  int markRead(@Param("userId") long userId, @Param("id") long id, @Param("now") LocalDateTime now);
+  int markRead(@Param("userId") long userId, @Param("code") String code, @Param("now") LocalDateTime now);
 
   int markAllRead(@Param("userId") long userId, @Param("now") LocalDateTime now);
 

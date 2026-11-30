@@ -43,6 +43,12 @@ public interface RecoveryApi {
   /** 原 TG（或本人）点「撤销」：换绑在证明阶段和批准后一律记撤销请求、暂停、转 Amos；反对期按"不是我"；人工重设提现密码直接撤销。返回给机器人回的话 */
   String revokeByOwner(long userId, long recoveryId);
 
+  /** 客户传来的公开编号（R-xxxx）→ 内部 ID；只认这个客户自己的申请，格式不对、不是他的都为空 */
+  java.util.Optional<Long> idByPublicCode(long userId, String publicCode);
+
+  /** 申请的公开编号（没有时当场补一个） */
+  String publicCode(long recoveryId);
+
   /** 没邮箱的 TG 客户申请人工重设提现密码；返回申请编号 */
   long applyPinReset(long userId);
 
@@ -76,7 +82,8 @@ public interface RecoveryApi {
 
   record Event(String action, String actor, String note, LocalDateTime at) {}
 
-  record View(long id, String kind, long userId, Long applicantTgId, String applicantTgUsername, String status, boolean disputed, boolean disputePinOk,
+  /** publicCode：给客户看的公开编号（R-xxxx，V46；客户接口、机器人消息、给客户的通知一律用它，C128） */
+  record View(long id, String publicCode, String kind, long userId, Long applicantTgId, String applicantTgUsername, String status, boolean disputed, boolean disputePinOk,
       boolean disputeFrozen, LocalDateTime objectionEndsAt, String proofNote, Long approvedBy, LocalDateTime approvedAt, LocalDateTime executeAt,
       String revokeRequestedBy, LocalDateTime revokeRequestedAt, LocalDateTime keptAt, String closedBy, String closeReason, LocalDateTime closedAt, LocalDateTime createdAt) {}
 

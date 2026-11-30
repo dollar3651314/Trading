@@ -314,19 +314,21 @@ public class UpdateHandler {
   /** 原 TG 点了找回申请通知里的按钮 */
   private void recoveryAction(long chat, TgAccount a, String data) {
     int i = data.indexOf(':');
-    long id;
-    try {
-      id = Long.parseLong(data.substring(i + 1));
-    } catch (NumberFormatException e) {
+    // V46：按钮数据里是公开编号 R-xxxx（不露内部 ID），只认这个客户自己的申请
+    String code = data.substring(i + 1);
+    var found = recovery.idByPublicCode(a.userId(), code);
+    if (found.isEmpty()) {
+      send(chat, "没有找到这份申请。", null);
       return;
     }
+    long id = found.get();
     String p = data.substring(0, i + 1);
     try {
       if (p.equals(app.trading.notification.api.TelegramSender.ACTION_RECOVERY_OBJECT)) {
         String reply = recovery.object(a.userId(), id);
         List<InlineKeyboardRow> rows = new ArrayList<>();
-        if (props.hasWebUrl()) rows.add(row(login("输提现密码（输对不冻结）", "/me/recovery?id=" + id)));
-        rows.add(row(cb("不输，直接冻结提现", app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE + id)));
+        if (props.hasWebUrl()) rows.add(row(login("输提现密码（输对不冻结）", "/me/recovery?id=" + code)));
+        rows.add(row(cb("不输，直接冻结提现", app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE + code)));
         send(chat, reply, reply.startsWith("已记下") ? keyboard(rows) : null);
       } else if (p.equals(app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE)) {
         send(chat, recovery.freezeNow(a.userId(), id), null);

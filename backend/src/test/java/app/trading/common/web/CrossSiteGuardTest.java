@@ -137,7 +137,8 @@ class CrossSiteGuardTest {
   @Test
   void SEC05_错误响应不带堆栈和服务器版本_参数类型不对返回400而不是500() throws Exception {
     // 路径参数类型不对：原来是 500 INTERNAL_ERROR，并在日志里记一条带堆栈的 ERROR（可以被用来刷日志）
-    HttpResponse<String> r = send("POST", "/api/notifications/abc/read", null, Map.of("Cookie", cookie));
+    // V46 起站内信路径里是字符串公开编号，换一个路径参数还是数字的接口（提现单号）
+    HttpResponse<String> r = send("POST", "/api/wallet/withdrawals/abc/cancel", null, Map.of("Cookie", cookie));
     assertThat(r.statusCode()).as(r.body()).isEqualTo(400);
     assertThat(r.body()).contains("\"code\":\"BAD_REQUEST\"");
     // Tomcat 自己拒绝的请求（非法的百分号编码、非法字符）：不暴露服务器版本和堆栈

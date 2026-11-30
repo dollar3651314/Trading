@@ -479,13 +479,18 @@ class TelegramBotFlowTest {
     // 原 TG 点通知里的「不是我」：转加严人工，给出输提现密码和直接冻结两个按钮
     long orig = accounts.byUserId(uid).orElseThrow().telegramId();
     int before = replies(orig, 0).size();
+    // V46：按钮数据里是公开编号 R-xxxx，不是内部 id
+    String code = jdbc.queryForObject("SELECT public_code FROM account_recovery WHERE id = ?", String.class, id);
+    assertThat(code).startsWith("R-");
     tg.push(tg.callback(orig, "orig", orig, "private", app.trading.notification.api.TelegramSender.ACTION_RECOVERY_OBJECT + id));
-    FakeTelegram.Call r = replies(orig, before + 1).get(before);
+    assertThat(text(replies(orig, before + 1).get(before))).as("内部 id 不认").isEqualTo("没有找到这份申请。");
+    tg.push(tg.callback(orig, "orig", orig, "private", app.trading.notification.api.TelegramSender.ACTION_RECOVERY_OBJECT + code));
+    FakeTelegram.Call r = replies(orig, before + 2).get(before + 1);
     assertThat(text(r)).startsWith("已记下");
-    assertThat(buttons(r)).contains(app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE + id);
+    assertThat(buttons(r)).contains(app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE + code).doesNotContain("?id=" + id + "\"");
     assertThat(jdbc.queryForObject("SELECT disputed FROM account_recovery WHERE id = ?", Boolean.class, id)).isTrue();
-    tg.push(tg.callback(orig, "orig", orig, "private", app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE + id));
-    assertThat(text(replies(orig, before + 2).get(before + 1))).startsWith("已冻结提现");
+    tg.push(tg.callback(orig, "orig", orig, "private", app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE + code));
+    assertThat(text(replies(orig, before + 3).get(before + 2))).startsWith("已冻结提现");
     // 冻结表一个来源一行（4b 审查 🔴R2）：这里只该有争议这一条
     assertThat(jdbc.queryForList("SELECT source FROM account_withdraw_freeze WHERE user_id = ?", String.class, uid)).containsExactly("DISPUTE");
     assertThat(jdbc.queryForList("SELECT reason FROM account_withdraw_freeze WHERE user_id = ? AND source = 'DISPUTE'", String.class, uid))

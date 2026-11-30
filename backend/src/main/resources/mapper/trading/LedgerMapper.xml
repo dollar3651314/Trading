@@ -25,9 +25,11 @@
     WHERE biz_type = #{bizType} AND biz_id = #{bizId} AND entry_type = #{entryType} AND bucket = #{bucket}
   </select>
 
+  <!-- public_code（V46）：客户资金流水里给的公开编号 L-xxxx，插入时现生成（common.id.PublicCodes） -->
   <insert id="insertEntry" useGeneratedKeys="true" keyProperty="id">
-    INSERT INTO trading_ledger (account_id, bucket, entry_type, amount, value_after, biz_type, biz_id, remark)
-    VALUES (#{accountId}, #{bucket}, #{entryType}, #{amount}, #{valueAfter}, #{bizType}, #{bizId}, #{remark})
+    <bind name="publicCode" value="@app.trading.common.id.PublicCodes@ledger()"/>
+    INSERT INTO trading_ledger (public_code, account_id, bucket, entry_type, amount, value_after, biz_type, biz_id, remark)
+    VALUES (#{publicCode}, #{accountId}, #{bucket}, #{entryType}, #{amount}, #{valueAfter}, #{bizType}, #{bizId}, #{remark})
   </insert>
 
   <resultMap id="keyAmount" type="app.trading.trading.ledger.LedgerMapper$KeyAmount">
