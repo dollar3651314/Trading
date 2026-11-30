@@ -46,6 +46,12 @@ public interface RecoveryApi {
   /** 客户传来的公开编号（R-xxxx）→ 内部 ID；只认这个客户自己的申请，格式不对、不是他的都为空 */
   java.util.Optional<Long> idByPublicCode(long userId, String publicCode);
 
+  /**
+   * 过渡兼容（#62 审查）：V46 之前发出的 Telegram 找回按钮带的是内部 ID。只在这份申请<b>属于这个客户自己</b>、并且还在进行中
+   * （反对期 / 证明阶段 / 已批准待执行）时认它，返回内部 ID；别人的、已结束的都为空。<b>2026-12-31 之后删掉</b>（旧按钮那时都已失效）
+   */
+  java.util.Optional<Long> legacyOpenId(long userId, long recoveryId);
+
   /** 申请的公开编号（没有时当场补一个） */
   String publicCode(long recoveryId);
 

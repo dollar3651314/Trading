@@ -482,19 +482,59 @@ class TelegramBotFlowTest {
     // V46：按钮数据里是公开编号 R-xxxx，不是内部 id
     String code = jdbc.queryForObject("SELECT public_code FROM account_recovery WHERE id = ?", String.class, id);
     assertThat(code).startsWith("R-");
+    // #62 审查过渡兼容：V46 之前发出的旧按钮带纯数字内部 id——点的人自己的、进行中的申请照常处理，后续按钮换成公开编号
     tg.push(tg.callback(orig, "orig", orig, "private", app.trading.notification.api.TelegramSender.ACTION_RECOVERY_OBJECT + id));
-    assertThat(text(replies(orig, before + 1).get(before))).as("内部 id 不认").isEqualTo("没有找到这份申请。");
-    tg.push(tg.callback(orig, "orig", orig, "private", app.trading.notification.api.TelegramSender.ACTION_RECOVERY_OBJECT + code));
-    FakeTelegram.Call r = replies(orig, before + 2).get(before + 1);
+    FakeTelegram.Call r = replies(orig, before + 1).get(before);
     assertThat(text(r)).startsWith("已记下");
-    assertThat(buttons(r)).contains(app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE + code).doesNotContain("?id=" + id + "\"");
+    assertThat(buttons(r)).contains(app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE + code).doesNotContain("?id=" + id + "\"")
+        .doesNotContain(app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE + id + "\"");
     assertThat(jdbc.queryForObject("SELECT disputed FROM account_recovery WHERE id = ?", Boolean.class, id)).isTrue();
     tg.push(tg.callback(orig, "orig", orig, "private", app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE + code));
-    assertThat(text(replies(orig, before + 3).get(before + 2))).startsWith("已冻结提现");
+    assertThat(text(replies(orig, before + 2).get(before + 1))).startsWith("已冻结提现");
     // 冻结表一个来源一行（4b 审查 🔴R2）：这里只该有争议这一条
     assertThat(jdbc.queryForList("SELECT source FROM account_withdraw_freeze WHERE user_id = ?", String.class, uid)).containsExactly("DISPUTE");
     assertThat(jdbc.queryForList("SELECT reason FROM account_withdraw_freeze WHERE user_id = ? AND source = 'DISPUTE'", String.class, uid))
         .singleElement().asString().contains("找回申请 #" + id).contains("客户选了直接冻结");
+  }
+
+  /** 插一份找回申请（带公开编号），返回内部 id */
+  long recoveryRow(long userId, String kind, String status) {
+    jdbc.update("INSERT INTO account_recovery (public_code, kind, user_id, status, created_at) VALUES (?, ?, ?, ?, NOW(3))",
+        app.trading.common.id.PublicCodes.recovery(), kind, userId, status);
+    return jdbc.queryForObject("SELECT MAX(id) FROM account_recovery WHERE user_id = ?", Long.class, userId);
+  }
+
+  @Test
+  void 旧的数字找回按钮_自己进行中的照常处理并补发新按钮_别人的和已结束的回按钮已更新() throws Exception {
+    long a = newId();
+    TgAccount accA = signup(a, null);
+    long b = newId();
+    TgAccount accB = signup(b, null);
+    long openA = recoveryRow(accA.userId(), "REBIND", "APPROVED");
+    long closedB = recoveryRow(accB.userId(), "REBIND", "CANCELLED");
+    String codeA = jdbc.queryForObject("SELECT public_code FROM account_recovery WHERE id = ?", String.class, openA);
+    String rcrv = app.trading.notification.api.TelegramSender.ACTION_RECOVERY_REVOKE;
+
+    // 自己的、进行中：照常处理（撤销请求），再补发一个带公开编号的新按钮
+    int n = replies(a, 0).size();
+    tg.push(tg.callback(a, null, a, "private", rcrv + openA));
+    List<FakeTelegram.Call> r = replies(a, n + 2);
+    assertThat(text(r.get(n))).startsWith("已收到撤销请求");
+    assertThat(text(r.get(n + 1))).contains(codeA);
+    assertThat(buttons(r.get(n + 1))).contains("\"callback_data\":\"" + rcrv + codeA + "\"");
+    assertThat(jdbc.queryForObject("SELECT revoke_requested_by FROM account_recovery WHERE id = ?", String.class, openA)).isEqualTo("ORIGINAL_TG");
+
+    // 别人的申请：拿内部 id 也不认，不动那份申请
+    int m = replies(b, 0).size();
+    tg.push(tg.callback(b, null, b, "private", app.trading.notification.api.TelegramSender.ACTION_RECOVERY_OBJECT + openA));
+    assertThat(text(replies(b, m + 1).get(m))).isEqualTo(UpdateHandler.TEXT_RECOVERY_BUTTON_STALE);
+    assertThat(jdbc.queryForObject("SELECT disputed FROM account_recovery WHERE id = ?", Boolean.class, openA)).isFalse();
+    // 自己的但已经结束：同样回"按钮已更新"
+    tg.push(tg.callback(b, null, b, "private", rcrv + closedB));
+    assertThat(text(replies(b, m + 2).get(m + 1))).isEqualTo("这个按钮已更新，请到网页「找回申请」处理");
+    // 乱写的编号也一样
+    tg.push(tg.callback(b, null, b, "private", rcrv + "R-ZZZZZZZZZZZZ"));
+    assertThat(text(replies(b, m + 3).get(m + 2))).isEqualTo(UpdateHandler.TEXT_RECOVERY_BUTTON_STALE);
   }
 
   /** 第 4 批 4c：机器人里自己冻结提现（BOT_SELF），先确认；只会减少权限 */
