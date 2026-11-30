@@ -131,18 +131,82 @@ class QualityGuardTest {
   }
 
   @Test
-  void 超过5分钟没有正常报价_用新价重新起算_例如休市后跳空() {
+  void 情况a_5分钟以上根本没有报价进来_休市后跳空自动重新起算并记一条_没超阈值的不记() {
     QualityGuard g = byClass();
     g.evaluate(q("EURUSD", "1.10000", "1.10002", T0), T0);
     Instant monday = T0.plus(Duration.ofHours(49));
-    assertThat(g.evaluate(q("EURUSD", "1.12000", "1.12002", monday), monday)).as("跳空 1.8%，基准已经过期").isEqualTo(QuoteStatus.FRESH);
-    // 盘中一直是坏价：前 5 分钟都是 ABNORMAL
-    Instant t = monday;
-    for (int i = 1; i <= 299; i++) {
-      t = monday.plusSeconds(i);
-      assertThat(g.evaluate(q("EURUSD", "1.20000", "1.20002", t), t)).isEqualTo(QuoteStatus.ABNORMAL);
+    assertThat(g.evaluate(q("EURUSD", "1.12000", "1.12002", monday), monday)).as("跳空 1.8%，中间没有任何报价").isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.rebases(T0)).singleElement().satisfies(r -> {
+      assertThat(r.symbol()).isEqualTo("EURUSD");
+      assertThat(r.how()).isEqualTo("gap");
+      assertThat(r.to()).isEqualByComparingTo("1.12001");
+    });
+    g.evaluate(q("XAUUSD", "4170.0", "4170.4", T0), T0);
+    Instant later = T0.plus(Duration.ofHours(1));
+    assertThat(g.evaluate(q("XAUUSD", "4175.0", "4175.4", later), later)).isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.rebases(T0)).as("没超阈值的不算重新起算").hasSize(1);
+    assertThat(g.held()).isEmpty();
+  }
+
+  @Test
+  void 情况b_报价一直在来但全被判异常_超过5分钟也不自动重新起算_保持异常_等确认() {
+    QualityGuard g = byClass();
+    g.evaluate(q("EURUSD", "1.10000", "1.10002", T0), T0);
+    for (int i = 1; i <= 900; i++) {
+      Instant t = T0.plusSeconds(i);
+      assertThat(g.evaluate(q("EURUSD", "1.20000", "1.20002", t), t)).as("第 %d 秒", i).isEqualTo(QuoteStatus.ABNORMAL);
     }
-    Instant after = monday.plusSeconds(301);
-    assertThat(g.evaluate(q("EURUSD", "1.20000", "1.20002", after), after)).as("5 分钟没有任何正常报价才重新起算").isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.held()).containsOnlyKeys("EURUSD");
+    assertThat(g.held().get("EURUSD")).isEqualByComparingTo("1.20001");
+    assertThat(g.rebases(T0)).isEmpty();
+    // 正常价回来：马上恢复，不再等确认
+    Instant back = T0.plusSeconds(901);
+    assertThat(g.evaluate(q("EURUSD", "1.10001", "1.10003", back), back)).isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.held()).isEmpty();
+  }
+
+  @Test
+  void 情况b_备源或参考价在阈值内认同新价位_自动重新起算并记一条() {
+    QualityGuard g = byClass();
+    java.util.concurrent.atomic.AtomicBoolean agrees = new java.util.concurrent.atomic.AtomicBoolean(false);
+    g.setConfirmer((sym, mid) -> agrees.get() && sym.equals("EURUSD") && mid.compareTo(new BigDecimal("1.12001")) == 0);
+    g.evaluate(q("EURUSD", "1.10000", "1.10002", T0), T0);
+    Instant t = T0;
+    for (int i = 1; i <= 120; i++) {
+      t = T0.plusSeconds(i);
+      assertThat(g.evaluate(q("EURUSD", "1.12000", "1.12002", t), t)).as("没过 5 分钟，备源认同也不改").isEqualTo(QuoteStatus.ABNORMAL);
+      if (i == 60) agrees.set(true);
+    }
+    for (int i = 121; i <= 301; i++) {
+      t = T0.plusSeconds(i);
+      g.evaluate(q("EURUSD", "1.12000", "1.12002", t), t);
+    }
+    assertThat(g.rebases(T0)).singleElement().satisfies(r -> assertThat(r.how()).isEqualTo("confirmed"));
+    Instant next = t.plusSeconds(1);
+    assertThat(g.evaluate(q("EURUSD", "1.12001", "1.12003", next), next)).isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.held()).isEmpty();
+  }
+
+  @Test
+  void 情况b_管理员确认后下一条报价当新基准_没在等确认的品种确认无效() {
+    QualityGuard g = byClass();
+    g.evaluate(q("EURUSD", "1.10000", "1.10002", T0), T0);
+    g.evaluate(q("XAUUSD", "4170.0", "4170.4", T0), T0);
+    Instant t = T0;
+    for (int i = 1; i <= 301; i++) {
+      t = T0.plusSeconds(i);
+      g.evaluate(q("EURUSD", "1.20000", "1.20002", t), t);
+    }
+    assertThat(g.confirmRebase("XAUUSD", t, "server:ops")).as("XAUUSD 没在等确认").isFalse();
+    assertThat(g.confirmRebase("EURUSD", t, "server:ops")).isTrue();
+    assertThat(g.held()).isEmpty();
+    assertThat(g.rebases(T0)).singleElement().satisfies(r -> {
+      assertThat(r.how()).isEqualTo("admin");
+      assertThat(r.by()).isEqualTo("server:ops");
+      assertThat(r.from()).isEqualByComparingTo("1.10001");
+    });
+    Instant next = t.plusSeconds(1);
+    assertThat(g.evaluate(q("EURUSD", "1.20000", "1.20002", next), next)).isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.confirmRebase("EURUSD", next, "server:ops")).as("确认过一次就不能再确认").isFalse();
   }
 }

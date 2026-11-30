@@ -143,6 +143,7 @@ case "$1" in
       case "$*" in *"SELECT COALESCE((SELECT turned_on"*) echo "${FAKE_EM_STATE:-0}" ;; *"START TRANSACTION; SET @cur"*) echo "${FAKE_EM_CHANGED:-1}" ;;
         *realip.conf*) [ -z "${FAKE_RL_GW:-}" ] || echo "$FAKE_RL_GW" ;;
         *"account_recovery_cancel_request (recovery_id"*) echo 7 ;; *"SELECT COALESCE(result"*) echo "${FAKE_CANCEL_RESULT-CANCELLED}" ;;
+        *"quote_guard_rebase_request (symbol"*) echo 9 ;; *"SELECT IFNULL(result"*) echo "${FAKE_REBASE_RESULT-REBASED}" ;;
         *START\ TRANSACTION*) ;; *) printf 'Uptime\t5\nmax_connections\t18\n' ;; esac ;; esac; exit 0 ;;
   # 轮流 / 独立模式的演练用：FAKE_TOPUP_RUNNING=1 时说 TopUP 的容器在跑；Trading 的容器一律"没在跑"
   ps) case " $* " in *project=topup*) [ -z "${FAKE_TOPUP_RUNNING:-}" ] || echo fake-topup-id ;; *project=trading*) [ -z "${FAKE_TRADING_RUNNING:-}" ] || echo fake-trading-id ;; esac; exit 0 ;;
@@ -443,6 +444,17 @@ check "cancel-recovery：只认编号、原因必填；写撤销请求和审计�
   out=$(em_run env TR_CANCEL_WAIT_S=1 FAKE_CANCEL_RESULT= bash deploy/kit/trading cancel-recovery 14 "x") || exit 1; grep -q "已排队" <<< "$out" || exit 1
   : > "$tmp/em-sql"; env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_SQL_LOG="$tmp/em-sql" bash deploy/kit/trading cancel-recovery 12 "停着" > /dev/null 2>&1 && exit 1
   [ -s "$tmp/em-sql" ] && exit 1; true'
+check "12/01 quote-rebase：只认品种代码、原因必填；在报价库写请求、交易库写审计（原因十六进制）、等报价服务的结果；重新起算了发告警邮件；Trading 停着不写" bash -c '
+  mail_env ""
+  em_run bash deploy/kit/trading quote-rebase "eur;usd" "x" > /dev/null && exit 1; [ -s "$tmp/em-sql" ] && exit 1
+  em_run bash deploy/kit/trading quote-rebase EURUSD " " < /dev/null > /dev/null && exit 1; [ -s "$tmp/em-sql" ] && exit 1
+  out=$(em_run env TR_REBASE_WAIT_S=3 bash deploy/kit/trading quote-rebase EURUSD "x'"'"'); DROP") || exit 1; grep -q "EURUSD 已重新起算" <<< "$out" || exit 1
+  grep -q "INSERT INTO quote.quote_guard_rebase_request (symbol, requested_by, reason, created_at) VALUES ('"'"'EURUSD'"'"', '"'"'server:root'"'"', LEFT(CONVERT(UNHEX('"'"'7827293b2044524f50'"'"') USING utf8mb4), 500)" "$tmp/em-sql" && grep -q "'"'"'quote.guard_rebase'"'"'" "$tmp/em-sql" && ! grep -q "DROP" "$tmp/em-sql" || exit 1
+  grep -q "已发邮件：\[测试\] Trading 报价基准已重新起算 EURUSD" "$tmp/tr/logs/trading.log" || exit 1
+  out=$(em_run env TR_REBASE_WAIT_S=3 FAKE_REBASE_RESULT=NOT_HELD bash deploy/kit/trading quote-rebase EURUSD "x") || exit 1; grep -q "没有在等确认" <<< "$out" || exit 1
+  out=$(em_run env TR_REBASE_WAIT_S=3 FAKE_REBASE_RESULT=NOT_FOUND bash deploy/kit/trading quote-rebase NOPE "x") && exit 1; grep -q "没有品种 NOPE" <<< "$out" || exit 1
+  : > "$tmp/em-sql"; env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_SQL_LOG="$tmp/em-sql" bash deploy/kit/trading quote-rebase EURUSD "停着" > /dev/null 2>&1 && exit 1
+  [ -s "$tmp/em-sql" ] && exit 1; exit 0'
 check "status 的\"Amos 填的\"列出 set-key 清单里的每一项（验收反馈：以前漏了 FX_TG_LOGIN_BOT_TOKEN），只说是否、不显示值；登录机器人单独一行" bash -c '
   printf "FX_TG_LOGIN_BOT_TOKEN=not_a_real_token_check_only\nFX_TG_LOGIN_BOT_USERNAME=TradingLoginTestBot\n" > "$tmp/tr/.env"
   out=$(tr_run bash deploy/kit/trading status) || true

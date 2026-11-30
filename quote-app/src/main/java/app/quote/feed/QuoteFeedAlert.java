@@ -19,6 +19,7 @@ import org.springframework.stereotype.Component;
  *   <li>{@code quote.deviation}（配了两家才有）：有品种因为两家价格偏差暂停开仓（平仓照常，用主源价格）；</li>
  *   <li>11/30 {@code quote.biquote}（打开了 biquote 才有，和其他报价源一样）；{@code quote.deviation-switch}（配了两家才有）：有品种偏差过大按策略切到了备源；
  *       {@code quote.stale-pause}（配了 stale-pause-after 才有）：有品种正在用的源过期、暂停开仓；{@code quote.reference}（配了参考价才有）：有品种和参考价偏差过大、暂停开仓。
+ *       12/01 {@code quote.deviation-unresolved}：偏差切换期间备源断了，回到主源但暂停开仓。
  *       这些项经心跳到 trading-app，状态一变就发告警邮件（切换、暂停都会发）。</li>
  * </ul>
  * 只看内存里的状态，不访问网络。详情里没有 token（错误信息已经抹掉）。
@@ -69,6 +70,9 @@ class QuoteFeedAlert implements AlertCheck {
       List<String> sw = router.deviationSwitched();
       out.add(new Item("quote.deviation-switch", "报价源偏差切换到备源", "Quote feed deviation switch", sw.isEmpty(),
           sw.isEmpty() ? "正常" : sw.size() + " 个品种两家价格偏差超过阈值，已按策略切到备源（照常开仓）：" + String.join("、", sw)));
+      List<String> un = router.deviationUnresolved();
+      out.add(new Item("quote.deviation-unresolved", "偏差未解决、备源断了", "Quote deviation unresolved, backup lost", un.isEmpty(),
+          un.isEmpty() ? "正常" : un.size() + " 个品种在偏差切换期间备源断了，已回到主源，但偏差没解决，暂停开仓（平仓照常）：" + String.join("、", un)));
     }
     if (router.stalePauseConfigured()) {
       List<String> st = router.stalePaused();

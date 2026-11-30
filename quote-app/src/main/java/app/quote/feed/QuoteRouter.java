@@ -89,6 +89,8 @@ public class QuoteRouter implements QuoteSink {
     boolean devSwitched;
     /** 审查 🔴1：偏差切换后，偏差从什么时候起一直低于切回阈值（并且两边都有新价）；中途不满足就清空重新计时 */
     Instant devOkSince;
+    /** 12/01 复审：偏差切换期间备源断了 → 先回到主源，但偏差没解决，暂停开仓（备源回来再按偏差判断） */
+    boolean backupLost;
     /** 11/30：正在用的源过期（没新价或数据商标了 stale）而暂停开仓 */
     boolean stalePaused;
     /** 被数据商标成过期的报价源（biquote stale=true） */
@@ -198,6 +200,7 @@ public class QuoteRouter implements QuoteSink {
       }
     }
     Gauge.builder("fx.quote.route.backup", this, x -> x.onBackup().size()).description("正在用备源的品种数").register(metrics);
+    processor.setRebaseConfirmer(this::independentAgrees);
     Gauge.builder("fx.quote.route.deviation", this, x -> x.deviations().size()).description("两家报价偏差过大、暂停开仓的品种数").register(metrics);
     if (!routes.isEmpty()) log.info("真实报价源接管 {} 个品种（报价模式 {}，报价源 {}）", routes.size(), mode, subscriptions.keySet());
   }
@@ -247,7 +250,7 @@ public class QuoteRouter implements QuoteSink {
     Route r = routes.get(symbol);
     if (r == null) return mode == Mode.SIMULATED ? Optional.of(new QuoteSource("simulated", null)) : Optional.empty();
     synchronized (r) {
-      String state = r.blocked || r.stalePaused || referencePaused(symbol) ? "deviation" : r.active == 0 ? "primary" : "backup";
+      String state = r.blocked || r.stalePaused || r.backupLost || referencePaused(symbol) ? "deviation" : r.active == 0 ? "primary" : "backup";
       return Optional.of(new QuoteSource(r.activeFeed(), state));
     }
   }
@@ -284,6 +287,31 @@ public class QuoteRouter implements QuoteSink {
     return routes.values().stream().filter(r -> r.feeds.stream().anyMatch(x -> x.feed().equals(feed) && x.channel().equals(channel))).map(r -> r.symbol).toList();
   }
 
+  /**
+   * 12/01 复审：质量守卫把报价一直判成异常时，另一家（备源或参考价）是否在正常阈值内认同这个价位——认同才自动重新起算基准。
+   * 另一家要有 cross-check-max-age 以内的新价；阈值用这个品种的 max-deviation（参考价用它自己的阈值）
+   */
+  public boolean independentAgrees(String symbol, BigDecimal mid) {
+    Instant now = clock.instant();
+    Route r = routes.get(symbol);
+    if (r == null) return false;
+    synchronized (r) {
+      BigDecimal max = policy(r).maxDeviation();
+      for (QuoteFeedsProperties.Route f : r.feeds) {
+        if (f.feed().equals(r.activeFeed())) continue;
+        Last l = r.last.get(f.feed());
+        if (fresh(l, now, props.crossCheckMaxAge()) && mid.subtract(l.mid()).abs().divide(l.mid(), MC).compareTo(max) <= 0) return true;
+      }
+    }
+    for (Reference x : references.values()) {
+      if (!x.symbol.equals(symbol)) continue;
+      synchronized (x) {
+        if (fresh(x.last, now, props.crossCheckMaxAge()) && mid.subtract(x.last.mid()).abs().divide(x.last.mid(), MC).compareTo(x.maxDeviation) <= 0) return true;
+      }
+    }
+    return false;
+  }
+
   /** 这家报价源负责的品种现在有没有开市的 */
   public boolean anyOpen(String feed, Instant now) {
     return symbolsOf(feed).stream().anyMatch(sym -> catalog.isOpen(sym, now));
@@ -305,7 +333,19 @@ public class QuoteRouter implements QuoteSink {
     List<String> out = new ArrayList<>();
     for (Route r : routes.values()) {
       synchronized (r) {
-        if (r.devSwitched) out.add(r.symbol + " → " + r.activeFeed() + (r.deviation == null ? "" : "（偏差 " + pct(r.deviation) + "）"));
+        if (r.devSwitched) out.add(r.symbol + " → " + r.activeFeed() + (r.deviation == null ? "" : "（偏差 " + pct(r.deviation) + "）")
+            + (r.backupLost ? "（备源断了，已回到主源并暂停开仓）" : ""));
+      }
+    }
+    return out;
+  }
+
+  /** 12/01 复审：偏差切换期间备源断了、回到主源并暂停开仓的品种 */
+  public List<String> deviationUnresolved() {
+    List<String> out = new ArrayList<>();
+    for (Route r : routes.values()) {
+      synchronized (r) {
+        if (r.backupLost) out.add(r.symbol + "（偏差 " + pct(r.deviation) + "，备源 " + r.feeds.get(1).feed() + " 没有报价）");
       }
     }
     return out;
@@ -564,6 +604,28 @@ public class QuoteRouter implements QuoteSink {
       log.warn("品种 {} 两家报价偏差 {}，超过阈值 {}，按策略切到备源 {}", r.symbol, dev, pol.maxDeviation(), r.feeds.get(1).feed());
       return;
     }
+    // 12/01 复审：备源超过 failover-after 没新价、主源有新价 → 回到主源，但偏差没解决：暂停开仓并告警
+    Last p = r.last.get(r.feeds.get(0).feed());
+    Last b = r.last.get(r.feeds.get(1).feed());
+    boolean bFresh = fresh(b, now, pol.failoverAfter()) && !r.staleFeeds.contains(r.feeds.get(1).feed());
+    boolean pFresh = fresh(p, now, pol.failoverAfter()) && !r.staleFeeds.contains(r.feeds.get(0).feed());
+    if (!bFresh && pFresh) {
+      if (!r.backupLost) {
+        r.backupLost = true;
+        log.warn("品种 {} 偏差切换期间备源 {} 超过 {} 秒没有报价，回到主源 {}，偏差还没解决，暂停开仓", r.symbol, r.feeds.get(1).feed(), pol.failoverAfter().toSeconds(),
+            r.feeds.get(0).feed());
+        processor.setOpenPaused(r.symbol, "deviation-unresolved", true);
+      }
+      r.active = 0;
+      r.devOkSince = null;
+      return;
+    }
+    if (r.backupLost && bFresh) {
+      r.backupLost = false;
+      log.info("品种 {} 备源 {} 恢复，按偏差切换的规则继续用备源，恢复开仓", r.symbol, r.feeds.get(1).feed());
+      processor.setOpenPaused(r.symbol, "deviation-unresolved", false);
+    }
+    if (r.backupLost) return; // 两边都没新价：保持暂停
     if (r.active != 1) r.active = 1;
     boolean ok = dev != null && dev.compareTo(pol.switchBack()) < 0;
     if (dev != null && !ok) r.deviation = dev;

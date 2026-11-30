@@ -9,6 +9,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
@@ -161,6 +162,36 @@ public class QuoteProcessor {
   public Set<String> openPausedReasons(String symbol) {
     Set<String> s = openPaused.get(symbol);
     return s == null ? Set.of() : Set.copyOf(s);
+  }
+
+  /** 质量守卫：备源 / 参考价是否认同某个价位（{@code feed.QuoteRouter} 设置，情况 (b) 自动重新起算基准用） */
+  public void setRebaseConfirmer(java.util.function.BiPredicate<String, BigDecimal> c) {
+    guard.setConfirmer(c);
+  }
+
+  /** 质量守卫：报价一直被判异常、等确认的品种 → 最新被拒的价格 */
+  public Map<String, BigDecimal> guardHeld() {
+    return guard.held();
+  }
+
+  /** 质量守卫：since 以后重新起算基准的记录 */
+  public java.util.List<QualityGuard.Rebase> guardRebases(Instant since) {
+    return guard.rebases(since);
+  }
+
+  /**
+   * 管理员确认重新起算基准（服务器命令 sudo trading quote-rebase 经 {@link GuardRebaseRequests}）：在这个品种的处理线程上做，最多等 5 秒。
+   * 只对正在等确认的品种有效
+   */
+  public boolean confirmGuardRebase(String symbol, String by) {
+    java.util.concurrent.CompletableFuture<Boolean> f = new java.util.concurrent.CompletableFuture<>();
+    onStripe(symbol, () -> f.complete(guard.confirmRebase(symbol, clock.instant(), by)));
+    try {
+      return f.get(5, java.util.concurrent.TimeUnit.SECONDS);
+    } catch (Exception e) {
+      if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+      return false;
+    }
   }
 
   /** 官网"示例行情"：模拟价直接推 sample（不经过质量守卫，不进交易链路） */

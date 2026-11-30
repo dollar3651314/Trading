@@ -21,12 +21,16 @@ import org.slf4j.LoggerFactory;
  * <ul>
  *   <li>12/01 审查 🟡1：点差、跳变、波动的阈值可以按品种类别配（{@link QuoteProperties#guard}，外汇最严、贵金属居中、加密货币和其他照旧）；</li>
  *   <li>12/01 审查 🟡1：<b>异常的报价不记成基准</b>（以前先记下再判断，一个持续的坏价第二条就被当成新基准、过了波动窗口就被接受）。
- *       只有正常的报价才更新上一条价格和波动窗口；最后一次正常报价超过 {@link QuoteProperties#rebaseAfter}（休市、断线、真的跳空）
- *       才用新价重新起算，并写日志。</li>
+ *       只有正常的报价才更新上一条价格和波动窗口。</li>
+ *   <li>12/01 复审：什么时候重新起算基准（{@link QuoteProperties#rebaseAfter}，默认 5 分钟）分两种：
+ *       (a) 这段时间<b>根本没有报价进来</b>（休市、断线）→ 新价自动当基准；新价超出阈值时记一条"重新起算"（告警邮件）；
+ *       (b) 报价一直在来、但<b>全被判成异常</b> → <b>不自动重新起算</b>，这个品种保持异常（不能交易）并告警（{@link #held}），
+ *       只有备源或参考价在正常阈值内认同新价位（{@link #setConfirmer}），或者管理员确认（{@link #confirmRebase}，服务器命令
+ *       {@code sudo trading quote-rebase}，有审计）才重新起算；每次重新起算都记下来（{@link #rebases}，告警邮件）。</li>
  * </ul>
  * 同一品种的报价由同一个线程按顺序调用（见 {@link QuoteProcessor}）。
  */
-class QualityGuard {
+public class QualityGuard {
 
   private static final Logger log = LoggerFactory.getLogger(QualityGuard.class);
   private static final MathContext MC = MathContext.DECIMAL64;
@@ -40,12 +44,25 @@ class QualityGuard {
     Instant changedAt;
     /** 最后一次正常（FRESH 或 NO_QUOTE）的报价时间 */
     Instant acceptedAt;
+    /** 最后一次收到报价（不管正常不正常）的时间 */
+    Instant seenAt;
+    /** 情况 (b)：报价一直在来但全被判成异常，超过 rebase-after 了，等确认 */
+    volatile boolean held;
+    /** 被判异常的价格（held 时告警里显示） */
+    volatile BigDecimal rejectedMid;
     final Deque<Point> window = new ArrayDeque<>();
   }
 
   private final QuoteProperties p;
   private final Function<String, String> categoryOf;
   private final Map<String, State> states = new ConcurrentHashMap<>();
+  /** 重新起算基准的记录（最近的在后面，最多留 100 条） */
+  private final Deque<Rebase> rebases = new java.util.concurrent.ConcurrentLinkedDeque<>();
+  /** 备源 / 参考价是否在正常阈值内认同这个价位（{@code feed.QuoteRouter} 设置；没有设置时不认同） */
+  private volatile java.util.function.BiPredicate<String, BigDecimal> confirmer = (sym, mid) -> false;
+
+  /** 一次重新起算：how = gap（休市、断线后的跳空）/ confirmed（备源或参考价认同）/ admin（管理员确认） */
+  public record Rebase(String symbol, Instant at, String how, BigDecimal from, BigDecimal to, String by) {}
 
   QualityGuard(QuoteProperties p) {
     this(p, s -> null);
@@ -70,25 +87,27 @@ class QualityGuard {
     if (Math.abs(now.toEpochMilli() - q.time().toEpochMilli()) > p.staleAfter().toMillis()) return QuoteStatus.STALE;
 
     State s = states.computeIfAbsent(q.symbol(), k -> new State());
-    if (s.acceptedAt != null && Duration.between(s.acceptedAt, now).compareTo(p.rebaseAfter()) > 0) {
-      if (s.mid != null && mid.compareTo(s.mid) != 0) {
-        log.warn("品种 {} 超过 {} 秒没有正常报价，用新价 {} 重新起算基准（原来 {}）", q.symbol(), p.rebaseAfter().toSeconds(), mid, s.mid);
-      }
-      s.mid = null;
-      s.window.clear();
-    }
+    Instant prevSeen = s.seenAt;
+    s.seenAt = now;
     Instant from = now.minus(p.volatilityWindow());
     while (!s.window.isEmpty() && s.window.peekFirst().at().isBefore(from)) s.window.removeFirst();
     // 先判断，正常了才记下（异常的不改基准）
-    if (s.mid != null && mid.subtract(s.mid).abs().divide(s.mid, MC).compareTo(t.maxTickJumpRate()) > 0) return QuoteStatus.ABNORMAL;
-    if (!s.window.isEmpty()) {
-      BigDecimal min = mid;
-      BigDecimal max = mid;
-      for (Point pt : s.window) {
-        if (pt.mid().compareTo(min) < 0) min = pt.mid();
-        if (pt.mid().compareTo(max) > 0) max = pt.mid();
+    if (anomalous(s, mid, t)) {
+      boolean expired = s.acceptedAt != null && Duration.between(s.acceptedAt, now).compareTo(p.rebaseAfter()) > 0;
+      boolean gap = prevSeen == null || Duration.between(prevSeen, now).compareTo(p.rebaseAfter()) > 0;
+      if (expired && gap) {
+        rebase(s, q.symbol(), now, mid, "gap", null); // (a) 这段时间根本没有报价进来：休市、断线后的跳空
+      } else if (expired && confirmer.test(q.symbol(), mid)) {
+        rebase(s, q.symbol(), now, mid, "confirmed", null); // (b) 但备源 / 参考价认同新价位
+      } else {
+        if (expired && !s.held) {
+          s.held = true;
+          log.error("品种 {} 超过 {} 秒报价一直被判成异常（最新 {}，基准 {}），保持暂停，等备源 / 参考价认同或管理员确认（sudo trading quote-rebase）",
+              q.symbol(), p.rebaseAfter().toSeconds(), mid, s.mid);
+        }
+        s.rejectedMid = mid;
+        return QuoteStatus.ABNORMAL;
       }
-      if (max.subtract(min).divide(min, MC).compareTo(t.maxVolatilityRate()) > 0) return QuoteStatus.ABNORMAL;
     }
 
     boolean changed = s.bid == null || s.bid.compareTo(q.bid()) != 0 || s.ask.compareTo(q.ask()) != 0;
@@ -99,8 +118,63 @@ class QualityGuard {
     }
     s.mid = mid;
     s.acceptedAt = now;
+    s.held = false;
+    s.rejectedMid = null;
     s.window.addLast(new Point(now, mid));
     if (!changed && s.changedAt.plus(p.unchangedMaxAge()).isBefore(now)) return QuoteStatus.NO_QUOTE;
     return QuoteStatus.FRESH;
+  }
+
+  /** 单次跳变或短时波动超过阈值 */
+  private static boolean anomalous(State s, BigDecimal mid, QuoteProperties.Guard t) {
+    if (s.mid != null && mid.subtract(s.mid).abs().divide(s.mid, MC).compareTo(t.maxTickJumpRate()) > 0) return true;
+    if (s.window.isEmpty()) return false;
+    BigDecimal min = mid;
+    BigDecimal max = mid;
+    for (Point pt : s.window) {
+      if (pt.mid().compareTo(min) < 0) min = pt.mid();
+      if (pt.mid().compareTo(max) > 0) max = pt.mid();
+    }
+    return max.subtract(min).divide(min, MC).compareTo(t.maxVolatilityRate()) > 0;
+  }
+
+  /** 清掉基准，这条（或下一条）报价当新基准，并记一条 */
+  private void rebase(State s, String symbol, Instant now, BigDecimal to, String how, String by) {
+    BigDecimal old = s.mid;
+    log.warn("品种 {} 重新起算基准（{}）：{} → {}{}", symbol, how, old, to == null ? "下一条报价" : to, by == null ? "" : "，确认人 " + by);
+    rebases.addLast(new Rebase(symbol, now, how, old, to, by));
+    while (rebases.size() > 100) rebases.pollFirst();
+    s.mid = null;
+    s.window.clear();
+    s.held = false;
+  }
+
+  void setConfirmer(java.util.function.BiPredicate<String, BigDecimal> c) {
+    this.confirmer = c;
+  }
+
+  /** 正在等确认的品种 → 被判异常的最新价格（情况 (b)） */
+  Map<String, BigDecimal> held() {
+    Map<String, BigDecimal> out = new java.util.TreeMap<>();
+    states.forEach((k, s) -> {
+      if (s.held) out.put(k, s.rejectedMid);
+    });
+    return out;
+  }
+
+  /** at 以后的重新起算记录 */
+  java.util.List<Rebase> rebases(Instant since) {
+    return rebases.stream().filter(r -> !r.at().isBefore(since)).toList();
+  }
+
+  /**
+   * 管理员确认（情况 (b)）：清掉基准，下一条报价当新基准。只对正在等确认的品种有效，返回是否做了。要在这个品种的处理线程上调用
+   */
+  boolean confirmRebase(String symbol, Instant now, String by) {
+    State s = states.get(symbol);
+    if (s == null || !s.held) return false;
+    rebase(s, symbol, now, null, "admin", by);
+    s.acceptedAt = null;
+    return true;
   }
 }

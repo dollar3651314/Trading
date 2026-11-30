@@ -39,6 +39,7 @@
 #                                    恢复后**暂停把提现交给 TopUP**（备份之后已交的提现会变回"已审核待放款"，再交就重复付款），人工在 TopUP 后台核对后：
 #   sudo trading start-payout --confirm   恢复提现交给 TopUP
 #   sudo trading cancel-recovery <编号> "原因"   撤销一份找回申请（后台打不开时；TB-37）：写撤销请求和审计，应用 1 分钟内按后台撤销的规则处理
+#   sudo trading quote-rebase <品种> "原因"   某个品种的报价一直被质量守卫判成异常（告警 quote.guard-hold）、核对过新价位是真的以后，让报价服务用新价重新起算基准（写请求和审计、发告警邮件）
 #   sudo trading backup-key <age 公钥> | off   备份另加 Amos 的公钥（私钥在 Amos 的密码管理器）；off = 去掉
 #   sudo trading watch               每 5 分钟的检查（含 24 小时内容器被内核按内存超限杀掉），状态变化时发邮件（定时器运行；trading-deploy 定时器停着时不检查）
 # 给 TopUP 用的约定（TopUP topup.sh 的 stop_other）：装在 /opt/trading/，更新定时器叫 trading-deploy.timer，/opt/trading/backup.sh before-topup 能备份
@@ -1020,6 +1021,38 @@ cmd_cancel_recovery() {
   say "撤销请求已排队（请求 #$req），应用每分钟处理一次；到执行时间也会先撤销、不执行。稍后在后台\"找回申请\"或告警邮件里确认"
 }
 
+# 12/01 PR #63 复审：质量守卫"报价一直被判成异常"（告警 quote.guard-hold）时不自动重新起算，要人确认。命令在报价库写一条请求、在交易库写审计
+# （原因只以十六进制进 SQL），报价服务每 3 秒处理一次；最多等 TR_REBASE_WAIT_S 秒（默认 30）看结果，重新起算了发告警邮件
+cmd_quote_rebase() {
+  need_root
+  local sym=${1:-} reason=${2:-} hex who req res i wait=${TR_REBASE_WAIT_S:-30}
+  [[ "$sym" =~ ^[A-Z0-9]{2,16}$ ]] && [ $# -le 2 ] || die "用法：sudo trading quote-rebase <品种代码，例如 EURUSD> \"原因\"（品种在告警 quote.guard-hold 里）"
+  if [ -z "$reason" ]; then need_tty; read -r -p "原因（必填，写进审计和告警邮件；先核对新价位是真的）：" reason < /dev/tty || true; fi
+  reason=$(printf '%s' "$reason" | tr -d '\r\n')
+  [ -n "${reason// /}" ] || die "原因必填；什么都没有改"
+  [ "$(printf '%s' "$reason" | wc -c)" -le 1200 ] || die "原因太长（最多约 400 个汉字）；什么都没有改"
+  trading_running || die "Trading 现在停着（数据库没在跑），改不了；先 sudo trading on"
+  hex=$(printf '%s' "$reason" | od -An -tx1 | tr -d ' \n')
+  who="server:$(printf '%s' "${SUDO_USER:-root}" | tr -cd 'A-Za-z0-9_.-' | cut -c1-24)"
+  req=$(mysql_trading "START TRANSACTION; INSERT INTO quote.quote_guard_rebase_request (symbol, requested_by, reason, created_at) VALUES ('$sym', '$who', LEFT(CONVERT(UNHEX('$hex') USING utf8mb4), 500), UTC_TIMESTAMP(3)); SET @r = LAST_INSERT_ID(); INSERT INTO trading.admin_audit_log (admin_id, admin_name, ip, action, target, high_risk, result, reason, before_json, after_json, created_at) VALUES (NULL, '$who', NULL, 'quote.guard_rebase', '$sym', 1, 'SUCCESS', CONVERT(UNHEX('$hex') USING utf8mb4), NULL, NULL, UTC_TIMESTAMP(3)); COMMIT; SELECT @r;" 2> /dev/null | tr -cd '0-9') \
+    || die "写数据库失败，没有改（看 sudo trading status）"
+  [ -n "$req" ] || die "写数据库失败，没有改（看 sudo trading status）"
+  log "$sym 重新起算报价基准的请求已提交（请求 #$req，$who）"
+  for ((i = 0; i < wait; i += 3)); do
+    res=$(mysql_trading "SELECT IFNULL(result, '') FROM quote.quote_guard_rebase_request WHERE id = $req" 2> /dev/null | tr -cd 'A-Z_')
+    case "$res" in
+      REBASED)
+        ok "$sym 已重新起算：报价服务用下一条报价当新基准（告警 quote.guard-rebase 1 小时内会显示）"
+        send_mail "报价基准已重新起算 $sym" "$(printf '品种 %s 的报价一直被质量守卫判成异常，已由服务器命令确认，用新价重新起算基准。\n操作人：%s\n原因：%s\n时间（UTC）：%s' "$sym" "$who" "$reason" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" || true
+        return 0 ;;
+      NOT_HELD) ok "$sym 现在没有在等确认（报价正常，或者备源已经认同新价位），没有改"; return 0 ;;
+      NOT_FOUND) bad "报价服务里没有品种 $sym，请核对代码"; return 1 ;;
+    esac
+    sleep 3
+  done
+  say "请求已排队（请求 #$req），报价服务每 3 秒处理一次；稍后看后台健康检查 quote.guard-hold / quote.guard-rebase"
+}
+
 cmd_set() {
   need_root
   if [ "${1:-}" = TR_TG_EMERGENCY_LOGIN ]; then
@@ -1971,6 +2004,7 @@ main() {
     set) cmd_set "$@" ;;
     set-key) cmd_set_key "$@" ;;
     cancel-recovery) cmd_cancel_recovery "$@" ;;
+    quote-rebase) cmd_quote_rebase "$@" ;;
     status) need_root; cmd_status ;;
     mem) need_root; cmd_mem ;;
     update) cmd_update ;;

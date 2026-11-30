@@ -217,6 +217,60 @@ class BiquoteRoutingTest {
   }
 
   @Test
+  void 黄金_偏差切换期间币安永续断了_回到biquote但暂停开仓并告警_币安回来后恢复用备源并恢复开仓() {
+    QuoteRouter r = router(props(true, true));
+    gold(r, 0, "0.0001");
+    clock.advance(Duration.ofSeconds(1));
+    gold(r, 1, "0.007");
+    assertThat(r.current("XAUUSD")).contains(new QuoteSource("binance", "backup"));
+    // 币安永续不再推，biquote 照常推（偏差没解决）
+    BigDecimal bq = d("4200.00");
+    for (int i = 2; i <= 7; i++) {
+      clock.advance(Duration.ofSeconds(1));
+      bq = bq.add(d("0.01"));
+      r.onQuote("biquote", "XAUUSD", bq, bq.add(d("0.30")), null);
+    }
+    assertThat(r.current("XAUUSD")).as("备源断了超过 5 秒：回到主源，状态是暂停开仓").contains(new QuoteSource("biquote", "deviation"));
+    verify(processor).setOpenPaused("XAUUSD", "deviation-unresolved", true);
+    assertThat(r.deviationUnresolved()).singleElement().asString().startsWith("XAUUSD");
+    assertThat(r.deviationSwitched()).as("偏差切换的状态还在").hasSize(1);
+    // 告警项
+    QuoteFeeds feeds = mock(QuoteFeeds.class);
+    QuoteFeed a = mock(QuoteFeed.class);
+    when(a.name()).thenReturn("biquote");
+    when(a.status()).thenReturn(List.of());
+    QuoteFeed b = mock(QuoteFeed.class);
+    when(b.name()).thenReturn("binance");
+    when(b.status()).thenReturn(List.of());
+    when(feeds.feeds()).thenReturn(List.of(a, b));
+    Map<String, AlertCheck.Item> m = BinanceGoldTest.byName(new QuoteFeedAlert(feeds, r, catalog, props(true, true), clock).evaluate());
+    assertThat(m.get("quote.deviation-unresolved").ok()).isFalse();
+    // 币安回来，偏差还在：切回备源、恢复开仓
+    clock.advance(Duration.ofSeconds(1));
+    gold(r, 8, "0.007");
+    assertThat(r.current("XAUUSD")).contains(new QuoteSource("binance", "backup"));
+    verify(processor).setOpenPaused("XAUUSD", "deviation-unresolved", false);
+    assertThat(r.deviationUnresolved()).isEmpty();
+  }
+
+  @Test
+  void 质量守卫问另一家认不认同_备源或参考价在阈值内才算() {
+    QuoteRouter r = router(props(true, true));
+    verify(processor).setRebaseConfirmer(org.mockito.ArgumentMatchers.any());
+    r.onQuote("biquote", "XAUUSD", d("4170.50"), d("4170.80"), null);
+    r.onQuote("binance", "XAUUSDT", d("4171.00"), d("4171.20"), null);
+    assertThat(r.independentAgrees("XAUUSD", d("4180"))).as("和币安永续差 0.2%，在 0.4% 以内").isTrue();
+    assertThat(r.independentAgrees("XAUUSD", d("4200"))).as("差 0.7%").isFalse();
+    r.onQuote("biquote", "EURUSD", d("1.16001"), d("1.16003"), null);
+    r.onQuote("binance", "EURUSDT", d("1.1600"), d("1.1602"), null);
+    assertThat(r.independentAgrees("EURUSD", d("1.165"))).as("参考价 1% 以内").isTrue();
+    assertThat(r.independentAgrees("EURUSD", d("1.20"))).isFalse();
+    assertThat(r.independentAgrees("GBPUSD", d("1.30"))).as("没有备源也没有参考价").isFalse();
+    clock.advance(Duration.ofSeconds(10));
+    assertThat(r.independentAgrees("XAUUSD", d("4171"))).as("另一家没有新价不算").isFalse();
+  }
+
+  @Test
   void 外汇黄金_价格冻结超过20秒暂停开仓_价格一动就恢复_加密货币不检查() {
     QuoteRouter r = router(props(true, true));
     for (int i = 0; i <= 21; i++) {

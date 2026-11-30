@@ -1,0 +1,87 @@
+package app.quote.pipeline;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import app.quote.health.AlertCheck;
+import app.quote.support.FixedClockConfig;
+import app.quote.support.MutableClock;
+import app.quote.support.QuoteAppTest;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Duration;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
+
+/**
+ * 12/01 PR #63 复审：情况 (b)（报价一直被判成异常）只有管理员确认才重新起算——服务器命令在报价库写请求，报价服务处理后写回结果；
+ * 告警项 quote.guard-hold（等确认）、quote.guard-rebase（重新起算过）。
+ */
+@QuoteAppTest
+@Import(FixedClockConfig.class)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class GuardRebaseRequestsTest {
+
+  @Autowired QuoteProcessor processor;
+  @Autowired GuardRebaseRequests requests;
+  GuardAlert alert;
+  @Autowired JdbcTemplate jdbc;
+  @Autowired Clock clock;
+
+  @AfterEach
+  void clean() {
+    jdbc.update("DELETE FROM quote_guard_rebase_request");
+    ((MutableClock) clock).reset();
+  }
+
+  QuoteStatus push(String bid) {
+    BigDecimal b = new BigDecimal(bid);
+    return processor.process(new RawQuote("USDCHF", b, b.add(new BigDecimal("0.00002")), clock.instant()));
+  }
+
+  long request(String symbol) {
+    jdbc.update("INSERT INTO quote_guard_rebase_request (symbol, requested_by, reason, created_at) VALUES (?, 'server:ops', '核对过新价位', UTC_TIMESTAMP(3))", symbol);
+    return jdbc.queryForObject("SELECT MAX(id) FROM quote_guard_rebase_request", Long.class);
+  }
+
+  String result(long id) {
+    return jdbc.queryForObject("SELECT result FROM quote_guard_rebase_request WHERE id = ?", String.class, id);
+  }
+
+  AlertCheck.Item item(String name) {
+    if (alert == null) alert = new GuardAlert(processor, clock); // 测试的报价模式是 none，Spring 里的那个不出告警项
+    return alert.evaluate().stream().filter(i -> i.name().equals(name)).findFirst().orElseThrow();
+  }
+
+  @Test
+  void 一直被判异常超过5分钟_告警等确认_管理员确认后重新起算_没在等确认和没有的品种不改() {
+    assertThat(push("0.88000")).isEqualTo(QuoteStatus.FRESH);
+    long early = request("USDCHF");
+    requests.poll();
+    assertThat(result(early)).as("还没在等确认").isEqualTo("NOT_HELD");
+    for (int i = 0; i < 301; i++) {
+      ((MutableClock) clock).advance(Duration.ofSeconds(1));
+      assertThat(push("0.95000")).isEqualTo(QuoteStatus.ABNORMAL);
+    }
+    assertThat(item("quote.guard-hold").ok()).isFalse();
+    assertThat(item("quote.guard-hold").detail()).contains("USDCHF").contains("sudo trading quote-rebase");
+    assertThat(item("quote.guard-rebase").ok()).isTrue();
+
+    long nope = request("NOPE");
+    long ok = request("USDCHF");
+    requests.poll();
+    assertThat(result(nope)).isEqualTo("NOT_FOUND");
+    assertThat(result(ok)).isEqualTo("REBASED");
+    assertThat(item("quote.guard-hold").ok()).isTrue();
+    assertThat(item("quote.guard-rebase").ok()).isFalse();
+    assertThat(item("quote.guard-rebase").detail()).contains("USDCHF").contains("管理员确认").contains("server:ops");
+    ((MutableClock) clock).advance(Duration.ofSeconds(1));
+    assertThat(push("0.95000")).as("下一条报价当新基准").isEqualTo(QuoteStatus.FRESH);
+    // 1 小时以后告警项恢复
+    ((MutableClock) clock).advance(Duration.ofMinutes(61));
+    assertThat(item("quote.guard-rebase").ok()).isTrue();
+  }
+}
