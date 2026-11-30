@@ -92,7 +92,7 @@ on_exit() {
   if [ -n "$BG_PID" ]; then kill -TERM "$BG_PID" 2> /dev/null; wait "$BG_PID" 2> /dev/null; BG_PID=""; fi
   if [ -n "$DUMP_RUNNING" ]; then
     DUMP_RUNNING=""
-    log "（被打断：正在清理 mysql 容器里的 mysqldump，最多 30 秒）"
+    log "（被打断：正在清理导出用的临时容器和 mysql 容器里的 mysqldump，最多 30 秒）"
     log "（被打断：$(kill_container_dumps)）"
   fi
   for c in "${CLEAN_CONTAINERS[@]}"; do docker rm -f "$c" > /dev/null 2>&1; done
@@ -953,7 +953,22 @@ KEY_ALLOWED="FX_TOPUP_API_KEY FX_TOPUP_API_SECRET FX_MAIL_PASSWORD FX_QUOTE_ALLT
 # 第 5 批应急开关（TB-34）的备用办法：后台打不开时 Amos 在服务器终端开关。不改 .env、不重启应用——直接写数据库里的开关记录表
 # （应用查会话时看它，关上后应急登录的会话马上失效；登录页最多 5 秒后跟上），关的时候同一个事务里作废全部应急登录会话；写审计（后台"审计日志"能看到，操作人 server:<sudo 的用户>）、发告警邮件。
 # 原因只以十六进制进 SQL（UNHEX），不拼进语句
-mysql_trading() { timeout 30 "${COMPOSE[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -B -e "$1"' _ "$1" < /dev/null; }
+mysql_trading() { timeout "${TR_SQL_TIMEOUT:-30}" "${COMPOSE[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -B -e "$1"' _ "$1" < /dev/null; }
+# 11/30：写数据库的命令（应急开关、撤销找回申请、quote-rebase）失败时分清两种情况再退出：
+#   数据库 30 秒没响应（超时；常见原因：mysql 容器内存顶到上限、在反复回收内存）/ 数据库返回了错误（把 mysql 的错误文字打出来，最多 3 行）。
+# 成功时把查询结果输出到标准输出。$1 = SQL，$2 = 失败时"什么没有做"
+mysql_write() {
+  local out err rc f
+  f=$(mktemp)
+  rc=0; out=$(mysql_trading "$1" 2> "$f") || rc=$?
+  err=$(grep -v '\[Warning\]' "$f" | tr -d '\r' | head -3 | cut -c1-300 || true)
+  rm -f "$f"
+  case "$rc" in
+    0) printf '%s' "$out" ;;
+    124 | 137) die "数据库 ${TR_SQL_TIMEOUT:-30} 秒没有响应（超时），$2。mysql 容器可能内存顶满、在反复回收内存：看 sudo trading mem；内存守护每 30 秒查一次，卡住超过约 2 分钟会自动重启 mysql 并发邮件" ;;
+    *) die "数据库返回错误（退出码 $rc），$2：${err:-没有错误信息}" ;;
+  esac
+}
 set_emergency() {
   local v=$1 reason=${2:-} on cur hex who act sql
   case "$v" in on) on=1 ;; off) on=0 ;; *) die "TR_TG_EMERGENCY_LOGIN 只能是 on（打开：网页登录页出现「用 Telegram 登录」，这样登录算安全事件、24 小时不能提现）或 off（关闭）；什么都没有改" ;; esac
@@ -979,7 +994,7 @@ set_emergency() {
   sql+=" SELECT NULL, '$who', NULL, '$act', 'telegram.emergency', 1, 'SUCCESS', CONVERT(UNHEX('$hex') USING utf8mb4), '{\"on\":$([ "$on" = 1 ] && echo false || echo true)}', '{\"on\":$([ "$on" = 1 ] && echo true || echo false)}', UTC_TIMESTAMP(3) FROM DUAL WHERE @n = 1;"
   sql+=" COMMIT; SELECT @n;"
   local changed
-  changed=$(mysql_trading "$sql" 2> /dev/null | tr -cd '01') || die "写数据库失败，应急开关没有改（看 sudo trading status）"
+  changed=$(mysql_write "$sql" "应急开关没有改" | tr -cd '01') || exit 1
   if [ "$changed" != 1 ]; then ok "应急开关刚被别人改成了$([ "$on" = 1 ] && echo 打开 || echo 关闭)，这次没有改"; return 0; fi
   if [ "$on" = 1 ]; then
     ok "应急开关已打开：网页登录页会出现「用 Telegram 登录」（最多 5 秒后；要先填好登录机器人 FX_TG_LOGIN_BOT_USERNAME 和 set-key FX_TG_LOGIN_BOT_TOKEN）"
@@ -1005,9 +1020,8 @@ cmd_cancel_recovery() {
   trading_running || die "Trading 现在停着（数据库没在跑），撤销不了；先 sudo trading on"
   hex=$(printf '%s' "$reason" | od -An -tx1 | tr -d ' \n')
   who="server:$(printf '%s' "${SUDO_USER:-root}" | tr -cd 'A-Za-z0-9_.-' | cut -c1-24)"
-  req=$(mysql_trading "START TRANSACTION; INSERT INTO trading.account_recovery_cancel_request (recovery_id, requested_by, reason, created_at) VALUES ($id, '$who', CONVERT(UNHEX('$hex') USING utf8mb4), UTC_TIMESTAMP(3)); SET @r = LAST_INSERT_ID(); INSERT INTO trading.admin_audit_log (admin_id, admin_name, ip, action, target, high_risk, result, reason, before_json, after_json, created_at) VALUES (NULL, '$who', NULL, 'recovery.cancel_request', '$id', 1, 'SUCCESS', CONVERT(UNHEX('$hex') USING utf8mb4), NULL, NULL, UTC_TIMESTAMP(3)); COMMIT; SELECT @r;" 2> /dev/null | tr -cd '0-9') \
-    || die "写数据库失败，没有撤销（看 sudo trading status）"
-  [ -n "$req" ] || die "写数据库失败，没有撤销（看 sudo trading status）"
+  req=$(mysql_write "START TRANSACTION; INSERT INTO trading.account_recovery_cancel_request (recovery_id, requested_by, reason, created_at) VALUES ($id, '$who', CONVERT(UNHEX('$hex') USING utf8mb4), UTC_TIMESTAMP(3)); SET @r = LAST_INSERT_ID(); INSERT INTO trading.admin_audit_log (admin_id, admin_name, ip, action, target, high_risk, result, reason, before_json, after_json, created_at) VALUES (NULL, '$who', NULL, 'recovery.cancel_request', '$id', 1, 'SUCCESS', CONVERT(UNHEX('$hex') USING utf8mb4), NULL, NULL, UTC_TIMESTAMP(3)); COMMIT; SELECT @r;" "没有撤销" | tr -cd '0-9') || exit 1
+  [ -n "$req" ] || die "数据库没有返回请求编号，没有撤销（看 sudo trading status）"
   log "找回申请 #$id 撤销请求已提交（请求 #$req，$who）"
   for ((i = 0; i < wait; i += 3)); do
     res=$(mysql_trading "SELECT COALESCE(result, '') FROM trading.account_recovery_cancel_request WHERE id = $req" 2> /dev/null | tr -cd 'A-Z_')
@@ -1034,9 +1048,8 @@ cmd_quote_rebase() {
   trading_running || die "Trading 现在停着（数据库没在跑），改不了；先 sudo trading on"
   hex=$(printf '%s' "$reason" | od -An -tx1 | tr -d ' \n')
   who="server:$(printf '%s' "${SUDO_USER:-root}" | tr -cd 'A-Za-z0-9_.-' | cut -c1-24)"
-  req=$(mysql_trading "START TRANSACTION; INSERT INTO quote.quote_guard_rebase_request (symbol, requested_by, reason, created_at) VALUES ('$sym', '$who', LEFT(CONVERT(UNHEX('$hex') USING utf8mb4), 500), UTC_TIMESTAMP(3)); SET @r = LAST_INSERT_ID(); INSERT INTO trading.admin_audit_log (admin_id, admin_name, ip, action, target, high_risk, result, reason, before_json, after_json, created_at) VALUES (NULL, '$who', NULL, 'quote.guard_rebase', '$sym', 1, 'SUCCESS', CONVERT(UNHEX('$hex') USING utf8mb4), NULL, NULL, UTC_TIMESTAMP(3)); COMMIT; SELECT @r;" 2> /dev/null | tr -cd '0-9') \
-    || die "写数据库失败，没有改（看 sudo trading status）"
-  [ -n "$req" ] || die "写数据库失败，没有改（看 sudo trading status）"
+  req=$(mysql_write "START TRANSACTION; INSERT INTO quote.quote_guard_rebase_request (symbol, requested_by, reason, created_at) VALUES ('$sym', '$who', LEFT(CONVERT(UNHEX('$hex') USING utf8mb4), 500), UTC_TIMESTAMP(3)); SET @r = LAST_INSERT_ID(); INSERT INTO trading.admin_audit_log (admin_id, admin_name, ip, action, target, high_risk, result, reason, before_json, after_json, created_at) VALUES (NULL, '$who', NULL, 'quote.guard_rebase', '$sym', 1, 'SUCCESS', CONVERT(UNHEX('$hex') USING utf8mb4), NULL, NULL, UTC_TIMESTAMP(3)); COMMIT; SELECT @r;" "没有改" | tr -cd '0-9') || exit 1
+  [ -n "$req" ] || die "数据库没有返回请求编号，没有改（看 sudo trading status）"
   log "$sym 重新起算报价基准的请求已提交（请求 #$req，$who）"
   for ((i = 0; i < wait; i += 3)); do
     res=$(mysql_trading "SELECT IFNULL(result, '') FROM quote.quote_guard_rebase_request WHERE id = $req" 2> /dev/null | tr -cd 'A-Z_')
@@ -1381,8 +1394,13 @@ backup_fail() {
 # mysql 容器里残留的 mysqldump（外层超时只杀得掉本机的 docker 客户端，容器里的进程还会跑）：按进程名找出来杀掉，输出一句结果（写日志用）。
 # 容器里没有 pkill，直接看 /proc；已经结束、只等回收的僵尸进程（容器的 1 号进程 mysqld 不回收）不占内存，不算
 kill_container_dumps() {
-  local n
-  if [ -z "$(compose ps -q --status running mysql 2> /dev/null)" ]; then echo "mysql 容器没在运行，里面没有 mysqldump"; return 0; fi
+  local n gone=""
+  # 11/30 起导出在临时容器里跑：外层超时只杀得掉本机的 docker 客户端，临时容器还会跑，直接删掉
+  if [ -n "$(docker ps -aq --filter "name=^${DUMP_CONTAINER}\$" 2> /dev/null)" ]; then
+    docker rm -f "$DUMP_CONTAINER" > /dev/null 2>&1 && gone="已删掉导出用的临时容器 $DUMP_CONTAINER；"
+  fi
+  # 以前的版本 exec 进 mysql 容器导出：留着这一段，清掉升级前残留的
+  if [ -z "$(compose ps -q --status running mysql 2> /dev/null)" ]; then echo "${gone}mysql 容器没在运行，里面没有 mysqldump"; return 0; fi
   n=$(timeout -k 5 30 "${COMPOSE[@]}" exec -T mysql sh -c '
     live() { [ "$(cat "$1/comm" 2>/dev/null)" = mysqldump ] && ! grep -q "^State:.*Z" "$1/status" 2>/dev/null; }
     for p in /proc/[0-9]*; do live "$p" && kill -9 "${p#/proc/}" 2>/dev/null; done
@@ -1390,9 +1408,9 @@ kill_container_dumps() {
     for p in /proc/[0-9]*; do live "$p" && n=$((n + 1)); done
     echo "$n"' 2> /dev/null < /dev/null) || n=""
   case "$n" in
-    0) echo "mysql 容器里没有还在跑的 mysqldump" ;;
-    "") echo "进不了 mysql 容器查 mysqldump（30 秒没反应），需要人工看：sudo docker top trading-mysql-1" ;;
-    *) echo "mysql 容器里还剩 $n 个 mysqldump 没杀掉，需要人工看：sudo docker top trading-mysql-1" ;;
+    0) echo "${gone}mysql 容器里没有还在跑的 mysqldump" ;;
+    "") echo "${gone}进不了 mysql 容器查 mysqldump（30 秒没反应），需要人工看：sudo docker top trading-mysql-1" ;;
+    *) echo "${gone}mysql 容器里还剩 $n 个 mysqldump 没杀掉，需要人工看：sudo docker top trading-mysql-1" ;;
   esac
 }
 
@@ -1443,12 +1461,27 @@ cmd_backup() {
   return "$rc"
 }
 
+# 11/30：mysqldump 放在一个临时容器里跑（以前是 exec 进 mysql 容器，导出用的内存算在 mysql 容器 272 MB 的上限里，
+# 测试机上 mysqld 自己已经长到 240 多 MB 时一导出就顶到上限：mysqldump 失败，或者 mysqld 被内核杀掉）。
+# 临时容器和 mysql 同在 trading_internal 网络，按服务名 mysql 连；自己的内存上限 TR_DUMP_MEM_MB（默认 64 MB，开发机实测 32 MB 也能导完），
+# 只在备份的几秒钟里存在。镜像用 mysql 容器正在用的那个（不另外拉）。密码经环境变量 MYSQL_PWD 传进去（-e MYSQL_PWD 只写变量名），不出现在命令行
+DUMP_CONTAINER=trading-backup-dump
+mysql_image() {
+  local id img
+  id=$(compose ps -q mysql 2> /dev/null | head -1)
+  img=$([ -n "$id" ] && docker inspect -f '{{.Config.Image}}' "$id" 2> /dev/null || true)
+  echo "${img:-mysql:8.4}"
+}
+
 # 导出两个库 → 压缩 → 加密写到 $1（后台运行，见 run_bg；pipefail：任何一步失败都算失败）
 dump_encrypted() {
-  local recips=()
+  local recips=() img mem=${TR_DUMP_MEM_MB:-64}
   mapfile -t recips < <(age_recipients)
-  timeout -k 10 $((DUMP_TIMEOUT + 30)) "${COMPOSE[@]}" exec -T mysql \
-    sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec timeout -k 10 "$1" mysqldump -uroot --single-transaction --quick --routines --triggers --set-gtid-purged=OFF --databases trading quote' \
+  img=$(mysql_image)
+  docker rm -f "$DUMP_CONTAINER" > /dev/null 2>&1 || true
+  MYSQL_PWD=$(envget MYSQL_ROOT_PASSWORD) timeout -k 10 $((DUMP_TIMEOUT + 30)) docker run --rm --name "$DUMP_CONTAINER" --network trading_internal \
+    --memory "${mem}m" --memory-swap "${mem}m" -e MYSQL_PWD --entrypoint sh "$img" \
+    -c 'exec timeout -k 10 "$1" mysqldump -h mysql -uroot --single-transaction --quick --routines --triggers --set-gtid-purged=OFF --databases trading quote' \
     sh "$DUMP_TIMEOUT" < /dev/null | gzip -6 | age "${recips[@]}" > "$1"
 }
 
@@ -1467,8 +1500,8 @@ backup_once() {
   CLEAN_PATHS+=("$f.tmp")
   tmp=$(work_dir backup) || { backup_fail "建不了临时目录 $TR_DIR/tmp（磁盘满了？）"; return 1; }
   CLEAN_PATHS+=("$tmp")
-  # 密码用容器里已有的环境变量，不出现在命令行；--quick（默认就开）逐行导出，不把整张表读进内存。
-  # 超时放在容器里（timeout 杀得到容器里的 mysqldump）；外层再多 30 秒兜底（docker exec 本身卡住时）。
+  # 密码经环境变量传给临时容器，不出现在命令行；--quick（默认就开）逐行导出，不把整张表读进内存。
+  # 超时放在临时容器里（timeout 杀得到里面的 mysqldump）；外层再多 30 秒兜底（docker run 本身卡住时，之后 kill_container_dumps 删临时容器）。
   # 导出直接压缩再加密（gzip -6，约小 5～10 倍），磁盘上只有加密后的 mysql.sql.gz.age；管道里任何一步失败（pipefail）都算失败
   DUMP_RUNNING=1
   if ! run_bg dump_encrypted "$tmp/mysql.sql.gz.age" < /dev/null; then
@@ -1857,9 +1890,49 @@ cmd_test_admin_off() {
 
 # 内存守护：Trading 在跑、可用内存低于阈值时，只停 Trading（先停自动更新，再停全部容器，数据保留），记日志、发邮件；
 # 不碰 TopUP 的任何容器。恢复：查清原因后 sudo trading on（它会重新检查可用内存）
+# 11/30 MySQL 看门狗（内存守护每 30 秒顺带做）：测试机 11/30 06:03 起 mysql 顶在容器内存上限上没被杀、反复回收内存
+# （CPU 约 90%、磁盘读每秒约 3,500 次），连 SELECT 都没响应，20 多分钟后才自己缓过来。
+# 判断：mysqladmin ping 10 秒没回应，并且 mysql 容器"触到上限"次数（cgroup v2 memory.events 的 max）比上一次检查多——
+# 连续 TR_MYSQL_WATCHDOG_STRIKES 次（默认 4 次 ≈ 2 分钟）就 docker restart mysql、发告警邮件；30 分钟内最多重启一次（防止反复重启）。
+# 只是没回应但没顶上限（例如慢查询）不重启。TR_MYSQL_WATCHDOG=off 关掉。只读状态写在 state/mysql-watchdog
+mysql_watchdog() {
+  [ "${TR_MYSQL_WATCHDOG:-on}" != off ] || return 0
+  local id=trading-mysql-1 pid cg="" maxev="" prev strikes last now res f="$STATE/mysql-watchdog" need=${TR_MYSQL_WATCHDOG_STRIKES:-4}
+  # mysql 卡住时 Docker 自己也常常很慢（11/30 docker ps、docker stats 20 秒超时）：每一步都有超时；
+  # 查不到容器的进程号时用上一次记下的 cgroup 目录（state/mysql-cgroup），照样能看"触到上限"次数
+  pid=$(timeout 10 docker inspect -f '{{if .State.Running}}{{.State.Pid}}{{end}}' "$id" 2> /dev/null) || pid="?"
+  [ -n "$pid" ] || return 0 # 容器没在运行（停着、重启中）：不管
+  if [ "$pid" != "?" ] && [ "$pid" != 0 ]; then
+    cg=/sys/fs/cgroup$(awk -F: '$1 == "0" { print $3 }' "/proc/$pid/cgroup" 2> /dev/null)
+    [ -f "$cg/memory.events" ] && echo "$cg" > "$STATE/mysql-cgroup"
+  fi
+  [ -n "$cg" ] && [ -f "$cg/memory.events" ] || cg=$(cat "$STATE/mysql-cgroup" 2> /dev/null || true)
+  [ -n "$cg" ] && maxev=$(awk '$1 == "max" { print $2 }' "$cg/memory.events" 2> /dev/null || true)
+  read -r prev strikes last 2> /dev/null < "$f" || true
+  now=$(date +%s)
+  if timeout 10 docker exec "$id" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -uroot --silent' > /dev/null 2>&1 < /dev/null; then
+    echo "${maxev:-0} 0 ${last:-0}" > "$f"; return 0
+  fi
+  if [ -n "$maxev" ] && [ -n "${prev:-}" ] && [ "$maxev" -gt "$prev" ] 2> /dev/null; then strikes=$(( ${strikes:-0} + 1 )); else strikes=0; fi
+  echo "${maxev:-0} $strikes ${last:-0}" > "$f"
+  log "MySQL 看门狗：ping 10 秒没回应$([ "$strikes" -gt 0 ] && echo "，容器内存一直顶在上限（第 $strikes 次）")" > /dev/null
+  [ "$strikes" -ge "$need" ] || return 0
+  if [ $(( now - ${last:-0} )) -lt 1800 ]; then
+    log "MySQL 看门狗：mysql 卡住，但 30 分钟内已经重启过一次，这次不重启，需要人工看（sudo trading mem）"
+    mail_once mysql-watchdog "MySQL 又卡住了" "MySQL 连续约 $((need * 30)) 秒没回应、容器内存一直顶在上限，30 分钟内已经自动重启过一次，这次没有再重启。看 sudo trading mem、sudo trading status，截图给主会话。" || true
+    return 0
+  fi
+  log "MySQL 看门狗：连续 $strikes 次 ping 没回应、容器内存一直顶在上限，重启 mysql 容器"
+  if timeout 90 docker restart "$id" > /dev/null 2>&1; then res="已重启"; else res="重启命令没有成功（90 秒超时或出错）"; fi
+  echo "0 0 $now" > "$f"
+  log "MySQL 看门狗：$res"
+  send_mail "MySQL 卡住，已自动重启" "MySQL 连续约 $((strikes * 30)) 秒没回应，容器内存一直顶在上限（在反复回收内存），看门狗已执行 docker restart：$res。应用会自动重连；之后看 sudo trading mem 里 mysql 的内存。" || true
+}
+
 cmd_memguard() {
   need_root
   [ -n "$(docker ps -q --filter label=com.docker.compose.project=trading 2>/dev/null || true)" ] || return 0
+  mysql_watchdog || true
   local avail
   avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
   [ "$avail" -lt "$MEMGUARD_MB" ] || return 0
