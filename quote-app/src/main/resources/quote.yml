@@ -57,7 +57,7 @@ quote:
     max-tick-jump-rate: 0.10
     max-volatility-rate: 0.05
     volatility-window: 60s
-    # 12/01 审查：按品种类别覆盖点差、单次跳变、60 秒波动的阈值（外汇最严、贵金属居中；加密货币和其他类别用上面的全局值）
+    # 11/30 审查：按品种类别覆盖点差、单次跳变、60 秒波动的阈值（外汇最严、贵金属居中；加密货币和其他类别用上面的全局值）
     guards:
       fx:
         max-spread-rate: ${FX_QUOTE_GUARD_FX_MAX_SPREAD:0.003}

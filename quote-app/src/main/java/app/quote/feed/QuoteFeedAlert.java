@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
  *   <li>{@code quote.deviation}（配了两家才有）：有品种因为两家价格偏差暂停开仓（平仓照常，用主源价格）；</li>
  *   <li>11/30 {@code quote.biquote}（打开了 biquote 才有，和其他报价源一样）；{@code quote.deviation-switch}（配了两家才有）：有品种偏差过大按策略切到了备源；
  *       {@code quote.stale-pause}（配了 stale-pause-after 才有）：有品种正在用的源过期、暂停开仓；{@code quote.reference}（配了参考价才有）：有品种和参考价偏差过大、暂停开仓。
- *       12/01 {@code quote.deviation-unresolved}：偏差切换期间备源断了，回到主源但暂停开仓。
+ *       11/30 {@code quote.deviation-unresolved}：偏差切换期间备源断了，回到主源但暂停开仓。
  *       这些项经心跳到 trading-app，状态一变就发告警邮件（切换、暂停都会发）。</li>
  * </ul>
  * 只看内存里的状态，不访问网络。详情里没有 token（错误信息已经抹掉）。

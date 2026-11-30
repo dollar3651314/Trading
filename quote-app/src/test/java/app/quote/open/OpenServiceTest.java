@@ -72,7 +72,7 @@ class OpenServiceTest {
 
   @BeforeEach
   void setUp() {
-    // 12/02 起报价服务第一次见到某个品种时用最后保存的 K 线当质量守卫的基准：清掉别的测试类留下的 K 线，这里的第一条报价照旧当基准
+    // 11/30 起报价服务第一次见到某个品种时用最后保存的 K 线当质量守卫的基准：清掉别的测试类留下的 K 线，这里的第一条报价照旧当基准
     jdbc.update("DELETE FROM market_kline");
     c = new OpenClient(port, clock);
     when(router.current(anyString())).thenReturn(Optional.of(new QuoteSource("alltick", "primary")));

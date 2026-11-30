@@ -13,10 +13,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * 12/01 PR #63 复审：管理员确认重新起算质量守卫的基准。服务器命令 {@code sudo trading quote-rebase <品种> "原因"} 在报价库
+ * 11/30 PR #63 复审：管理员确认重新起算质量守卫的基准。服务器命令 {@code sudo trading quote-rebase <品种> "原因"} 在报价库
  * {@code quote_guard_rebase_request} 写请求（审计写在交易库的 admin_audit_log），这里每 3 秒处理一次，结果写回：
  * CONFIRMED（已接受确认：下一条报价在阈值内接近告警里显示的价格才当新基准，对不上继续等确认、再告警）/ NOT_HELD（这个品种没有在等确认，没有改）/
- * NOT_FOUND（没有这个品种）。12/01 修正前叫 REBASED（V5 迁移注释里的写法，已发布的迁移不能改）。
+ * NOT_FOUND（没有这个品种）。11/30 修正前叫 REBASED（V5 迁移注释里的写法，已发布的迁移不能改）。
  * 重新起算会出现在告警项 {@code quote.guard-rebase}（告警邮件）。
  */
 @Component

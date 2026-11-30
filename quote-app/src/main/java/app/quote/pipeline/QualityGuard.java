@@ -19,17 +19,17 @@ import org.slf4j.LoggerFactory;
  * 价格非正、买卖倒挂、点差率过大 → ABNORMAL；报价时间偏差过大 → STALE；
  * 单次跳变过大、短时波动过大 → ABNORMAL；价格长时间不变 → NO_QUOTE；否则 FRESH。
  * <ul>
- *   <li>12/01 审查 🟡1：点差、跳变、波动的阈值可以按品种类别配（{@link QuoteProperties#guard}，外汇最严、贵金属居中、加密货币和其他照旧）；</li>
- *   <li>12/01 审查 🟡1：<b>异常的报价不记成基准</b>（以前先记下再判断，一个持续的坏价第二条就被当成新基准、过了波动窗口就被接受）。
+ *   <li>11/30 审查 🟡1：点差、跳变、波动的阈值可以按品种类别配（{@link QuoteProperties#guard}，外汇最严、贵金属居中、加密货币和其他照旧）；</li>
+ *   <li>11/30 审查 🟡1：<b>异常的报价不记成基准</b>（以前先记下再判断，一个持续的坏价第二条就被当成新基准、过了波动窗口就被接受）。
  *       只有正常的报价才更新上一条价格和波动窗口。</li>
- *   <li>12/01 复审：什么时候重新起算基准（{@link QuoteProperties#rebaseAfter}，默认 5 分钟）分两种：
+ *   <li>11/30 复审：什么时候重新起算基准（{@link QuoteProperties#rebaseAfter}，默认 5 分钟）分两种：
  *       (a) 这段时间<b>根本没有报价进来</b>，并且中间<b>跨过了休市</b>（收盘或开盘）→ 新价自动当基准；新价超出阈值时记一条"重新起算"（告警邮件）。
- *       12/01 修正：开市时段里断了一阵（没跨休市）、回来的新价超出阈值，不算 (a)，按 (b) 处理；</li>
+ *       11/30 修正：开市时段里断了一阵（没跨休市）、回来的新价超出阈值，不算 (a)，按 (b) 处理；</li>
  *   <li>
  *       (b) 报价一直在来、但<b>全被判成异常</b> → <b>不自动重新起算</b>，这个品种保持异常（不能交易）并告警（{@link #held}），
  *       只有备源或参考价在正常阈值内认同新价位（{@link #setConfirmer}），或者管理员确认（{@link #confirmRebase}，服务器命令
  *       {@code sudo trading quote-rebase}，有审计）才重新起算；每次重新起算都记下来（{@link #rebases}，告警邮件）。
- *       12/01 修正：管理员确认的是告警里显示的那个价格（{@link #held}）——确认后下一条报价要在阈值内接近它才当新基准，
+ *       11/30 修正：管理员确认的是告警里显示的那个价格（{@link #held}）——确认后下一条报价要在阈值内接近它才当新基准，
  *       否则继续等确认、再告警（{@link #confirmMismatches}）。</li>
  * </ul>
  * 同一品种的报价由同一个线程按顺序调用（见 {@link QuoteProcessor}）。
@@ -57,6 +57,10 @@ public class QualityGuard {
     /** 管理员确认过的价格（告警里显示的 rejectedMid）和确认人；下一条报价要在阈值内接近它才当新基准 */
     volatile BigDecimal confirmedMid;
     volatile String confirmedBy;
+    /** 11/30 复审：读启动基准失败了，下一条报价再读；读到之前不接受任何报价（保持等确认） */
+    boolean seedPending;
+    /** 上一次读启动基准的时间（读失败后最多每 {@link #SEED_RETRY} 重读一次，数据库连不上时不让每条报价都去等连接） */
+    Instant seedTriedAt;
     final Deque<Point> window = new ArrayDeque<>();
   }
 
@@ -96,7 +100,7 @@ public class QualityGuard {
   }
 
   /**
-   * seeder：12/02 审查——重启后没有基准，第一条报价以前不经检查就被接受。现在每个品种第一次用到时，用最后一根已保存的 K 线收盘价当基准
+   * seeder：11/30 审查——重启后没有基准，第一条报价以前不经检查就被接受。现在每个品种第一次用到时，用最后一根已保存的 K 线收盘价当基准
    * （时间当作"最后一次正常报价"）：第一条报价超出阈值时照常判异常；基准已经超过 rebase-after，只有中间跨过了休市才自动接受，
    * 否则按情况 (b) 等备源 / 参考价认同或管理员确认
    */
@@ -108,8 +112,17 @@ public class QualityGuard {
     this.seeder = seeder;
   }
 
+  /** 读启动基准失败后多久重读一次 */
+  static final Duration SEED_RETRY = Duration.ofSeconds(5);
+
   private State newState(String symbol) {
     State s = new State();
+    s.seedPending = !loadSeed(s, symbol);
+    return s;
+  }
+
+  /** 读启动基准并填进去；返回是否读成功（没有保存过的价格也算成功） */
+  private boolean loadSeed(State s, String symbol) {
     try {
       seeder.apply(symbol).ifPresent(seed -> {
         s.mid = seed.mid();
@@ -117,10 +130,11 @@ public class QualityGuard {
         s.seenAt = seed.at();
         log.info("品种 {} 用最后保存的价格 {}（{}）当质量守卫的基准", symbol, seed.mid(), seed.at());
       });
+      return true;
     } catch (RuntimeException e) {
-      log.warn("品种 {} 读取启动基准失败（没有基准，第一条报价当基准）：{}", symbol, e.toString());
+      log.warn("品种 {} 读取启动基准失败，下一条报价再读；读到之前这个品种保持异常：{}", symbol, e.toString());
+      return false;
     }
-    return s;
   }
 
   /** 断档最多按分钟看这么多次（约 13.9 天） */
@@ -129,7 +143,7 @@ public class QualityGuard {
   /**
    * from 到 to 之间这个品种有没有休市的时候，每分钟看一次（交易时段按分钟配置，分钟粒度够用）。
    * 最多看 {@link #CROSSED_CLOSE_SCAN_LIMIT} 次：防止很长的断档（例如品种停用了几个月）每条报价都扫几十万次。
-   * 12/02 审查：超过上限时<b>按"没有跨过休市"处理</b>（fail closed）——新价超出阈值就按情况 (b) 等备源 / 参考价认同或管理员确认，
+   * 11/30 审查：超过上限时<b>按"没有跨过休市"处理</b>（fail closed）——新价超出阈值就按情况 (b) 等备源 / 参考价认同或管理员确认，
    * 不自动接受（以前是当作跨过了休市、自动接受）
    */
   private boolean crossedClose(String symbol, Instant from, Instant to) {
@@ -157,6 +171,35 @@ public class QualityGuard {
     if (Math.abs(now.toEpochMilli() - q.time().toEpochMilli()) > p.staleAfter().toMillis()) return QuoteStatus.STALE;
 
     State s = states.computeIfAbsent(q.symbol(), this::newState);
+    // 11/30 复审：启动基准没读到（例如数据库一时连不上）→ 每条报价重读；读到之前不接受报价（不能不经检查就当基准），
+    // 进"等确认"并告警（quote.guard-hold）；管理员确认告警里的价格后，接近它的报价可以当新基准
+    if (s.seedPending) {
+      boolean retry = s.seedTriedAt == null || Duration.between(s.seedTriedAt, now).compareTo(SEED_RETRY) >= 0;
+      if (retry) s.seedTriedAt = now;
+      if (retry && loadSeed(s, q.symbol())) {
+        s.seedPending = false;
+      } else {
+        BigDecimal want = s.confirmedMid;
+        if (want != null && mid.subtract(want).abs().divide(want, MC).compareTo(t.maxTickJumpRate()) <= 0) {
+          s.seedPending = false;
+          s.confirmedMid = null;
+          rebase(s, q.symbol(), now, mid, "admin", s.confirmedBy);
+        } else {
+          if (want != null) {
+            log.error("品种 {} 管理员确认的价格是 {}，下一条报价 {} 对不上（启动基准也还没读到），继续等确认", q.symbol(), want, mid);
+            mismatches.addLast(new Rebase(q.symbol(), now, "admin-mismatch", want, mid, s.confirmedBy));
+            while (mismatches.size() > 100) mismatches.pollFirst();
+          }
+          s.confirmedMid = null;
+          s.confirmedBy = null;
+          if (!s.held) log.error("品种 {} 读不到启动基准，报价先不接受，等数据库恢复或管理员确认（sudo trading quote-rebase）", q.symbol());
+          s.held = true;
+          s.rejectedMid = mid;
+          s.seenAt = now;
+          return QuoteStatus.ABNORMAL;
+        }
+      }
+    }
     Instant prevSeen = s.seenAt;
     s.seenAt = now;
     Instant from = now.minus(p.volatilityWindow());

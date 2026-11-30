@@ -10,11 +10,11 @@ import java.util.Map;
 import org.springframework.stereotype.Component;
 
 /**
- * 12/01 PR #63 复审：质量守卫的告警（经心跳到 trading-app，状态一变就发告警邮件）。没有真实报价源（报价模式 none，或只有模拟价）时没有这两项。
+ * 11/30 PR #63 复审：质量守卫的告警（经心跳到 trading-app，状态一变就发告警邮件）。没有真实报价源（报价模式 none，或只有模拟价）时没有这两项。
  * <ul>
  *   <li>{@code quote.guard-hold}：有品种报价一直被判成异常、超过 rebase-after 了，保持不能交易，等备源 / 参考价认同或管理员确认；</li>
  *   <li>{@code quote.guard-rebase}：最近 1 小时内有品种重新起算过基准（休市后跳空、备源认同、管理员确认）；</li>
- *   <li>{@code quote.guard-confirm-mismatch}：最近 1 小时内管理员确认了某个价格，但下一条报价对不上，没有重新起算（12/01 修正）。</li>
+ *   <li>{@code quote.guard-confirm-mismatch}：最近 1 小时内管理员确认了某个价格，但下一条报价对不上，没有重新起算（11/30 修正）。</li>
  * </ul>
  */
 @Component

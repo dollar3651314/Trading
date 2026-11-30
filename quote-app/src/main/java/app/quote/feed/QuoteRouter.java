@@ -89,7 +89,7 @@ public class QuoteRouter implements QuoteSink {
     boolean devSwitched;
     /** 审查 🔴1：偏差切换后，偏差从什么时候起一直低于切回阈值（并且两边都有新价）；中途不满足就清空重新计时 */
     Instant devOkSince;
-    /** 12/01 复审：偏差切换期间备源断了 → 先回到主源，但偏差没解决，暂停开仓（备源回来再按偏差判断） */
+    /** 11/30 复审：偏差切换期间备源断了 → 先回到主源，但偏差没解决，暂停开仓（备源回来再按偏差判断） */
     boolean backupLost;
     /** 11/30：正在用的源过期（没新价或数据商标了 stale）而暂停开仓 */
     boolean stalePaused;
@@ -288,7 +288,7 @@ public class QuoteRouter implements QuoteSink {
   }
 
   /**
-   * 12/01 复审：质量守卫把报价一直判成异常时，另一家（备源或参考价）是否在正常阈值内认同这个价位——认同才自动重新起算基准。
+   * 11/30 复审：质量守卫把报价一直判成异常时，另一家（备源或参考价）是否在正常阈值内认同这个价位——认同才自动重新起算基准。
    * 另一家要有 cross-check-max-age 以内的新价；阈值用这个品种的 max-deviation（参考价用它自己的阈值）
    */
   public boolean independentAgrees(String symbol, BigDecimal mid) {
@@ -340,7 +340,7 @@ public class QuoteRouter implements QuoteSink {
     return out;
   }
 
-  /** 12/01 复审：偏差切换期间备源断了、回到主源并暂停开仓的品种 */
+  /** 11/30 复审：偏差切换期间备源断了、回到主源并暂停开仓的品种 */
   public List<String> deviationUnresolved() {
     List<String> out = new ArrayList<>();
     for (Route r : routes.values()) {
@@ -604,7 +604,7 @@ public class QuoteRouter implements QuoteSink {
       log.warn("品种 {} 两家报价偏差 {}，超过阈值 {}，按策略切到备源 {}", r.symbol, dev, pol.maxDeviation(), r.feeds.get(1).feed());
       return;
     }
-    // 12/01 复审：备源超过 failover-after 没新价、主源有新价 → 回到主源，但偏差没解决：暂停开仓并告警
+    // 11/30 复审：备源超过 failover-after 没新价、主源有新价 → 回到主源，但偏差没解决：暂停开仓并告警
     Last p = r.last.get(r.feeds.get(0).feed());
     Last b = r.last.get(r.feeds.get(1).feed());
     boolean bFresh = fresh(b, now, pol.failoverAfter()) && !r.staleFeeds.contains(r.feeds.get(1).feed());

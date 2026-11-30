@@ -68,7 +68,7 @@ class QualityGuardTest {
     assertThat(last).isEqualTo(QuoteStatus.ABNORMAL);
   }
 
-  // ---- 12/01 审查 🟡1：按类别的阈值；异常的报价不记成基准 ----
+  // ---- 11/30 审查 🟡1：按类别的阈值；异常的报价不记成基准 ----
 
   static final QuoteProperties BY_CLASS = new QuoteProperties("none", Duration.ofMillis(500), Duration.ofSeconds(5), Duration.ofMinutes(1),
       new BigDecimal("0.05"), new BigDecimal("0.10"), new BigDecimal("0.05"), Duration.ofSeconds(60),
@@ -277,7 +277,7 @@ class QualityGuardTest {
     assertThat(g.evaluate(q("EURUSD", "1.20000", "1.20002", later), later)).as("确认已经作废，1.20 又是异常").isEqualTo(QuoteStatus.ABNORMAL);
   }
 
-  // ---- 12/02 审查：重启后用最后保存的价格当基准；断档扫描上限按"没跨过休市"处理 ----
+  // ---- 11/30 审查：重启后用最后保存的价格当基准；断档扫描上限按"没跨过休市"处理 ----
 
   /** 带启动基准：EURUSD 的最后保存价 1.10001（时间 seedAt）；isOpen 同 withWeekend */
   static QualityGuard seeded(Instant seedAt, java.util.function.BiPredicate<String, Instant> isOpen) {
@@ -346,5 +346,59 @@ class QualityGuardTest {
     org.mockito.Mockito.when(klines.history("GBPUSD", app.quote.protocol.Timeframe.M1, 1)).thenReturn(java.util.List.of());
     assertThat(QuoteProcessor.lastSaved(klines, "EURUSD")).contains(new QualityGuard.Seed(new BigDecimal("1.15"), Instant.ofEpochSecond(start + 60)));
     assertThat(QuoteProcessor.lastSaved(klines, "GBPUSD")).isEmpty();
+  }
+
+  // ---- 11/30 复审：读启动基准失败时不能不经检查就接受第一条报价 ----
+
+  @Test
+  void 读启动基准失败_第一条报价不接受_进等确认_每5秒重读_读到以后按基准判断() {
+    java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+    java.util.concurrent.atomic.AtomicBoolean dbDown = new java.util.concurrent.atomic.AtomicBoolean(true);
+    QualityGuard g = new QualityGuard(BY_CLASS, sym -> "fx", ALWAYS_OPEN, sym -> {
+      calls.incrementAndGet();
+      if (dbDown.get()) throw new IllegalStateException("数据库连不上");
+      return java.util.Optional.of(new QualityGuard.Seed(new BigDecimal("1.10001"), T0.minusSeconds(30)));
+    });
+    assertThat(g.evaluate(q("EURUSD", "1.13300", "1.13302", T0), T0)).as("读不到基准：不接受").isEqualTo(QuoteStatus.ABNORMAL);
+    assertThat(g.held()).containsOnlyKeys("EURUSD");
+    int afterFirst = calls.get();
+    assertThat(g.evaluate(q("EURUSD", "1.10001", "1.10003", T0.plusSeconds(2)), T0.plusSeconds(2))).as("5 秒内不重读，照样不接受").isEqualTo(QuoteStatus.ABNORMAL);
+    assertThat(calls.get()).isEqualTo(afterFirst);
+    dbDown.set(false);
+    Instant t = T0.plusSeconds(6);
+    assertThat(g.evaluate(q("EURUSD", "1.13300", "1.13302", t), t)).as("重读到基准 1.10001：跳 3% 是异常").isEqualTo(QuoteStatus.ABNORMAL);
+    Instant t2 = t.plusSeconds(1);
+    assertThat(g.evaluate(q("EURUSD", "1.10010", "1.10012", t2), t2)).as("接近基准").isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.held()).isEmpty();
+  }
+
+  @Test
+  void 读启动基准一直失败_管理员确认后对不上记一条继续等_再确认告警里的价格_接近它的报价当新基准() {
+    QualityGuard g = new QualityGuard(BY_CLASS, sym -> "fx", ALWAYS_OPEN, sym -> {
+      throw new IllegalStateException("数据库连不上");
+    });
+    assertThat(g.evaluate(q("EURUSD", "1.13300", "1.13302", T0), T0)).isEqualTo(QuoteStatus.ABNORMAL);
+    assertThat(g.held().get("EURUSD")).isEqualByComparingTo("1.13301");
+    // 先确认一次，下一条报价对不上：记一条"对不上"，继续等确认，确认作废
+    assertThat(g.confirmRebase("EURUSD", T0, "server:ops")).isTrue();
+    Instant t0 = T0.plusMillis(500);
+    assertThat(g.evaluate(q("EURUSD", "1.20000", "1.20002", t0), t0)).isEqualTo(QuoteStatus.ABNORMAL);
+    assertThat(g.confirmMismatches(T0)).singleElement().satisfies(r -> {
+      assertThat(r.how()).isEqualTo("admin-mismatch");
+      assertThat(r.from()).isEqualByComparingTo("1.13301");
+      assertThat(r.to()).isEqualByComparingTo("1.20001");
+      assertThat(r.by()).isEqualTo("server:ops");
+    });
+    assertThat(g.held().get("EURUSD")).isEqualByComparingTo("1.20001");
+    assertThat(g.rebases(T0)).isEmpty();
+    // 再确认告警里的新价格，接近它的报价当新基准
+    assertThat(g.confirmRebase("EURUSD", t0, "server:ops")).isTrue();
+    Instant t = T0.plusSeconds(1);
+    assertThat(g.evaluate(q("EURUSD", "1.20010", "1.20012", t), t)).isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.rebases(T0)).singleElement().satisfies(r -> {
+      assertThat(r.how()).isEqualTo("admin");
+      assertThat(r.by()).isEqualTo("server:ops");
+    });
+    assertThat(g.held()).isEmpty();
   }
 }
