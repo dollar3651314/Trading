@@ -61,8 +61,11 @@ public class WebFreezeService {
   private final StringRedisTemplate redis;
   private final Clock clock;
 
+  private final app.trading.account.api.AccountApi accounts;
+
   WebFreezeService(FreezeRequestMapper mapper, RecoveryApi recovery, WithdrawPinApi pins, Captchas captchas, SystemConfig config, MailApi mail,
-      AlertProperties alerts, StringRedisTemplate redis, Clock clock) {
+      AlertProperties alerts, StringRedisTemplate redis, Clock clock, app.trading.account.api.AccountApi accounts) {
+    this.accounts = accounts;
     this.mapper = mapper;
     this.recovery = recovery;
     this.pins = pins;
@@ -93,7 +96,8 @@ public class WebFreezeService {
   public String submit(String ip, String fingerprint, Form f) {
     String fp = fingerprint == null || !fingerprint.matches("[A-Za-z0-9_-]{8,64}") ? null : fingerprint;
     LocalDateTime now = now();
-    Long target = parseNo(f.customerNo());
+    // 11/30：填对外客户号（8 位）；纯数字的内部 ID 不认（C128）
+    Long target = accounts.userIdByCustomerCode(f.customerNo()).orElse(null);
     if (!captchas.verify(f.captchaId(), f.captcha())) {
       mapper.insert(target, ip, fp, "CAPTCHA", now);
       throw new BizException("CAPTCHA_INVALID", "验证码不对或已过期，请换一张再试");
@@ -148,12 +152,6 @@ public class WebFreezeService {
     } catch (RuntimeException e) {
       return false;
     }
-  }
-
-  private static Long parseNo(String s) {
-    if (s == null) return null;
-    String v = s.strip().replaceFirst("^#", "");
-    return v.matches("\\d{1,18}") ? Long.valueOf(v) : null;
   }
 
   /** 告警邮件（同一个键在 ttl 内只发一次；收件人为空只记日志） */

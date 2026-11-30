@@ -13,6 +13,7 @@ interface CustomerAdminMapper {
 
   class CustomerRow {
     long id;
+    String customerCode;
     String email;
     String status;
     String frozenReason;

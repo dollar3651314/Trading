@@ -5,7 +5,7 @@
 
   <!-- 客户 + 资料 + 最近一次 KYC 申请 -->
   <sql id="customerSelect">
-    SELECT u.id, u.email, u.status, u.frozen_reason, u.created_at, u.last_login_at,
+    SELECT u.id, u.customer_code, u.email, u.status, u.frozen_reason, u.created_at, u.last_login_at,
       p.first_name, p.middle_name, p.last_name, p.birth_date, p.nationality,
       COALESCE(k.status, 'NONE') AS kyc_status, k.doc_type, k.doc_number, k.reviewed_at AS kyc_reviewed_at, k.reject_reason AS kyc_reject_reason,
       t.telegram_id, t.username AS telegram_username
@@ -22,6 +22,7 @@
       <if test="keyword != null">
         AND (u.email LIKE CONCAT('%', #{keyword}, '%') OR CONCAT_WS(' ', p.first_name, p.middle_name, p.last_name) LIKE CONCAT('%', #{keyword}, '%')
         OR t.username LIKE CONCAT('%', TRIM(LEADING '@' FROM #{keyword}), '%')
+        OR u.customer_code = UPPER(REPLACE(REPLACE(TRIM(LEADING '#' FROM TRIM(#{keyword})), '-', ''), ' ', ''))
         <if test="id != null">OR u.id = #{id} OR t.telegram_id = #{id}</if>)
       </if>
     </where>

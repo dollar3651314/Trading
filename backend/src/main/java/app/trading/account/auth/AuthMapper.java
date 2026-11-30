@@ -17,6 +17,14 @@ interface AuthMapper {
 
   int insertUser(UserInsert user);
 
+  /** 对外客户号（V45）；没有时为 null */
+  String customerCode(@Param("userId") long userId);
+
+  /** 还没有客户号时补上（已有的不改） */
+  int fillCustomerCode(@Param("userId") long userId, @Param("code") String code);
+
+  Long userIdByCustomerCode(@Param("code") String code);
+
   int insertProfile(Profile profile);
 
   int updatePassword(@Param("id") long id, @Param("passwordHash") String passwordHash);
@@ -192,10 +200,13 @@ interface AuthMapper {
     Long id;
     final String email;
     final String passwordHash;
+    /** 对外客户号（开户时随机生成，见 CustomerCodes） */
+    final String customerCode;
 
     UserInsert(String email, String passwordHash) {
       this.email = email;
       this.passwordHash = passwordHash;
+      this.customerCode = CustomerCodes.newCode();
     }
 
     public Long getId() { return id; }

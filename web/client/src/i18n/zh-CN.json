@@ -589,7 +589,8 @@
     "onboarding": "新手引导",
     "withdrawPin": "提现密码",
     "recoveries": "找回申请",
-    "withdrawFreeze": "提现冻结"
+    "withdrawFreeze": "提现冻结",
+    "customerCode": "客户号"
   },
   "kyc": {
     "intro": "只在提现前需要身份认证；注册、充值和交易不受影响。",
@@ -948,7 +949,7 @@
       "continue": "回到机器人后，点最新一条消息里的按钮（如果没有新消息，发 /start）。之后 7 天内用过网页，机器人里的按钮都直接进入。"
     },
     "recoverTitle": "找回 Telegram 账户",
-    "recoverSteps": "找回（换绑到新的 Telegram）只在机器人里申请：用你的新 Telegram 打开机器人，点「找回原账户」，按提示发送客户号、身份认证时的姓名和证件号后 4 位。原账户持有人会收到通知，48 小时反对期后由审核员视频核对，批准后再等 24 小时执行。客服不会私信要你的密码或验证码。",
+    "recoverSteps": "找回（换绑到新的 Telegram）只在机器人里申请：用你的新 Telegram 打开机器人，点「找回原账户」，按提示发送客户号（8 位字母和数字）、身份认证时的姓名和证件号后 4 位。原账户持有人会收到通知，48 小时反对期后由审核员视频核对，批准后再等 24 小时执行。客服不会私信要你的密码或验证码。",
     "recoverOpenBot": "用新 Telegram 打开机器人申请",
     "recoverNoBot": "机器人地址暂时取不到，请在 Telegram 里搜索我们的机器人，发 /recover。",
     "emergency": {
@@ -1081,6 +1082,7 @@
       "dispute": "找回申请有争议",
       "recovery": "找回申请证明阶段",
       "admin": "客服操作（Telegram 关联变更）"
-    }
+    },
+    "customerNoHint": "8 位字母和数字，在机器人主菜单最上面"
   }
 }

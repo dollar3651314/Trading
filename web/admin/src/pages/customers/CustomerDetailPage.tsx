@@ -359,6 +359,9 @@ export function CustomerDetailPage() {
             <h2 className="card-title">{t('customers.profile')}</h2>
             <Descriptions size="small" column={{ xs: 1, sm: 2, lg: 3 }}>
               <Descriptions.Item label={t('customers.id')}><Num>{c.id}</Num></Descriptions.Item>
+              <Descriptions.Item label={t('customers.customerCode')}>
+                <span className="mono" data-testid="customer-code">{c.customerCode ?? '—'}</span>
+              </Descriptions.Item>
               <Descriptions.Item label={t('customers.email')}>{c.email ?? '—'}</Descriptions.Item>
               {c.telegramId && (
                 <Descriptions.Item label="Telegram">

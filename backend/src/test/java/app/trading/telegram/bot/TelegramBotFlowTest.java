@@ -170,7 +170,12 @@ class TelegramBotFlowTest {
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_telegram WHERE telegram_id = ?", Integer.class, a)).isEqualTo(1);
     assertThat(jdbc.queryForObject("SELECT email FROM account_user WHERE id = ?", String.class, acc.userId())).isNull();
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trading_account WHERE user_id = ?", Integer.class, acc.userId())).as("交易账户也开好").isEqualTo(1);
-    assertThat(r).extracting(TelegramBotFlowTest::text).anyMatch(t -> t.startsWith("开户成功，客户号 #" + acc.userId()));
+    // 11/30（C128）：欢迎卡片写对外客户号，不写内部 ID
+    String code = account.customerCode(acc.userId());
+    assertThat(code).matches("[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}");
+    assertThat(r).extracting(TelegramBotFlowTest::text).anyMatch(t -> t.startsWith("开户成功，客户号 " + code + "。"));
+    // 不出现内部 ID（客户号可能以数字开头，所以按"客户号 + 内部 ID + 句号"比，不按"客户号后面跟数字"比）
+    assertThat(r).extracting(TelegramBotFlowTest::text).noneMatch(t -> t.contains("#" + acc.userId()) || t.contains("客户号 " + acc.userId() + "。"));
     assertThat(r.stream().filter(c -> buttons(c).contains("通知设置"))).isNotEmpty();
     assertThat(r.stream().map(TelegramBotFlowTest::buttons)).as("网页地址没配置：不显示 login_url 按钮").noneMatch(b -> b.contains("login_url"));
 
@@ -230,9 +235,9 @@ class TelegramBotFlowTest {
     tg.push(tg.callback(id, null, id, "private", UpdateHandler.CB_REAUTH));
     List<FakeTelegram.Call> r = replies(id, 4);
     assertThat(text(r.get(2))).isEqualTo("已重新授权。");
-    assertThat(text(r.get(3))).startsWith("客户号 #" + acc.userId());
+    assertThat(text(r.get(3))).startsWith("客户号 " + account.customerCode(acc.userId()) + "。");
     tg.push(tg.text(id, null, "/start"));
-    assertThat(text(replies(id, 5).get(4))).startsWith("客户号 #" + acc.userId());
+    assertThat(text(replies(id, 5).get(4))).startsWith("客户号 " + account.customerCode(acc.userId()) + "。");
   }
 
   @Autowired app.trading.account.auth.AuthAccess authAccess;
@@ -270,7 +275,7 @@ class TelegramBotFlowTest {
     tg.clear();
     tg.push(tg.text(id, null, "/start reauth"));
     FakeTelegram.Call menu = replies(id, 1).getFirst();
-    assertThat(text(menu)).startsWith("客户号 #" + acc.userId());
+    assertThat(text(menu)).startsWith("客户号 " + account.customerCode(acc.userId()) + "。");
     // 验收反馈 B：主菜单常驻「退出所有网页会话」
     assertThat(buttons(menu)).contains("退出所有网页会话").contains("\"callback_data\":\"" + app.trading.notification.api.TelegramSender.ACTION_LOGOUT_ALL + "\"");
 
@@ -451,8 +456,14 @@ class TelegramBotFlowTest {
     assertThat(text(replies(newTg, 2).get(1))).isEqualTo(UpdateHandler.TEXT_RECOVER_ASK);
     tg.push(tg.text(newTg, "newme", "随便写写"));
     assertThat(text(replies(newTg, 3).get(2))).isEqualTo(UpdateHandler.TEXT_RECOVER_FORMAT);
+    // 11/30：纯数字的内部 ID 不认——信息全对也只回同一句、不建申请
     tg.push(tg.text(newTg, "newme", uid + " 张三 8765"));
-    assertThat(text(replies(newTg, 4).get(3))).isEqualTo(UpdateHandler.TEXT_RECOVER_APPLIED);
+    assertThat(text(replies(newTg, 4).get(3))).isEqualTo(UpdateHandler.TEXT_RECOVER_FORMAT);
+    tg.push(tg.text(newTg, "newme", "/start recover"));
+    replies(newTg, 5);
+    // 对外客户号（不分大小写）
+    tg.push(tg.text(newTg, "newme", account.customerCode(uid).toLowerCase() + " 张三 8765"));
+    assertThat(text(replies(newTg, 6).get(5))).isEqualTo(UpdateHandler.TEXT_RECOVER_APPLIED);
     Long id = jdbc.queryForObject("SELECT MAX(id) FROM account_recovery WHERE user_id = ?", Long.class, uid);
     assertThat(id).isNotNull();
     assertThat(jdbc.queryForObject("SELECT applicant_tg_id FROM account_recovery WHERE id = ?", Long.class, id)).isEqualTo(newTg);
@@ -461,7 +472,7 @@ class TelegramBotFlowTest {
     long other = newId();
     tg.push(tg.text(other, null, "/start recover"));
     replies(other, 1);
-    tg.push(tg.text(other, null, uid + " 李四 8765"));
+    tg.push(tg.text(other, null, account.customerCode(uid) + " 李四 8765"));
     assertThat(text(replies(other, 2).get(1))).isEqualTo(UpdateHandler.TEXT_RECOVER_APPLIED);
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_recovery WHERE user_id = ?", Integer.class, uid)).isEqualTo(1);
 

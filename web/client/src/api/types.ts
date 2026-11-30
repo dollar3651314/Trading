@@ -54,6 +54,8 @@ export interface RegisterRequest {
 
 export interface Profile {
   userId: string;
+  /** 对外客户号（8 位随机；11/30 起页面上显示它，不显示内部 userId，C128） */
+  customerCode: string;
   /** 纯 Telegram 客户没有邮箱；姓名、生日、国籍在第一次保存前也是空的（接口返回 null，这里换成空字符串） */
   email: string | null;
   firstName: string;

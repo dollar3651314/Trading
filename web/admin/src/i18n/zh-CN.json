@@ -453,7 +453,7 @@
     "goKyc": "去审核",
     "id": "用户 ID",
     "keyword": "客户",
-    "keywordPh": "姓名 / 邮箱 / 用户 ID",
+    "keywordPh": "姓名 / 邮箱 / 用户 ID / 对外客户号",
     "kyc": "KYC",
     "kycApprovedEditWarning": "该客户 KYC 已通过，修改姓名或出生日期会和证件不一致；本次修改会在审计日志里标出。",
     "kycTitle": "身份认证（KYC）",
@@ -532,7 +532,8 @@
       "confirmRelink": "确认更换",
       "confirmUnlink": "确认解除",
       "relinkScheduled": "已安排更换：24 小时后执行，等待期内可以在\"找回申请\"里撤销"
-    }
+    },
+    "customerCode": "对外客户号"
   },
   "dashboard": {
     "failedTasks": "失败任务",

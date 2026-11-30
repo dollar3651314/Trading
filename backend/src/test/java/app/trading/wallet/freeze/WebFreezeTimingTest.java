@@ -48,6 +48,7 @@ class WebFreezeTimingTest {
   @Autowired MockMvc mvc;
   @Autowired WebFreezeController controller;
   @Autowired TelegramAccountApi telegram;
+  @Autowired app.trading.account.api.AccountApi accounts;
   @Autowired WithdrawPinApi pins;
   @Autowired JdbcTemplate jdbc;
   @Autowired StringRedisTemplate redis;
@@ -80,8 +81,8 @@ class WebFreezeTimingTest {
   void 信息对和不对_响应状态内容一样_都不少于最短响应时间_补时间走异步() throws Exception {
     long uid = customer();
     String[] bodies = {
-      "{\"customerNo\":\"" + uid + "\",\"name\":\"韩梅梅\",\"docLast4\":\"0000\",\"captchaId\":\"" + captcha() + "\",\"captcha\":\"AC34\"}",
-      "{\"customerNo\":\"" + uid + "\",\"name\":\"李雷\",\"docLast4\":\"4321\",\"captchaId\":\"" + captcha() + "\",\"captcha\":\"AC34\"}",
+      "{\"customerNo\":\"" + accounts.customerCode(uid) + "\",\"name\":\"韩梅梅\",\"docLast4\":\"0000\",\"captchaId\":\"" + captcha() + "\",\"captcha\":\"AC34\"}",
+      "{\"customerNo\":\"" + accounts.customerCode(uid) + "\",\"name\":\"李雷\",\"docLast4\":\"4321\",\"captchaId\":\"" + captcha() + "\",\"captcha\":\"AC34\"}",
       "{\"customerNo\":\"999999999999\",\"name\":\"李雷\",\"docLast4\":\"4321\",\"captchaId\":\"" + captcha() + "\",\"captcha\":\"AC34\"}" };
     List<String> got = new ArrayList<>();
     for (String b : bodies) {

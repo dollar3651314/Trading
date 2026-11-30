@@ -308,9 +308,11 @@ class RecoveryService implements RecoveryApi {
         auth.securityEvent(userId, SecurityEvent.REBIND);
         telegram.unlink(userId);
         pins.freezeWithdraw(userId, "ADMIN", "后台解除了 Telegram 关联");
-        notify.toUser(userId, "TELEGRAM_LINK_CHANGED", Map.of("userId", String.valueOf(userId), "actionZh", "解除", "actionEn", "removed"));
+        // 11/30（C128）：客户看得到的地方用对外客户号，不用内部 ID
+        String code = auth.customerCode(userId);
+        notify.toUser(userId, "TELEGRAM_LINK_CHANGED", Map.of("customerCode", code, "actionZh", "解除", "actionEn", "removed"));
         long o = old;
-        toApplicant(o, "你的 Telegram 已经不再关联客户号 #" + userId + "（客服操作）。如果不是你本人申请的，请马上联系客服。");
+        toApplicant(o, "你的 Telegram 已经不再关联客户号 " + code + "（客服操作）。如果不是你本人申请的，请马上联系客服。");
         return new TelegramChange(old, null, null);
       }
       var other = telegram.byTelegramId(newTelegramId);
@@ -332,7 +334,7 @@ class RecoveryService implements RecoveryApi {
       mapper.insertEvent(r.id, "APPROVE", "admin:" + adminId, cut(note, 500), now);
       pins.freezeWithdraw(userId, "ADMIN", "后台更换 Telegram 关联（找回申请 #" + r.id + "）");
       notify.toUser(userId, "RECOVERY_APPROVED", Map.of("id", String.valueOf(r.id), "executeAt", at.format(TIME)));
-      toApplicant(newTelegramId, "客服已安排把客户号 #" + userId + " 关联到这个 Telegram，将在 " + at.format(TIME) + " 生效。生效前原账户持有人还可以提出撤销。");
+      toApplicant(newTelegramId, "客服已安排把客户号 " + auth.customerCode(userId) + " 关联到这个 Telegram，将在 " + at.format(TIME) + " 生效。生效前原账户持有人还可以提出撤销。");
       return new TelegramChange(old, r.id, at);
     });
   }
@@ -472,7 +474,7 @@ class RecoveryService implements RecoveryApi {
       notify.toUser(r.userId, REBIND.equals(r.kind) ? "RECOVERY_EXECUTED" : "PIN_RESET_EXECUTED", Map.of("id", String.valueOf(r.id)));
       if (REBIND.equals(r.kind) && oldTg[0] != null) {
         long old = oldTg[0];
-        toApplicant(old, "你的账户（客户号 #" + r.userId + "）已按找回申请 #" + r.id + " 换绑到另一个 Telegram，这个 Telegram 不再能操作它。如果不是你本人安排的，请马上联系客服。");
+        toApplicant(old, "你的账户（客户号 " + auth.customerCode(r.userId) + "）已按找回申请 #" + r.id + " 换绑到另一个 Telegram，这个 Telegram 不再能操作它。如果不是你本人安排的，请马上联系客服。");
       }
     });
   }
