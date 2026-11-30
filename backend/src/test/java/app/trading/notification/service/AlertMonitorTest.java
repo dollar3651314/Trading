@@ -21,9 +21,16 @@ class AlertMonitorTest {
   /** 记下发了哪些邮件："收件人 模板 变量" */
   static class Outbox implements MailApi {
     final List<String> sent = new ArrayList<>();
+    /** 汇总邮件（OPS_ALERT_DIGEST）的变量 */
+    final List<Map<String, String>> digests = new ArrayList<>();
 
     @Override
     public void send(String to, String template, Map<String, String> params) {
+      if (AlertMonitor.DIGEST_TEMPLATE.equals(template)) {
+        digests.add(params);
+        sent.add(to + " " + template + " " + params.get("titleZh"));
+        return;
+      }
       sent.add(to + " " + template + " " + params.get("itemZh") + (params.containsKey("detail") ? " " + params.get("detail") : ""));
     }
   }
@@ -110,7 +117,11 @@ class AlertMonitorTest {
     m.check();
     mail.ok = false;
     m.check();
-    assertThat(outbox.sent).extracting(s -> s.split(" ")[2]).containsExactly("项目market", "项目mail");
+    // 11/30 PR #73 审查起：第二轮 market 还在异常，mail 的告警合并成汇总邮件，正文里列出仍然异常的 market
+    assertThat(outbox.sent).hasSize(2);
+    assertThat(outbox.sent.get(0)).isEqualTo("ops@example.com OPS_ALERT 项目market market 坏了");
+    assertThat(outbox.sent.get(1)).startsWith("ops@example.com OPS_ALERT_DIGEST 告警：项目mail 1 个（新增 1）；另有 1 项仍然异常");
+    assertThat(outbox.digests.getFirst().get("bodyZh")).contains("新增异常（1）：\n- 项目mail：mail 坏了").contains("仍然异常（1）：\n- 项目market");
   }
 
   @Test
@@ -238,5 +249,125 @@ class AlertMonitorTest {
     balance.accept("6000");
     m.check();
     assertThat(outbox.sent).hasSize(2).last().asString().isEqualTo("ops@example.com OPS_RECOVERED 钱包提供方可用余额低于告警下限");
+  }
+  /** 一项列出多个品种（11/30 以前报价服务的 quote.guard-hold）：说明里列着哪些品种可以变 */
+  static class Aggregate implements AlertCheck {
+    final java.util.Set<String> held = new java.util.TreeSet<>();
+
+    @Override
+    public List<Item> evaluate() {
+      return List.of(new Item("quote.guard-hold", "报价等确认", "Quote held", held.isEmpty(), held.isEmpty() ? "正常" : String.join(",", held)));
+    }
+  }
+
+  /**
+   * 11/30 测试环境复现（问题 2）：一项列出多个品种时，这一项已经异常后再加进来的品种不发邮件；一部分品种恢复时也不发恢复邮件。
+   * 这是 AlertMonitor 的设计（按项的状态变化发），这里记下来；报价服务因此改成每个品种单独一项（下一个测试）
+   */
+  @Test
+  void 一项列多个品种_已经异常后加进来的品种不发邮件_一部分恢复也不发恢复_记下现状() {
+    Aggregate agg = new Aggregate();
+    AlertMonitor m = new AlertMonitor(List.of(agg), props("ops@example.com"), outbox, clock);
+    agg.held.addAll(List.of("AUDJPY", "EURAUD", "EURGBP", "EURJPY", "GBPUSD", "USDCHF"));
+    m.check();
+    assertThat(outbox.sent).singleElement().asString().endsWith("AUDJPY,EURAUD,EURGBP,EURJPY,GBPUSD,USDCHF");
+    clock.advance(Duration.ofSeconds(10));
+    agg.held.addAll(List.of("AUDCAD", "AUDNZD", "AUDUSD", "EURCAD", "EURCHF", "GBPAUD", "NZDUSD", "USDJPY"));
+    m.check();
+    assertThat(outbox.sent).as("又进来 8 个：只改了说明，不发").hasSize(1);
+    clock.advance(Duration.ofMinutes(45));
+    agg.held.removeAll(List.of("AUDJPY", "EURAUD", "EURGBP", "EURJPY", "GBPUSD", "USDCHF"));
+    m.check();
+    assertThat(outbox.sent).as("最早的 6 个确认恢复了、还剩 8 个：不发恢复，也不再告警（这次异常已经发过）").hasSize(1);
+    clock.advance(Duration.ofHours(3));
+    m.check();
+    assertThat(outbox.sent).as("几个小时一直这样，没有新邮件").hasSize(1);
+  }
+
+  /** 每个品种单独一项（11/30 起报价服务的 quote.guard-hold.<品种>）；恢复后这一项还在（ok=true），不会消失 */
+  static class PerSymbol implements AlertCheck {
+    final java.util.Set<String> held = new java.util.TreeSet<>();
+    final java.util.Set<String> listed = new java.util.TreeSet<>();
+
+    @Override
+    public List<Item> evaluate() {
+      listed.addAll(held);
+      return listed.stream().map(sym -> new Item("quote.guard-hold." + sym, "等确认：" + sym, "held: " + sym, !held.contains(sym), sym)).toList();
+    }
+  }
+
+  @Test
+  void 每个品种单独一项_后进来的品种也发邮件_一个恢复也发邮件() {
+    PerSymbol per = new PerSymbol();
+    AlertMonitor m = new AlertMonitor(List.of(per), props("ops@example.com"), outbox, clock);
+    per.held.add("USDCHF");
+    m.check();
+    assertThat(outbox.sent).containsExactly("ops@example.com OPS_ALERT 等确认：USDCHF USDCHF");
+    clock.advance(Duration.ofSeconds(10));
+    per.held.add("USDJPY");
+    m.check();
+    assertThat(outbox.sent).as("后进来的品种也发（汇总邮件，列出还在等的 USDCHF）").hasSize(2).last().asString()
+        .isEqualTo("ops@example.com OPS_ALERT_DIGEST 告警：等确认 2 个（新增 1）");
+    clock.advance(Duration.ofMinutes(45));
+    per.held.remove("USDCHF");
+    m.check();
+    assertThat(outbox.sent).hasSize(3).last().asString().isEqualTo("ops@example.com OPS_ALERT_DIGEST 部分恢复：等确认 恢复 1 个（还有 1 个没恢复）");
+    per.held.clear();
+    m.check();
+    assertThat(outbox.sent).as("最后一个恢复，没有别的异常：照旧一项一封").hasSize(4).last().asString().isEqualTo("ops@example.com OPS_RECOVERED 等确认：USDJPY");
+  }
+
+  /** 11/30 PR #73 审查 🔴：切换报价源时可能二三十项同一轮变异常——一轮只发一封，标题说清楚是什么、多少个 */
+  @Test
+  void 同一轮20项一起变异常_只发一封汇总邮件_每个收件人一封() {
+    PerSymbol per = new PerSymbol();
+    AlertMonitor m = new AlertMonitor(List.of(per), props("ops@example.com", "cto@example.com"), outbox, clock);
+    for (int k = 0; k < 20; k++) per.held.add("SYM" + (100 + k));
+    m.check();
+    assertThat(outbox.sent).containsExactly("ops@example.com OPS_ALERT_DIGEST 告警：等确认 20 个（新增 20）", "cto@example.com OPS_ALERT_DIGEST 告警：等确认 20 个（新增 20）");
+    Map<String, String> p = outbox.digests.getFirst();
+    assertThat(p.get("titleEn")).isEqualTo("Alert: held: 20 (20 new)");
+    assertThat(p.get("bodyZh")).startsWith("新增异常（20）：").contains("- 等确认：SYM100：SYM100（开始于 2026-10-14T10:00:00Z）").contains("SYM119").doesNotContain("已恢复").doesNotContain("仍然异常");
+    m.check();
+    clock.advance(Duration.ofMinutes(45));
+    m.check();
+    assertThat(outbox.sent).as("一直异常：不再发").hasSize(2);
+  }
+
+  /** 部分恢复：一封，列出恢复了哪些、还有哪些在等 */
+  @Test
+  void 部分恢复_一封邮件列出恢复的和还在等的() {
+    PerSymbol per = new PerSymbol();
+    AlertMonitor m = new AlertMonitor(List.of(per), props("ops@example.com"), outbox, clock);
+    per.held.addAll(List.of("AUDJPY", "EURAUD", "EURGBP", "EURJPY", "GBPUSD", "USDCHF", "AUDCAD", "AUDNZD", "AUDUSD", "EURCAD", "EURCHF", "GBPAUD", "NZDUSD", "USDJPY"));
+    m.check();
+    assertThat(outbox.sent).singleElement().asString().endsWith("告警：等确认 14 个（新增 14）");
+    clock.advance(Duration.ofMinutes(45));
+    per.held.removeAll(List.of("AUDJPY", "EURAUD", "EURGBP", "EURJPY", "GBPUSD", "USDCHF"));
+    m.check();
+    assertThat(outbox.sent).hasSize(2).last().asString().endsWith("部分恢复：等确认 恢复 6 个（还有 8 个没恢复）");
+    String body = outbox.digests.get(1).get("bodyZh");
+    assertThat(body).startsWith("已恢复（6）：").contains("- 等确认：AUDJPY（异常开始于 2026-10-14T10:00:00Z）").contains("仍然异常（8）：").contains("- 等确认：USDJPY");
+    assertThat(body.substring(body.indexOf("仍然异常"))).doesNotContain("AUDJPY");
+    assertThat(outbox.digests.get(1).get("titleEn")).isEqualTo("Partly recovered: held: 6 recovered (8 still down)");
+    // 剩下的 8 个一起恢复：一封"已恢复"
+    per.held.clear();
+    m.check();
+    assertThat(outbox.sent).hasSize(3).last().asString().endsWith("已恢复：等确认 恢复 8 个");
+    // 节流期满的再提醒也并进汇总：USDJPY 又异常（上一封告警是 45 分钟前，照旧一项一封）；很快恢复又异常（30 分钟内，不发）；
+    // 31 分钟后它还在异常、同一轮 GBPUSD 也异常 → 一封汇总，两个都列为新增
+    per.held.add("USDJPY");
+    m.check();
+    assertThat(outbox.sent).hasSize(4).last().asString().isEqualTo("ops@example.com OPS_ALERT 等确认：USDJPY USDJPY");
+    clock.advance(Duration.ofMinutes(1));
+    per.held.clear();
+    m.check();
+    per.held.add("USDJPY");
+    m.check();
+    assertThat(outbox.sent).as("恢复发一封；30 分钟内又异常不发").hasSize(5);
+    clock.advance(Duration.ofMinutes(31));
+    per.held.add("GBPUSD");
+    m.check();
+    assertThat(outbox.sent).hasSize(6).last().asString().endsWith("告警：等确认 2 个（新增 2）");
   }
 }
