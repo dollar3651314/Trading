@@ -58,7 +58,7 @@ public class QuoteProcessor {
     this.klines = klines;
     this.catalog = catalog;
     this.props = props;
-    this.guard = new QualityGuard(props, sym -> catalog.get(sym).map(app.quote.catalog.QuoteSymbol::category).orElse(null));
+    this.guard = new QualityGuard(props, sym -> catalog.get(sym).map(app.quote.catalog.QuoteSymbol::category).orElse(null), catalog::isOpen);
     this.clock = clock;
     this.metrics = metrics;
     this.stream = stream;
@@ -172,6 +172,11 @@ public class QuoteProcessor {
   /** 质量守卫：报价一直被判异常、等确认的品种 → 最新被拒的价格 */
   public Map<String, BigDecimal> guardHeld() {
     return guard.held();
+  }
+
+  /** 质量守卫：since 以后"管理员确认了、但下一条报价对不上确认价"的记录 */
+  public java.util.List<QualityGuard.Rebase> guardConfirmMismatches(Instant since) {
+    return guard.confirmMismatches(since);
   }
 
   /** 质量守卫：since 以后重新起算基准的记录 */

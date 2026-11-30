@@ -57,7 +57,7 @@ class GuardRebaseRequestsTest {
   }
 
   @Test
-  void 一直被判异常超过5分钟_告警等确认_管理员确认后重新起算_没在等确认和没有的品种不改() {
+  void 一直被判异常超过5分钟_告警等确认_管理员确认告警里的价格_对不上继续等_对上才重新起算_没在等确认和没有的品种不改() {
     assertThat(push("0.88000")).isEqualTo(QuoteStatus.FRESH);
     long early = request("USDCHF");
     requests.poll();
@@ -74,14 +74,27 @@ class GuardRebaseRequestsTest {
     long ok = request("USDCHF");
     requests.poll();
     assertThat(result(nope)).isEqualTo("NOT_FOUND");
-    assertThat(result(ok)).isEqualTo("REBASED");
+    assertThat(result(ok)).as("接受确认（确认的是告警里显示的 0.95001）").isEqualTo("CONFIRMED");
+    assertThat(item("quote.guard-hold").ok()).as("要等下一条报价对上").isFalse();
+    // 下一条报价对不上确认的价格：继续等确认、告警
+    ((MutableClock) clock).advance(Duration.ofSeconds(1));
+    assertThat(push("1.05000")).isEqualTo(QuoteStatus.ABNORMAL);
+    assertThat(item("quote.guard-confirm-mismatch").ok()).isFalse();
+    assertThat(item("quote.guard-confirm-mismatch").detail()).contains("USDCHF").contains("0.95001").contains("1.05001");
+    assertThat(item("quote.guard-hold").detail()).contains("1.05001");
+    assertThat(item("quote.guard-rebase").ok()).isTrue();
+    // 再确认，下一条对得上
+    long ok2 = request("USDCHF");
+    requests.poll();
+    assertThat(result(ok2)).isEqualTo("CONFIRMED");
+    ((MutableClock) clock).advance(Duration.ofSeconds(1));
+    assertThat(push("1.05000")).as("对上确认的价格，当新基准").isEqualTo(QuoteStatus.FRESH);
     assertThat(item("quote.guard-hold").ok()).isTrue();
     assertThat(item("quote.guard-rebase").ok()).isFalse();
     assertThat(item("quote.guard-rebase").detail()).contains("USDCHF").contains("管理员确认").contains("server:ops");
-    ((MutableClock) clock).advance(Duration.ofSeconds(1));
-    assertThat(push("0.95000")).as("下一条报价当新基准").isEqualTo(QuoteStatus.FRESH);
     // 1 小时以后告警项恢复
     ((MutableClock) clock).advance(Duration.ofMinutes(61));
     assertThat(item("quote.guard-rebase").ok()).isTrue();
+    assertThat(item("quote.guard-confirm-mismatch").ok()).isTrue();
   }
 }
