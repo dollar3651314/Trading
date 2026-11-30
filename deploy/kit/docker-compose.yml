@@ -237,6 +237,13 @@ services:
       FX_DB_PASSWORD: ${FX_DB_PASSWORD:?缺少 FX_DB_PASSWORD}
       FX_QUOTE_DB_PASSWORD: ${FX_QUOTE_DB_PASSWORD:?缺少 FX_QUOTE_DB_PASSWORD}
       TZ: UTC
+      # 11/30：glibc 内存分配器（mysql:8.4 没带 jemalloc）。默认每个线程可能各占一块分配区、用完不还，mysqld 的程序内存只涨不降：
+      # 测试机 11/28 两次被内核按 272 MB 上限杀掉时 anon-rss 244、250 MB，更新前的备份也因此失败。
+      # 开发机同样参数、16 并发分组排序查询 5 轮（实际执行）：默认 114 → 239 MB 一直涨；下面三项 110 → 164 MB 不再涨，每轮耗时没有差别。
+      # ARENA_MAX 2：最多 2 块分配区；MMAP/TRIM 128 KB：大于 128 KB 的分配直接向系统要、用完立即还
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_MMAP_THRESHOLD_: "131072"
+      MALLOC_TRIM_THRESHOLD_: "131072"
     command:
       - --innodb-buffer-pool-size=${TR_MYSQL_BUFFER_POOL:-32M}
       - --performance-schema=OFF
@@ -272,7 +279,7 @@ services:
       timeout: 5s
       retries: 30
       start_period: 30s
-    # 内存 272（11/18 从 320 降，见开头：anon 160 + 备份导出 + 临时表 ≈ 227）；不用交换分区（见开头）
+    # 内存 272（11/18 从 320 降，见开头：anon 160 + 临时表 ≈ 200）；不用交换分区（见开头）。11/30 起备份导出在单独的临时容器里，不算在这里
     mem_limit: ${TR_MEM_MYSQL:-272m}
     memswap_limit: ${TR_MEM_MYSQL:-272m}
     logging: *logging

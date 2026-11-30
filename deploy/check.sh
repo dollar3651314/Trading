@@ -143,12 +143,20 @@ case "$1" in
       case "$*" in *"SELECT COALESCE((SELECT turned_on"*) echo "${FAKE_EM_STATE:-0}" ;; *"START TRANSACTION; SET @cur"*) echo "${FAKE_EM_CHANGED:-1}" ;;
         *realip.conf*) [ -z "${FAKE_RL_GW:-}" ] || echo "$FAKE_RL_GW" ;;
         *"account_recovery_cancel_request (recovery_id"*) echo 7 ;; *"SELECT COALESCE(result"*) echo "${FAKE_CANCEL_RESULT-CANCELLED}" ;;
-        *"quote_guard_rebase_request (symbol"*) echo 9 ;; *"SELECT IFNULL(result"*) echo "${FAKE_REBASE_RESULT-CONFIRMED}" ;;
+        *"quote_guard_rebase_request (symbol"*)
+          # FAKE_SQL_FAIL=timeout：一直不回（配 TR_SQL_TIMEOUT=1 演练超时）；=error：像 mysql 客户端一样在标准错误输出报错、退出码 1
+          case "${FAKE_SQL_FAIL:-}" in timeout) sleep 5 ;; error) echo "ERROR 1146 (42S02) at line 1: Table 'quote.quote_guard_rebase_request' doesn't exist" >&2; exit 1 ;; esac
+          echo 9 ;;
+        *"SELECT IFNULL(result"*) echo "${FAKE_REBASE_RESULT-CONFIRMED}" ;;
         *START\ TRANSACTION*) ;; *) printf 'Uptime\t5\nmax_connections\t18\n' ;; esac ;; esac; exit 0 ;;
   # 轮流 / 独立模式的演练用：FAKE_TOPUP_RUNNING=1 时说 TopUP 的容器在跑；Trading 的容器一律"没在跑"
   ps) case " $* " in *project=topup*) [ -z "${FAKE_TOPUP_RUNNING:-}" ] || echo fake-topup-id ;; *project=trading*) [ -z "${FAKE_TRADING_RUNNING:-}" ] || echo fake-trading-id ;; esac; exit 0 ;;
   # 报价服务容器的健康状态（wait_healthy 用）：FAKE_QUOTE_HEALTHY=1 时 healthy
-  inspect) [ -n "${FAKE_QUOTE_HEALTHY:-}" ] && echo healthy; exit 0 ;;
+  # MySQL 看门狗（11/30）：查 mysql 的进程号回 FAKE_MYSQL_PID（0 = 查不到、用记下的 cgroup 目录）
+  inspect) case "$*" in *State.Pid*) echo "${FAKE_MYSQL_PID-}"; exit 0 ;; esac; [ -n "${FAKE_QUOTE_HEALTHY:-}" ] && echo healthy; exit 0 ;;
+  # MySQL 看门狗：ping（docker exec）的退出码 FAKE_PING_RC（默认 1 = 没回应）；docker restart 记到 FAKE_RESTART_LOG
+  exec) exit "${FAKE_PING_RC:-1}" ;;
+  restart) [ -z "${FAKE_RESTART_LOG:-}" ] || echo "$2" >> "$FAKE_RESTART_LOG"; exit 0 ;;
   rm) exit 0 ;;
   # Trading 的 Docker 网络的子网（真实 IP 重叠检查用）：FAKE_SUBNETS
   # docker-gateway：trading_egress 网络的网关 FAKE_GATEWAY
@@ -455,6 +463,39 @@ check "11/30 quote-rebase：只认品种代码、原因必填；在报价库写�
   out=$(em_run env TR_REBASE_WAIT_S=3 FAKE_REBASE_RESULT=NOT_FOUND bash deploy/kit/trading quote-rebase NOPE "x") && exit 1; grep -q "没有品种 NOPE" <<< "$out" || exit 1
   : > "$tmp/em-sql"; env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_SQL_LOG="$tmp/em-sql" bash deploy/kit/trading quote-rebase EURUSD "停着" > /dev/null 2>&1 && exit 1
   [ -s "$tmp/em-sql" ] && exit 1; exit 0'
+check "11/30 备份：mysqldump 在单独的临时容器里跑（trading_internal 网络、按服务名 mysql 连、有内存上限、密码只经 -e MYSQL_PWD），不再 exec 进 mysql 容器；被打断时删临时容器" bash -c '
+  f=deploy/kit/trading
+  grep -q "^DUMP_CONTAINER=trading-backup-dump$" "$f" || exit 1
+  grep -q "MYSQL_PWD=\$(envget MYSQL_ROOT_PASSWORD) timeout -k 10 \$((DUMP_TIMEOUT + 30)) docker run --rm --name \"\$DUMP_CONTAINER\" --network trading_internal" "$f" || exit 1
+  grep -q "\-\-memory \"\${mem}m\" \-\-memory-swap \"\${mem}m\" \-e MYSQL_PWD \-\-entrypoint sh" "$f" || exit 1
+  grep -q "mysqldump -h mysql -uroot --single-transaction --quick" "$f" || exit 1
+  ! grep -q "exec -T mysql .*mysqldump" "$f" || exit 1
+  ! sed -n "/^dump_encrypted()/,/^}/p" "$f" | grep -q "exec -T mysql" || exit 1
+  sed -n "/^kill_container_dumps()/,/^}/p" "$f" | grep -q "docker rm -f \"\$DUMP_CONTAINER\"" || exit 1'
+check "11/30 mysql：glibc 分配器参数（最多 2 块分配区、128 KB 以上直接向系统要、用完就还）" jqc '.services.mysql.environment as $e | $e.MALLOC_ARENA_MAX == "2" and $e.MALLOC_MMAP_THRESHOLD_ == "131072" and $e.MALLOC_TRIM_THRESHOLD_ == "131072"'
+check "11/30 mysql：生产叠加后同样有 glibc 分配器参数" jqp '.services.mysql.environment as $e | $e.MALLOC_ARENA_MAX == "2" and $e.MALLOC_MMAP_THRESHOLD_ == "131072" and $e.MALLOC_TRIM_THRESHOLD_ == "131072"'
+check "11/30 写数据库的命令分清「数据库没响应（超时）」和「SQL 出错」（打印 mysql 的错误文字），都不报成功" bash -c '
+  mail_env ""
+  out=$(em_run env TR_SQL_TIMEOUT=1 FAKE_SQL_FAIL=timeout bash deploy/kit/trading quote-rebase EURUSD "x") && exit 1; grep -q "数据库 1 秒没有响应（超时），没有改" <<< "$out" || exit 1
+  out=$(em_run env FAKE_SQL_FAIL=error bash deploy/kit/trading quote-rebase EURUSD "x") && exit 1; grep -q "数据库返回错误（退出码 1），没有改：ERROR 1146 (42S02)" <<< "$out" && ! grep -q "已确认" <<< "$out" || exit 1
+  grep -q "mysql_write \"\$sql\" \"应急开关没有改\"" deploy/kit/trading && grep -q "\"没有撤销\" | tr -cd" deploy/kit/trading || exit 1'
+check "11/30 MySQL 看门狗：ping 没回应并且 mysql 容器「触到上限」次数一直涨，连续 4 次才重启 mysql、发告警邮件；30 分钟内不重启第二次；只是没回应（没顶上限）不重启；Docker 查不到进程号时用记下的 cgroup 目录" bash -c '
+  mail_env ""; d="$tmp/wd"; rm -rf "$d"; mkdir -p "$d/cg"; : > "$tmp/restart-log"; rm -f "$tmp/tr/state/mysql-watchdog"
+  echo "$d/cg" > "$tmp/tr/state/mysql-cgroup"
+  wd() { echo "max $1" > "$d/cg/memory.events"; env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_TRADING_RUNNING=1 FAKE_MYSQL_PID=0 FAKE_RESTART_LOG="$tmp/restart-log" FAKE_CURL_ARGS="$tmp/curl-args" ${2:-} bash deploy/kit/trading memguard > /dev/null 2>&1; }
+  # 没顶上限（max 不涨）：不重启
+  for i in 1 2 3 4 5 6; do wd 7; done; [ -s "$tmp/restart-log" ] && exit 1
+  # 一直顶上限：第 4 次连续才重启
+  wd 10; wd 11; wd 12; [ -s "$tmp/restart-log" ] && exit 1
+  wd 13; grep -qx "trading-mysql-1" "$tmp/restart-log" || exit 1
+  grep -q "已发邮件：\[测试\] Trading MySQL 卡住，已自动重启" "$tmp/tr/logs/trading.log" || exit 1
+  # 30 分钟内又卡住：不重启第二次，只发一封"又卡住了"
+  : > "$tmp/restart-log"; for m in 20 21 22 23 24; do wd $m; done; [ -s "$tmp/restart-log" ] && exit 1
+  grep -q "MySQL 又卡住了" "$tmp/tr/logs/trading.log" || exit 1
+  # ping 有回应：计数清零
+  wd 30 FAKE_PING_RC=0; read -r _ s _ < "$tmp/tr/state/mysql-watchdog"; [ "$s" = 0 ] || exit 1
+  # TR_MYSQL_WATCHDOG=off：什么都不做
+  rm -f "$tmp/tr/state/mysql-watchdog"; for m in 40 41 42 43 44; do wd $m TR_MYSQL_WATCHDOG=off; done; [ -s "$tmp/restart-log" ] && exit 1; exit 0'
 check "status 的\"Amos 填的\"列出 set-key 清单里的每一项（验收反馈：以前漏了 FX_TG_LOGIN_BOT_TOKEN），只说是否、不显示值；登录机器人单独一行" bash -c '
   printf "FX_TG_LOGIN_BOT_TOKEN=not_a_real_token_check_only\nFX_TG_LOGIN_BOT_USERNAME=TradingLoginTestBot\n" > "$tmp/tr/.env"
   out=$(tr_run bash deploy/kit/trading status) || true
