@@ -52,7 +52,7 @@ class GuardRebaseRequestsTest {
   }
 
   AlertCheck.Item item(String name) {
-    if (alert == null) alert = new GuardAlert(processor, clock); // 测试的报价模式是 none，Spring 里的那个不出告警项
+    if (alert == null) alert = new GuardAlert(processor, clock); // 测试里没有真实报价源，Spring 里的那个不出告警项
     return alert.evaluate().stream().filter(i -> i.name().equals(name)).findFirst().orElseThrow();
   }
 
