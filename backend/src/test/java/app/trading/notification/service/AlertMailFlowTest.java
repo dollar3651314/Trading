@@ -51,4 +51,23 @@ class AlertMailFlowTest extends NotifyTestSupport {
     assertThat(mailsTo(ops).get(1).getSubject()).contains("已恢复：行情全部断流");
     assertThat(body(mailsTo(ops).get(1))).contains("2026-10-14T10:03:00Z");
   }
+
+  /** 11/30 PR #73 审查：一轮多个变化合并成一封（模板 OPS_ALERT_DIGEST，V49）真的发出去，标题写清楚是什么、多少个 */
+  @Test
+  void 同一轮多项变异常_一封汇总邮件经任务表和SMTP发出() throws Exception {
+    String ops = "ops" + System.nanoTime() + "@example.com";
+    AlertProperties d = AlertProperties.defaults();
+    AlertProperties props = new AlertProperties(true, List.of(ops), d.throttle(), d.marketSilence(), d.scanStall(), d.nodeFailures(), d.mailFailures());
+    AlertMonitorTest.PerSymbol per = new AlertMonitorTest.PerSymbol();
+    MutableClock clock = new MutableClock();
+    AlertMonitor monitor = new AlertMonitor(List.<AlertCheck>of(per), props, mailApi, clock);
+    per.held.addAll(List.of("AUDCAD", "AUDNZD", "USDJPY"));
+    monitor.check();
+    worker.drain();
+    List<MimeMessage> mails = mailsTo(ops);
+    assertThat(mails).hasSize(1);
+    assertThat(mails.getFirst().getSubject()).contains("告警：等确认 3 个（新增 3）").contains("Alert: held: 3 (3 new)");
+    assertThat(body(mails.getFirst())).contains("新增异常（3）：").contains("- 等确认：USDJPY：USDJPY（开始于 2026-10-14T10:00:00Z）").contains("New (3):");
+    assertThat(jdbc.queryForObject("SELECT status FROM notify_record WHERE recipient = ? AND template_code = 'OPS_ALERT_DIGEST'", String.class, ops)).isEqualTo("SENT");
+  }
 }
