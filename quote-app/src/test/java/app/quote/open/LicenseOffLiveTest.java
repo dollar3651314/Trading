@@ -102,4 +102,33 @@ class LicenseOffLiveTest {
     assertThat(q.status()).isEqualTo(200);
     assertThat(q.body().path("items")).hasSize(2);
   }
+
+  @Test
+  void biquote条款不允许转发_正在用biquote的品种外部Key拿不到_授权检查关着也一样_切走后恢复() throws Exception {
+    when(router.current("EURUSD")).thenReturn(Optional.of(new QuoteSource("biquote", "primary")));
+    push("EURUSD");
+    push("GBPUSD");
+    assertThat(stream.latest("EURUSD").orElseThrow().tradable()).as("交易照常（条款允许商用、给自己的用户看）").isTrue();
+
+    var gate = c.internal("PUT", "/internal/open/gate", "{\"open\":true,\"amosApproved\":true,\"by\":\"owner\",\"reason\":\"测试\"}");
+    assertThat(gate.status()).isEqualTo(200);
+    var cl = c.internal("POST", "/internal/open/clients", "{\"name\":\"biquote测试" + System.nanoTime() + "\",\"email\":\"dev@example.com\",\"note\":\"测试\"}");
+    var k = c.internal("POST", "/internal/open/keys", "{\"clientId\":" + cl.body().path("id").asLong() + ",\"kind\":\"EXTERNAL\",\"symbols\":[]}");
+    String id = k.body().path("key").path("keyId").asString();
+    String secret = k.body().path("secret").asString();
+
+    Set<String> codes = new HashSet<>();
+    for (JsonNode s : c.call(id, secret, "GET", "/v1/symbols").body().path("items")) codes.add(s.path("code").asString());
+    assertThat(codes).contains("GBPUSD").doesNotContain("EURUSD");
+    var q = c.call(id, secret, "GET", "/v1/quotes?symbols=EURUSD,GBPUSD");
+    assertThat(q.body().path("items")).hasSize(1);
+    assertThat(q.body().path("unavailable").toString()).contains("EURUSD");
+    assertThat(c.call(id, secret, "GET", "/v1/klines?symbol=EURUSD&tf=1m").body().toString()).contains("SYMBOL_NOT_AVAILABLE");
+
+    // 换到别的源（例如以后接了有转售授权的源）：自动恢复
+    when(router.current("EURUSD")).thenReturn(Optional.of(new QuoteSource("alltick", "backup")));
+    codes.clear();
+    for (JsonNode s : c.call(id, secret, "GET", "/v1/symbols").body().path("items")) codes.add(s.path("code").asString());
+    assertThat(codes).contains("EURUSD");
+  }
 }

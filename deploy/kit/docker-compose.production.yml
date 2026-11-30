@@ -77,10 +77,13 @@ services:
       JAVA_TOOL_OPTIONS: -Xms64m -Xmx${TR_HEAP_QUOTE:-160m} -XX:MaxMetaspaceSize=${TR_META_QUOTE:-112m} -XX:ReservedCodeCacheSize=${TR_CODE_QUOTE:-40m} -XX:MaxDirectMemorySize=${TR_DIRECT_QUOTE:-16m} -Xss256k -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError -XX:TrimNativeHeapInterval=5000
       FX_QUOTE_DB_POOL_SIZE: ${TR_DB_POOL_QUOTE:-6}
       # 生产：只用真实报价源（币安现货给加密货币；11/30「黄金接币安」起币安 USDⓈ-M 永续给黄金、白银，只读行情、不要 Key）；AllTick、iTick 没合同不填。
-      # 永续可以 sudo trading set FX_QUOTE_BINANCE_FUTURES_ENABLED false 关掉（黄金、白银就没有真实价）
+      # 永续可以 sudo trading set FX_QUOTE_BINANCE_FUTURES_ENABLED false 关掉。
+      # 11/30 Amos 批准：biquote（免费、不要 Key）给外汇（唯一源）、黄金白银（主源，币安永续备）、加密货币（备源）；sudo trading set FX_QUOTE_BIQUOTE_ENABLED false 可以关
+      # （关了外汇没有真实价，黄金白银回到币安永续）。品种开不开放仍由 Amos 在后台决定，这里不改
       FX_QUOTE_MARKET_SOURCE: live
       FX_QUOTE_BINANCE_ENABLED: "true"
       FX_QUOTE_BINANCE_FUTURES_ENABLED: ${FX_QUOTE_BINANCE_FUTURES_ENABLED:-true}
+      FX_QUOTE_BIQUOTE_ENABLED: ${FX_QUOTE_BIQUOTE_ENABLED:-true}
       FX_QUOTE_LICENSE_ENFORCE: "false"
       # live 模式下 /docs/ 不给看（测试环境写死 true）
       FX_QUOTE_OPEN_DOCS: auto

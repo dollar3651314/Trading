@@ -100,8 +100,9 @@ quote:
   license:
     enforce: ${FX_QUOTE_LICENSE_ENFORCE:false}
     reload-interval: 60s
-  # 真实报价源（内部文档）：外汇、指数、原油、美股 AllTick 主、iTick 备；10 个加密货币币安现货主、AllTick 备（第 12 节）；
-  # 黄金、白银（11/30 Amos「黄金接币安」）币安 USDⓈ-M 永续主（XAUUSDT / XAGUSDT）、AllTick 备、iTick 第三候补。
+  # 真实报价源（内部文档）：指数、原油、美股 AllTick 主、iTick 备；
+  # 11/30 Amos 批准的路由：10 个加密货币币安现货主、biquote 备；黄金、白银 biquote 主、币安 USDⓈ-M 永续备（XAUUSDT / XAGUSDT）；
+  # 21 个外汇只用 biquote（没有备源）。AllTick、iTick 代码保留，没 token 时不用（排在后面，前面的源关了才补上）。
   # AllTick、iTick 的 token 只由 负责人 填进服务器 .env，空 = 不用这家；币安不要 token，用开关 FX_QUOTE_BINANCE_ENABLED（默认关闭）。
   # 都没配时和接入以前完全一样（simulated 模式下全部模拟）。只要报价，不抛单
   feeds:
@@ -145,36 +146,60 @@ quote:
       max-streams-per-connection: 200
       # 官方：一条连接只保持 24 小时。23 小时主动换新连接
       max-connection-age: 23h
+    # biquote（11/30）：免费、不要 Key，SignalR hub（wss，订阅 Subscribe、推送 ReceiveTick；重连后重新订阅）。代码默认关，部署配置（docker-compose）默认打开，sudo trading set 能关。
+    # 条款：允许商用和给用户看，不允许转发原始报价 → 报价服务对外接口（8085）不给正在用 biquote 报价的品种；没有 SLA，价格是参考价
+    biquote:
+      enabled: ${FX_QUOTE_BIQUOTE_ENABLED:false}
+      hub-url: ${FX_QUOTE_BIQUOTE_HUB_URL:https://biquote.io/hubs/tick}
+      skip-negotiation: false
+    # 11/30 安全措施：按类别（fx 外汇 / metal 贵金属 / crypto …）或品种（大写代码）覆盖保护参数，品种 > 类别 > 上面的全局值
+    #   stale-pause-after：正在用的源超过这么久没新价、或数据商标了过期（biquote stale=true）→ 暂停开仓（平仓照常），有新价自动恢复；不写 = 不检查
+    #   failover-after：多久没报价切备源；max-deviation：两家偏差阈值；on-deviation：pause（暂停开仓，默认）/ switch（切到备源、照常开仓、告警）
+    policies:
+      categories:
+        fx:
+          stale-pause-after: ${FX_QUOTE_FX_STALE_PAUSE_AFTER:5s}
+        metal:
+          stale-pause-after: ${FX_QUOTE_METAL_STALE_PAUSE_AFTER:5s}
+          failover-after: ${FX_QUOTE_METAL_FAILOVER_AFTER:5s}
+          # biquote 现货参考价 对 币安永续：永续有资金费率带来的基差（平时一般在千分之一到二，推断，上线后观察），阈值放到 0.4%
+          max-deviation: ${FX_QUOTE_METAL_MAX_DEVIATION:0.004}
+          on-deviation: switch
+    # 参考价粗校验（只比较、不当备源）：品种当前价和参考源的中间价偏差超过阈值 → 告警并暂停开仓。外汇没有备源，用币安现货 EURUSDT 粗看 biquote 有没有离谱
+    references:
+      - symbol: EURUSD
+        source: binance:spot:EURUSDT
+        max-deviation: ${FX_QUOTE_FX_REFERENCE_MAX_DEVIATION:0.01}
     # 品种 → [主源, 备源, 第三候补]，每项 "报价源:连接:代码"。AllTick 连接 fx / stock；iTick 连接 forex / indices / crypto / stock（代码写成 代码$地区）。
-    # 币安连接 spot / futures（代码大写，例如 BTCUSDT）。只用最前面两个能用的源：加密货币在币安开关关闭时就是以前的"AllTick 主、iTick 备"，
-    # 打开后是"币安主、AllTick 备"（iTick 不订阅，AllTick 没 token 时 iTick 补上当备源）。
+    # 币安连接 spot / futures（代码大写，例如 BTCUSDT）；biquote 连接 hub（代码大写、不带斜杠，例如 EURUSD、XAUUSD、BTCUSD）。
+    # 只用最前面两个能用的源：例如加密货币"币安主、biquote 备"，biquote 关着时是"币安主、AllTick 备"，都关着时是以前的"AllTick 主、iTick 备"。
     # 代码依据和标【推断】的项见技术方案第 2 节，拿到 token 后要核对。没写的品种（例如后台新增的）只走模拟源
     routes:
-      EURUSD: ["alltick:fx:EURUSD", "itick:forex:EURUSD$GB"]
-      GBPUSD: ["alltick:fx:GBPUSD", "itick:forex:GBPUSD$GB"]
-      USDJPY: ["alltick:fx:USDJPY", "itick:forex:USDJPY$GB"]
-      USDCHF: ["alltick:fx:USDCHF", "itick:forex:USDCHF$GB"]
-      USDCAD: ["alltick:fx:USDCAD", "itick:forex:USDCAD$GB"]
-      AUDUSD: ["alltick:fx:AUDUSD", "itick:forex:AUDUSD$GB"]
-      NZDUSD: ["alltick:fx:NZDUSD", "itick:forex:NZDUSD$GB"]
-      EURGBP: ["alltick:fx:EURGBP", "itick:forex:EURGBP$GB"]
-      EURJPY: ["alltick:fx:EURJPY", "itick:forex:EURJPY$GB"]
-      GBPJPY: ["alltick:fx:GBPJPY", "itick:forex:GBPJPY$GB"]
-      EURCHF: ["alltick:fx:EURCHF", "itick:forex:EURCHF$GB"]
-      EURAUD: ["alltick:fx:EURAUD", "itick:forex:EURAUD$GB"]
-      EURCAD: ["alltick:fx:EURCAD", "itick:forex:EURCAD$GB"]
-      AUDJPY: ["alltick:fx:AUDJPY", "itick:forex:AUDJPY$GB"]
-      CADJPY: ["alltick:fx:CADJPY", "itick:forex:CADJPY$GB"]
-      CHFJPY: ["alltick:fx:CHFJPY", "itick:forex:CHFJPY$GB"]
-      AUDCAD: ["alltick:fx:AUDCAD", "itick:forex:AUDCAD$GB"]
-      AUDNZD: ["alltick:fx:AUDNZD", "itick:forex:AUDNZD$GB"]
-      GBPAUD: ["alltick:fx:GBPAUD", "itick:forex:GBPAUD$GB"]
-      GBPCHF: ["alltick:fx:GBPCHF", "itick:forex:GBPCHF$GB"]
-      USDCNH: ["alltick:fx:USDCNH", "itick:forex:USDCNH$GB"]
-      # 11/30 黄金接币安：币安永续主，AllTick 备（没 token 时 iTick 补上）；永续开关关着时就是原来的"AllTick 主、iTick 备"。
+      EURUSD: ["biquote:hub:EURUSD", "alltick:fx:EURUSD", "itick:forex:EURUSD$GB"]
+      GBPUSD: ["biquote:hub:GBPUSD", "alltick:fx:GBPUSD", "itick:forex:GBPUSD$GB"]
+      USDJPY: ["biquote:hub:USDJPY", "alltick:fx:USDJPY", "itick:forex:USDJPY$GB"]
+      USDCHF: ["biquote:hub:USDCHF", "alltick:fx:USDCHF", "itick:forex:USDCHF$GB"]
+      USDCAD: ["biquote:hub:USDCAD", "alltick:fx:USDCAD", "itick:forex:USDCAD$GB"]
+      AUDUSD: ["biquote:hub:AUDUSD", "alltick:fx:AUDUSD", "itick:forex:AUDUSD$GB"]
+      NZDUSD: ["biquote:hub:NZDUSD", "alltick:fx:NZDUSD", "itick:forex:NZDUSD$GB"]
+      EURGBP: ["biquote:hub:EURGBP", "alltick:fx:EURGBP", "itick:forex:EURGBP$GB"]
+      EURJPY: ["biquote:hub:EURJPY", "alltick:fx:EURJPY", "itick:forex:EURJPY$GB"]
+      GBPJPY: ["biquote:hub:GBPJPY", "alltick:fx:GBPJPY", "itick:forex:GBPJPY$GB"]
+      EURCHF: ["biquote:hub:EURCHF", "alltick:fx:EURCHF", "itick:forex:EURCHF$GB"]
+      EURAUD: ["biquote:hub:EURAUD", "alltick:fx:EURAUD", "itick:forex:EURAUD$GB"]
+      EURCAD: ["biquote:hub:EURCAD", "alltick:fx:EURCAD", "itick:forex:EURCAD$GB"]
+      AUDJPY: ["biquote:hub:AUDJPY", "alltick:fx:AUDJPY", "itick:forex:AUDJPY$GB"]
+      CADJPY: ["biquote:hub:CADJPY", "alltick:fx:CADJPY", "itick:forex:CADJPY$GB"]
+      CHFJPY: ["biquote:hub:CHFJPY", "alltick:fx:CHFJPY", "itick:forex:CHFJPY$GB"]
+      AUDCAD: ["biquote:hub:AUDCAD", "alltick:fx:AUDCAD", "itick:forex:AUDCAD$GB"]
+      AUDNZD: ["biquote:hub:AUDNZD", "alltick:fx:AUDNZD", "itick:forex:AUDNZD$GB"]
+      GBPAUD: ["biquote:hub:GBPAUD", "alltick:fx:GBPAUD", "itick:forex:GBPAUD$GB"]
+      GBPCHF: ["biquote:hub:GBPCHF", "alltick:fx:GBPCHF", "itick:forex:GBPCHF$GB"]
+      USDCNH: ["biquote:hub:USDCNH", "alltick:fx:USDCNH", "itick:forex:USDCNH$GB"]
+      # 11/30 Amos 批准：黄金、白银 biquote 主、币安永续备（XAUUSDT / XAGUSDT）；biquote 关着时币安永续主、AllTick 备；两个都关着时就是原来的"AllTick 主、iTick 备"。
       # 交易时段不变（仍按品种配置的贵金属时段）：币安永续 24/7 有价，休市时段的报价照旧被丢弃（MARKET_CLOSED），见 PR 说明
-      XAUUSD: ["binance:futures:XAUUSDT", "alltick:fx:GOLD", "itick:forex:XAUUSD$GB"]
-      XAGUSD: ["binance:futures:XAGUSDT", "alltick:fx:Silver", "itick:forex:XAGUSD$GB"]
+      XAUUSD: ["biquote:hub:XAUUSD", "binance:futures:XAUUSDT", "alltick:fx:GOLD", "itick:forex:XAUUSD$GB"]
+      XAGUSD: ["biquote:hub:XAGUSD", "binance:futures:XAGUSDT", "alltick:fx:Silver", "itick:forex:XAGUSD$GB"]
       XTIUSD: ["alltick:fx:USOIL", "itick:forex:XTIUSD$GB"]
       XBRUSD: ["alltick:fx:UKOIL", "itick:forex:XBRUSD$GB"]
       US30: ["alltick:fx:US30", "itick:indices:US30USD$GB"]
@@ -187,16 +212,16 @@ quote:
       JPN225: ["alltick:fx:JPN225", "itick:indices:JPN225$GB"]
       HK50: ["alltick:fx:HK50", "itick:indices:HKG33$GB"]
       AUS200: ["alltick:fx:AUS200", "itick:indices:AUS200$GB"]
-      BTCUSD: ["binance:spot:BTCUSDT", "alltick:fx:BTCUSDT", "itick:crypto:BTCUSDT$BA"]
-      ETHUSD: ["binance:spot:ETHUSDT", "alltick:fx:ETHUSDT", "itick:crypto:ETHUSDT$BA"]
-      SOLUSD: ["binance:spot:SOLUSDT", "alltick:fx:SOLUSDT", "itick:crypto:SOLUSDT$BA"]
-      XRPUSD: ["binance:spot:XRPUSDT", "alltick:fx:XRPUSDT", "itick:crypto:XRPUSDT$BA"]
-      BNBUSD: ["binance:spot:BNBUSDT", "alltick:fx:BNBUSDT", "itick:crypto:BNBUSDT$BA"]
-      DOGEUSD: ["binance:spot:DOGEUSDT", "alltick:fx:DOGEUSDT", "itick:crypto:DOGEUSDT$BA"]
-      ADAUSD: ["binance:spot:ADAUSDT", "alltick:fx:ADAUSDT", "itick:crypto:ADAUSDT$BA"]
-      LTCUSD: ["binance:spot:LTCUSDT", "alltick:fx:LTCUSDT", "itick:crypto:LTCUSDT$BA"]
-      DOTUSD: ["binance:spot:DOTUSDT", "alltick:fx:DOTUSDT", "itick:crypto:DOTUSDT$BA"]
-      BCHUSD: ["binance:spot:BCHUSDT", "alltick:fx:BCHUSDT", "itick:crypto:BCHUSDT$BA"]
+      BTCUSD: ["binance:spot:BTCUSDT", "biquote:hub:BTCUSD", "alltick:fx:BTCUSDT", "itick:crypto:BTCUSDT$BA"]
+      ETHUSD: ["binance:spot:ETHUSDT", "biquote:hub:ETHUSD", "alltick:fx:ETHUSDT", "itick:crypto:ETHUSDT$BA"]
+      SOLUSD: ["binance:spot:SOLUSDT", "biquote:hub:SOLUSD", "alltick:fx:SOLUSDT", "itick:crypto:SOLUSDT$BA"]
+      XRPUSD: ["binance:spot:XRPUSDT", "biquote:hub:XRPUSD", "alltick:fx:XRPUSDT", "itick:crypto:XRPUSDT$BA"]
+      BNBUSD: ["binance:spot:BNBUSDT", "biquote:hub:BNBUSD", "alltick:fx:BNBUSDT", "itick:crypto:BNBUSDT$BA"]
+      DOGEUSD: ["binance:spot:DOGEUSDT", "biquote:hub:DOGEUSD", "alltick:fx:DOGEUSDT", "itick:crypto:DOGEUSDT$BA"]
+      ADAUSD: ["binance:spot:ADAUSDT", "biquote:hub:ADAUSD", "alltick:fx:ADAUSDT", "itick:crypto:ADAUSDT$BA"]
+      LTCUSD: ["binance:spot:LTCUSDT", "biquote:hub:LTCUSD", "alltick:fx:LTCUSDT", "itick:crypto:LTCUSDT$BA"]
+      DOTUSD: ["binance:spot:DOTUSDT", "biquote:hub:DOTUSD", "alltick:fx:DOTUSDT", "itick:crypto:DOTUSDT$BA"]
+      BCHUSD: ["binance:spot:BCHUSDT", "biquote:hub:BCHUSD", "alltick:fx:BCHUSDT", "itick:crypto:BCHUSDT$BA"]
       AAPL: ["alltick:stock:AAPL.US", "itick:stock:AAPL$US"]
       MSFT: ["alltick:stock:MSFT.US", "itick:stock:MSFT$US"]
       NVDA: ["alltick:stock:NVDA.US", "itick:stock:NVDA$US"]

@@ -48,9 +48,14 @@ public class Entitlements {
     return catalog.get(symbol).isPresent() && (k.symbols().isEmpty() || k.symbols().contains(symbol));
   }
 
-  /** 闸 2：这一路报价（报价源 feed）能不能给这个 Key。内部测试 Key 不看转售授权 */
+  /**
+   * 闸 2：这一路报价（报价源 feed）能不能给这个 Key。内部测试 Key 不看转售授权。
+   * 11/30：条款不允许转发原始报价的源（biquote，{@link QuoteRouter#NO_REDISTRIBUTION}）一律不给外部 Key，不管授权检查开没开
+   * （品种列表里看不到、报价是 NO_QUOTE、K 线拿不到；源切走后自动恢复）
+   */
   public boolean resaleAllowed(ApiKeys.Key k, String feed, String symbol) {
     if (!k.external()) return true;
+    if (feed != null && QuoteRouter.NO_REDISTRIBUTION.contains(feed)) return false;
     if (!licenses.enforced()) return true;
     return feed != null && licenses.allowed(feed, symbol, Use.RESALE);
   }

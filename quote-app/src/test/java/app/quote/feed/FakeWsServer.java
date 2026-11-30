@@ -270,7 +270,7 @@ final class FakeWsServer implements AutoCloseable {
       in.readFully(payload);
       for (int i = 0; i < payload.length; i++) payload[i] ^= mask[i % 4];
       switch (opcode) {
-        case 0, 1 -> {
+        case 0, 1, 2 -> { // 2 = 二进制帧：SignalR Java 客户端（biquote）按二进制发 JSON 文本，当文本记下
           text.write(payload);
           if (fin) {
             String m = text.toString(StandardCharsets.UTF_8);

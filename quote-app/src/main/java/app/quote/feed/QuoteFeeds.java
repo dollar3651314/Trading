@@ -26,6 +26,7 @@ public class QuoteFeeds {
         case AllTickFeed.NAME -> feeds.add(new AllTickFeed(props, codes, router, json, metrics));
         case ITickFeed.NAME -> feeds.add(new ITickFeed(props, codes, router, json, metrics));
         case BinanceFeed.NAME -> feeds.add(new BinanceFeed(props, codes, router, json, metrics));
+        case BiquoteFeed.NAME -> feeds.add(new BiquoteFeed(props, codes, router, metrics));
         default -> throw new IllegalStateException("不认识的报价源 " + e.getKey());
       }
     }

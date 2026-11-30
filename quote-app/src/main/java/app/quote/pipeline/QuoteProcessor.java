@@ -50,7 +50,8 @@ public class QuoteProcessor {
   private final Map<String, Instant> lastReceived = new ConcurrentHashMap<>();
   private final MeterRegistry metrics;
   private final Counter received;
-  private final Set<String> deviationPaused = ConcurrentHashMap.newKeySet();
+  /** 品种 → 暂停开仓的原因 */
+  private final Map<String, Set<String>> openPaused = new ConcurrentHashMap<>();
 
   QuoteProcessor(SymbolCatalog catalog, QuoteProperties props, Clock clock, MeterRegistry metrics, QuoteStream stream, KlineService klines) {
     this.klines = klines;
@@ -127,15 +128,39 @@ public class QuoteProcessor {
    * 报价源偏差（两家价格对不上）：trading-app 暂停这个品种<b>开仓</b>；偏差回落后恢复。变了就在处理线程上把最新报价按新状态再推一条。
    */
   public void setDeviationPaused(String symbol, boolean paused) {
-    boolean changed = paused ? deviationPaused.add(symbol) : deviationPaused.remove(symbol);
-    if (changed) onStripe(symbol, () -> {
+    setOpenPaused(symbol, "deviation", paused);
+  }
+
+  /**
+   * 11/30：按原因暂停/恢复这个品种开仓（deviation 两家偏差 / stale 正在用的源过期 / reference 参考价粗校验偏差）。
+   * 报价帧的状态由 {@code QuoteRouter.current} 给出（任何一个原因都显示 deviation，trading-app 照旧"暂停开仓"，不用改）；
+   * 这里只在"有没有暂停"变了时把最新报价按新状态再推一条。
+   */
+  public void setOpenPaused(String symbol, String reason, boolean paused) {
+    boolean[] changed = {false};
+    openPaused.compute(symbol, (k, set) -> {
+      Set<String> s2 = set == null ? ConcurrentHashMap.newKeySet() : set;
+      boolean before = !s2.isEmpty();
+      if (paused) s2.add(reason);
+      else s2.remove(reason);
+      changed[0] = before != !s2.isEmpty();
+      return s2.isEmpty() ? null : s2;
+    });
+    if (changed[0]) onStripe(symbol, () -> {
       CleanQuote c = book.get(symbol);
       if (c != null) stream.publish(c);
     });
   }
 
+  /** 这个品种是否因为报价源问题暂停开仓（任何一个原因） */
   public boolean isDeviationPaused(String symbol) {
-    return deviationPaused.contains(symbol);
+    return openPaused.containsKey(symbol);
+  }
+
+  /** 暂停开仓的原因（没有暂停时为空） */
+  public Set<String> openPausedReasons(String symbol) {
+    Set<String> s = openPaused.get(symbol);
+    return s == null ? Set.of() : Set.copyOf(s);
   }
 
   /** 官网"示例行情"：模拟价直接推 sample（不经过质量守卫，不进交易链路） */

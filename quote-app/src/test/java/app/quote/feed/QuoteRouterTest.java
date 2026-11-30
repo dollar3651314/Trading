@@ -426,16 +426,41 @@ class QuoteRouterTest {
     // 11/30 Amos「黄金接币安」（原来 2026-10-17 的决定是不用币安永续）：只有黄金、白银用永续，其余币安映射都是现货；原油、美股不用
     assertThat(routes.entrySet().stream().filter(e -> e.getValue().stream().anyMatch(x -> x.feed().equals("binance") && x.channel().equals("futures")))
         .map(Map.Entry::getKey).sorted().toList()).containsExactly("XAGUSD", "XAUUSD");
-    assertThat(routes.get("XAUUSD")).extracting(QuoteFeedsProperties.Route::feed).as("币安永续主、AllTick 备、iTick 第三").containsExactly("binance", "alltick", "itick");
-    assertThat(routes.get("XAUUSD").getFirst().code()).isEqualTo("XAUUSDT");
-    assertThat(routes.get("XAGUSD").getFirst().code()).isEqualTo("XAGUSDT");
-    assertThat(routes.get("BTCUSD")).extracting(QuoteFeedsProperties.Route::feed).containsExactly("binance", "alltick", "itick");
+    // 11/30 Amos 批准的路由：黄金、白银 biquote 主、币安永续备；加密货币币安主、biquote 备；外汇只有 biquote（AllTick、iTick 留在后面，没 token 不用）
+    assertThat(routes.get("XAUUSD")).extracting(QuoteFeedsProperties.Route::feed).as("biquote 主、币安永续备、AllTick、iTick").containsExactly("biquote", "binance", "alltick",
+        "itick");
+    assertThat(routes.get("XAUUSD").get(0).code()).isEqualTo("XAUUSD");
+    assertThat(routes.get("XAUUSD").get(1).code()).isEqualTo("XAUUSDT");
+    assertThat(routes.get("XAGUSD").get(0).code()).isEqualTo("XAGUSD");
+    assertThat(routes.get("XAGUSD").get(1).code()).isEqualTo("XAGUSDT");
+    assertThat(routes.get("BTCUSD")).extracting(QuoteFeedsProperties.Route::feed).containsExactly("binance", "biquote", "alltick", "itick");
     assertThat(routes.get("BTCUSD").getFirst().code()).isEqualTo("BTCUSDT");
+    assertThat(routes.get("BTCUSD").get(1).code()).isEqualTo("BTCUSD");
+    List<String> biquote = routes.entrySet().stream().filter(e -> e.getValue().stream().anyMatch(x -> x.feed().equals("biquote"))).map(Map.Entry::getKey)
+        .sorted().toList();
+    assertThat(biquote).as("biquote 给 21 个外汇、黄金白银、10 个加密货币").hasSize(33).containsAll(binance);
+    List<String> biquoteFirst = routes.entrySet().stream().filter(e -> e.getValue().getFirst().feed().equals("biquote")).map(Map.Entry::getKey).sorted().toList();
+    assertThat(biquoteFirst).as("biquote 当主源的：21 个外汇和黄金、白银").hasSize(23).contains("EURUSD", "USDCNH", "XAUUSD", "XAGUSD").doesNotContain("BTCUSD");
+    routes.forEach((sym, l) -> l.stream().filter(x -> x.feed().equals("biquote")).forEach(x -> assertThat(x.code()).isEqualTo(sym)));
+    assertThat(p.biquote().enabled()).as("代码默认关闭（部署配置默认打开）").isFalse();
+    assertThat(p.biquote().hubUrl()).isEqualTo("https://biquote.io/hubs/tick");
+    assertThat(p.policy("EURUSD", "fx").stalePauseAfter()).isEqualTo(Duration.ofSeconds(5));
+    assertThat(p.policy("EURUSD", "fx").switchOnDeviation()).isFalse();
+    assertThat(p.policy("XAUUSD", "metal").stalePauseAfter()).isEqualTo(Duration.ofSeconds(5));
+    assertThat(p.policy("XAUUSD", "metal").failoverAfter()).isEqualTo(Duration.ofSeconds(5));
+    assertThat(p.policy("XAUUSD", "metal").maxDeviation()).isEqualByComparingTo("0.004");
+    assertThat(p.policy("XAUUSD", "metal").switchOnDeviation()).isTrue();
+    assertThat(p.policy("BTCUSD", "crypto").stalePauseAfter()).isEqualTo(Duration.ZERO);
+    assertThat(p.references()).singleElement().satisfies(r -> {
+      assertThat(r.symbol()).isEqualTo("EURUSD");
+      assertThat(r.source()).isEqualTo("binance:spot:EURUSDT");
+      assertThat(r.maxDeviation()).isEqualByComparingTo("0.01");
+    });
     assertThat(routes.values().stream().filter(l -> l.stream().anyMatch(x -> x.feed().equals("alltick"))).count()).isEqualTo(50);
     assertThat(routes.values().stream().filter(l -> l.stream().anyMatch(x -> x.feed().equals("itick"))).count()).isEqualTo(49);
     assertThat(routes.get("US2000")).hasSize(1);
-    assertThat(routes.get("XAGUSD").get(1).code()).as("AllTick 代码区分大小写").isEqualTo("Silver");
-    assertThat(routes.get("EURUSD").get(1).code()).isEqualTo("EURUSD$GB");
+    assertThat(routes.get("XAGUSD").get(2).code()).as("AllTick 代码区分大小写").isEqualTo("Silver");
+    assertThat(routes.get("EURUSD").get(2).code()).isEqualTo("EURUSD$GB");
     assertThat(p.alltick().token()).as("仓库里没有 token").isEmpty();
     assertThat(p.itick().token()).isEmpty();
     assertThat(p.usdtUsdRate()).isEqualByComparingTo("1");

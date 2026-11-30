@@ -793,7 +793,7 @@ apply() {
   if wait_healthy "$(current_rev)"; then ok "已生效，健康检查通过"; else bad "改完后健康检查没通过（看 sudo trading status，截图给主会话）"; return 1; fi
 }
 
-SET_ALLOWED="FX_TOPUP_BASE_URL FX_MAIL_HOST FX_MAIL_PORT FX_MAIL_SECURITY FX_MAIL_USERNAME FX_MAIL_FROM FX_ALERT_EMAILS FX_RISK_ALERT_EMAILS FX_QUOTE_BINANCE_ENABLED FX_QUOTE_BINANCE_FUTURES_ENABLED FX_TG_BOT_USERNAME FX_TG_WEB_URL FX_TG_LOGIN_MODE FX_PHASE1_TELEGRAM_ONLY FX_TG_LOGIN_BOT_USERNAME FX_ADMIN_OWNER_ID FX_BOT_SESSION_DAYS TR_MEM_APP TR_META_APP"
+SET_ALLOWED="FX_TOPUP_BASE_URL FX_MAIL_HOST FX_MAIL_PORT FX_MAIL_SECURITY FX_MAIL_USERNAME FX_MAIL_FROM FX_ALERT_EMAILS FX_RISK_ALERT_EMAILS FX_QUOTE_BINANCE_ENABLED FX_QUOTE_BINANCE_FUTURES_ENABLED FX_QUOTE_BIQUOTE_ENABLED FX_TG_BOT_USERNAME FX_TG_WEB_URL FX_TG_LOGIN_MODE FX_PHASE1_TELEGRAM_ONLY FX_TG_LOGIN_BOT_USERNAME FX_ADMIN_OWNER_ID FX_BOT_SESSION_DAYS TR_MEM_APP TR_META_APP"
 # 只有生产能改的：真实 IP（实测平台网关后打开，两项都填才开）、报价对外端口 8085 绑在哪（127.0.0.1 = 不对外，0.0.0.0 = 平台上发布时）
 SET_PROD="TR_REAL_IP_FROM TR_REAL_IP_HEADER TR_QUOTE_BIND"
 
@@ -893,6 +893,20 @@ binance_futures_status() {
     echo "币安永续行情（黄金、白银）：开，fstream.binance.com 能连上（HTTP $code）；报价有没有在来看后台健康检查 quote.binance-futures"
   else
     echo "币安永续行情（黄金、白银）：开，但这台机器连不上 fstream.binance.com:443（网络或防火墙）——黄金、白银会退回 AllTick / iTick，没有 token 就没有真实价"
+  fi
+}
+
+# 11/30：biquote 行情（外汇、黄金白银主源、加密货币备源）的连通性——从这台机器连 biquote.io:443（报价服务的 SignalR 连的就是它）。开关关着、离线演练时不连
+biquote_status() {
+  local on code
+  on=$(envget FX_QUOTE_BIQUOTE_ENABLED); on=${on:-true}
+  if [ "$on" = false ]; then echo "biquote 行情（外汇、黄金白银、加密货币备源）：关（FX_QUOTE_BIQUOTE_ENABLED=false）"; return 0; fi
+  if [ -n "${TR_OFFLINE_TEST:-}" ]; then echo "biquote 行情（外汇、黄金白银、加密货币备源）：开（离线演练，没检查 biquote.io 能不能连上）"; return 0; fi
+  code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' https://biquote.io/ 2> /dev/null || true)
+  if [ -n "$code" ] && [ "$code" != 000 ]; then
+    echo "biquote 行情（外汇、黄金白银、加密货币备源）：开，biquote.io 能连上（HTTP $code）；报价有没有在来看后台健康检查 quote.biquote"
+  else
+    echo "biquote 行情（外汇、黄金白银、加密货币备源）：开，但这台机器连不上 biquote.io:443（网络或防火墙）——外汇没有真实价，黄金白银退回币安永续"
   fi
 }
 
@@ -1034,6 +1048,7 @@ cmd_set() {
     FX_PHASE1_TELEGRAM_ONLY) [[ "$v" =~ ^(true|false)$ ]] || die "FX_PHASE1_TELEGRAM_ONLY 只能是 true（只走 Telegram）或 false" ;;
     # 11/30「黄金接币安」：币安 USDⓈ-M 永续（黄金 XAUUSDT、白银 XAGUSDT）的行情连接；默认打开，要关填 false（黄金退回 AllTick / iTick，没 token 就没有真实价）
     FX_QUOTE_BINANCE_FUTURES_ENABLED) [[ "$v" =~ ^(true|false)$ ]] || die "FX_QUOTE_BINANCE_FUTURES_ENABLED 只能是 true（黄金、白银用币安永续行情，默认）或 false" ;;
+    FX_QUOTE_BIQUOTE_ENABLED) [[ "$v" =~ ^(true|false)$ ]] || die "FX_QUOTE_BIQUOTE_ENABLED 只能是 true（外汇、黄金白银、加密货币备源用 biquote，默认）或 false" ;;
     # 第 5 批：应急开关的登录机器人用户名（和交易机器人不是同一个）；能在后台开关的后台账号编号（Amos 的，正整数）
     FX_TG_LOGIN_BOT_USERNAME) v=${v#@}; [[ "$v" =~ ^[A-Za-z][A-Za-z0-9_]{1,28}[Bb][Oo][Tt]$ ]] || die "FX_TG_LOGIN_BOT_USERNAME 不像机器人用户名：$2" ;;
     # 11/28：从机器人进网页的会话的滑动有效期（天，1～30，默认 7）
@@ -1158,6 +1173,7 @@ cmd_status() {
     say "证书到期：${exp:-没有证书}"
   fi
   say "$(binance_futures_status)"
+  say "$(biquote_status)"
   local filled=() k
   # set-key 清单里的每一项都列出来（验收反馈：以前漏了后来加的 FX_TG_LOGIN_BOT_TOKEN），再加测试管理员令牌的哈希
   for k in $KEY_ALLOWED TEST_ADMIN_TOKEN_SHA256; do

@@ -763,6 +763,9 @@ export const systemConfigs: SystemConfig[] = [
   { key: 'telegram.withdraw.dailyLimitEmail', value: '2000', unit: 'usdt', group: 'telegram', updatedAt: null },
   // 网页申请冻结提现：全平台 1 小时成功冻结超过这个数发告警（迁移 V40，第 4 批 4c）
   { key: 'withdraw.freeze.platformAlertPerHour', value: '10', unit: 'count', group: 'withdraw', updatedAt: null },
+  // 11/30 外汇初始限额（迁移 V47）：外汇品种单笔、一个客户合计的名义价值上限（USD）
+  { key: 'risk.fx.maxOrderUsd', value: '2000', unit: 'usdt', group: 'fxLimit', updatedAt: null },
+  { key: 'risk.fx.maxUserUsd', value: '10000', unit: 'usdt', group: 'fxLimit', updatedAt: null },
 ];
 
 /** 热钱包余额（原型数据；地址是公开的测试地址，不是密钥）。下限在 systemConfigs 里 */

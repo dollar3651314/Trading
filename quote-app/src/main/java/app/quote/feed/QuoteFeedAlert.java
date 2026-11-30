@@ -16,7 +16,10 @@ import org.springframework.stereotype.Component;
  *   <li>{@code quote.alltick} / {@code quote.itick} / {@code quote.binance} / {@code quote.binance-futures}（配了 token、打开了开关才有；
  *       币安永续 11/30「黄金接币安」起单独一项，只看永续连接和黄金、白银）：有连接没连上，或者这家负责的品种有开市的、但超过 {@code silence-alert} 没给任何报价；</li>
  *   <li>{@code quote.failover}（配了两家才有）：有品种正在用备源；</li>
- *   <li>{@code quote.deviation}（配了两家才有）：有品种因为两家价格偏差暂停开仓（平仓照常，用主源价格）。</li>
+ *   <li>{@code quote.deviation}（配了两家才有）：有品种因为两家价格偏差暂停开仓（平仓照常，用主源价格）；</li>
+ *   <li>11/30 {@code quote.biquote}（打开了 biquote 才有，和其他报价源一样）；{@code quote.deviation-switch}（配了两家才有）：有品种偏差过大按策略切到了备源；
+ *       {@code quote.stale-pause}（配了 stale-pause-after 才有）：有品种正在用的源过期、暂停开仓；{@code quote.reference}（配了参考价才有）：有品种和参考价偏差过大、暂停开仓。
+ *       这些项经心跳到 trading-app，状态一变就发告警邮件（切换、暂停都会发）。</li>
  * </ul>
  * 只看内存里的状态，不访问网络。详情里没有 token（错误信息已经抹掉）。
  */
@@ -61,8 +64,21 @@ class QuoteFeedAlert implements AlertCheck {
           backup.isEmpty() ? "正常" : backup.size() + " 个品种正在用备源：" + String.join("、", backup)));
       List<String> dev = router.deviations();
       out.add(new Item("quote.deviation", "报价源价格偏差", "Quote feed deviation", dev.isEmpty(),
-          dev.isEmpty() ? "正常" : dev.size() + " 个品种两家价格偏差超过 " + props.maxDeviation().movePointRight(2).stripTrailingZeros().toPlainString()
-              + "%，已暂停开仓（平仓照常，用主源价格）：" + String.join("、", dev)));
+          dev.isEmpty() ? "正常" : dev.size() + " 个品种两家价格偏差超过阈值（默认 " + props.maxDeviation().movePointRight(2).stripTrailingZeros().toPlainString()
+              + "%，可按类别、品种单独配），已暂停开仓（平仓照常，用主源价格）：" + String.join("、", dev)));
+      List<String> sw = router.deviationSwitched();
+      out.add(new Item("quote.deviation-switch", "报价源偏差切换到备源", "Quote feed deviation switch", sw.isEmpty(),
+          sw.isEmpty() ? "正常" : sw.size() + " 个品种两家价格偏差超过阈值，已按策略切到备源（照常开仓）：" + String.join("、", sw)));
+    }
+    if (router.stalePauseConfigured()) {
+      List<String> st = router.stalePaused();
+      out.add(new Item("quote.stale-pause", "报价过期暂停开仓", "Quote stale, opening paused", st.isEmpty(),
+          st.isEmpty() ? "正常" : st.size() + " 个品种正在用的报价源过期（太久没有新报价，或数据商标了过期），已暂停开仓（平仓照常）：" + String.join("、", st)));
+    }
+    if (router.referenceCount() > 0) {
+      List<String> ref = router.referenceDeviations();
+      out.add(new Item("quote.reference", "报价和参考价偏差", "Quote vs reference price deviation", ref.isEmpty(),
+          ref.isEmpty() ? "正常" : ref.size() + " 个品种和参考价偏差超过阈值，已暂停开仓（平仓照常）：" + String.join("、", ref)));
     }
     return out;
   }
