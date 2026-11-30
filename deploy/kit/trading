@@ -377,6 +377,8 @@ resend_port() { if prod; then echo 2587; else echo 587; fi; }
 # curl 发邮件失败的原因（只按退出码和 SMTP 回应码分类，不含任何凭据）：用法 mail_error_kind <退出码> <SMTP 回应码>
 mail_error_kind() {
   local rc=$1 code=${2:-000}
+  # 11/30：curl 退出码 8 是邮件内容发完以后（DATA 结束）服务器才拒绝——发件人、收件人那一步已经通过了，不是发件域名没验证（本地假 SMTP 服务器实测）
+  if [ "$rc" = 8 ]; then echo "发件人、收件人已接受，邮件内容发完后被拒（内容格式不对，或者短时间发太多）"; return; fi
   case "$code" in
     535 | 534 | 530) echo "认证失败（Resend Key 不对、被撤销或没有发信权限）"; return ;;
     550 | 551 | 553 | 554) echo "发件人或收件人被拒（发件地址的域名没在 Resend 验证？）"; return ;;
@@ -393,7 +395,9 @@ mail_error_kind() {
 }
 
 # 发邮件（告警、测试邮件）：用 .env 里的 SMTP，密码写进临时 netrc 文件（600），不放命令行。没配邮件时只记日志。
-# 失败时日志写 curl 的退出码、服务器最后的 SMTP 回应码和原因分类；不写密码、不写 curl 的原始输出
+# 失败时日志写 curl 的退出码、服务器最后的 SMTP 回应码和原因分类；不写密码、不写 curl 的原始输出。
+# 11/30：正文每行都用 CRLF 结尾。curl 原样上传，正文里的 \n（只有 LF）以前直接发出去；SMTP 要求 CRLF，Resend 拒收多行正文
+# （测试环境 quote-rebase 的确认邮件全部 550 退出码 8；一行正文的备份失败邮件能收到）。内容发完被拒（退出码 8）时 3 秒后再试一次（防短时间发太多）
 send_mail() {
   local subject body=$2 host port sec user from to url netrc msg
   if prod; then subject="[生产] Trading $1"; else subject="[测试] Trading $1"; fi
@@ -406,13 +410,17 @@ send_mail() {
   printf 'machine %s login %s password %s\n' "$host" "$user" "$(envget FX_MAIL_PASSWORD)" > "$netrc"
   {
     printf 'From: %s\r\nTo: %s\r\nSubject: =?UTF-8?B?%s?=\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n' "$from" "$to" "$(printf '%s' "$subject" | base64 -w0)"
-    printf '%s\r\n' "$body"
+    printf '%s\n' "$body" | sed 's/\r$//; s/$/\r/'
   } > "$msg"
   local rcpt=() r
   IFS=',' read -ra r <<< "$to"
   for x in "${r[@]}"; do x=$(tr -d ' ' <<< "$x"); [ -n "$x" ] && rcpt+=(--mail-rcpt "$x"); done
   local rc=0 code
   code=$(curl -s --max-time 30 --ssl-reqd --url "$url" --netrc-file "$netrc" --mail-from "$from" "${rcpt[@]}" -T "$msg" -w '%{response_code}' 2> /dev/null) || rc=$?
+  if [ "$rc" = 8 ]; then
+    sleep "${TR_MAIL_RETRY_S:-3}"; rc=0
+    code=$(curl -s --max-time 30 --ssl-reqd --url "$url" --netrc-file "$netrc" --mail-from "$from" "${rcpt[@]}" -T "$msg" -w '%{response_code}' 2> /dev/null) || rc=$?
+  fi
   rm -f "$netrc" "$msg"
   if [ "$rc" = 0 ]; then log "已发邮件：$subject"; return 0; fi
   [[ "$code" =~ ^[0-9]{3}$ ]] || code=000

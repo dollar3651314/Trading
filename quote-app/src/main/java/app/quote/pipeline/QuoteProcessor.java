@@ -11,6 +11,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +51,11 @@ public class QuoteProcessor {
   private final ExecutorService[] stripes = new ExecutorService[STRIPES];
   private final Clock clock;
   private final Map<String, Instant> lastReceived = new ConcurrentHashMap<>();
+  /** 11/30：开市时每个品种最近一条正常（FRESH）报价的时间、第一次收到报价的时间、最近一条的状态（一直收到报价但没有正常报价的告警用） */
+  private final Map<String, Instant> lastFresh = new ConcurrentHashMap<>();
+  private final Map<String, Instant> firstOpenReceived = new ConcurrentHashMap<>();
+  private final Map<String, Instant> lastOpenReceived = new ConcurrentHashMap<>();
+  private final Map<String, QuoteStatus> lastStatus = new ConcurrentHashMap<>();
   private final MeterRegistry metrics;
   private final Counter received;
   /** 品种 → 暂停开仓的原因 */
@@ -97,6 +103,10 @@ public class QuoteProcessor {
       return QuoteStatus.MARKET_CLOSED;
     }
     QuoteStatus st = guard.evaluate(q, now);
+    Instant prevOpen = lastOpenReceived.put(q.symbol(), now);
+    if (prevOpen == null || Duration.between(prevOpen, now).compareTo(Duration.ofMinutes(1)) > 0) firstOpenReceived.put(q.symbol(), now); // 刚开市或断了又来：重新起算
+    lastStatus.put(q.symbol(), st);
+    if (st == QuoteStatus.FRESH || st == QuoteStatus.NO_QUOTE) lastFresh.put(q.symbol(), now); // 价格一直没变（NO_QUOTE）不算被拒：报价停了另有告警
     if (st != QuoteStatus.FRESH) {
       mark(q.symbol(), st);
       return st;
@@ -177,6 +187,23 @@ public class QuoteProcessor {
   /** 质量守卫：备源 / 参考价是否认同某个价位（{@code feed.QuoteRouter} 设置，情况 (b) 自动重新起算基准用） */
   public void setRebaseConfirmer(java.util.function.BiPredicate<String, BigDecimal> c) {
     guard.setConfirmer(c);
+  }
+
+  /**
+   * 11/30：开市时最近 1 分钟内还在收到报价、但超过 after 没有一条正常（FRESH；价格一直没变的 NO_QUOTE 也不算）的品种 → 最近的状态。
+   * 质量守卫的"等确认"只管跳变、波动；点差太大、时间戳差太多、买卖倒挂这类拒绝不会进等确认，靠这里发现
+   */
+  public Map<String, String> notFresh(Instant now, Duration after) {
+    Map<String, String> out = new java.util.TreeMap<>();
+    lastOpenReceived.forEach((sym, last) -> {
+      if (Duration.between(last, now).compareTo(Duration.ofMinutes(1)) > 0) return; // 最近没有报价（休市、断了）：别的告警管
+      if (!catalog.isOpen(sym, now)) return;
+      Instant fresh = lastFresh.get(sym);
+      Instant run = firstOpenReceived.get(sym);
+      Instant base = fresh == null || (run != null && run.isAfter(fresh)) ? run : fresh;
+      if (base != null && Duration.between(base, now).compareTo(after) > 0) out.put(sym, String.valueOf(lastStatus.get(sym)));
+    });
+    return out;
   }
 
   /** 质量守卫：报价一直被判异常、等确认的品种 → 最新被拒的价格 */

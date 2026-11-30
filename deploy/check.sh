@@ -388,6 +388,8 @@ check "首次部署标记：rollback 回到上一个版本、健康就删" bash 
 cat > "$tmp/fakebin/curl" << 'FAKE'
 #!/usr/bin/env bash
 printf '%s\n' "$*" > "${FAKE_CURL_ARGS:?}"
+printf '%s\n' "$*" >> "${FAKE_CURL_ARGS}.all"
+while [ $# -gt 0 ]; do [ "$1" = -T ] && cp "$2" "${FAKE_CURL_ARGS}.msg"; shift; done
 printf '%s' "${FAKE_SMTP_CODE:-250}"
 exit "${FAKE_CURL_RC:-0}"
 FAKE
@@ -399,6 +401,9 @@ check "邮件：生产没写端口时默认 2587（虚拟机拦 587），测试�
 check "邮件：setup / keys 在生产写 2587、测试写 587（resend_port）" bash -c '[ "$(grep -c "envset FX_MAIL_PORT \"\$(resend_port)\"" deploy/kit/trading)" = 2 ] && grep -q "ask FX_MAIL_PORT .* 2587$" deploy/kit/trading && grep -q "ask FX_MAIL_PORT \"端口（587 或 465）\" 587$" deploy/kit/trading'
 check "邮件失败：日志写 curl 退出码和原因（连不上 / 认证失败 / 发件人被拒），不写密码" bash -c 'for c in "7 000 连不上" "28 000 连接超时" "67 535 认证失败" "55 550 发件人或收件人被拒"; do set -- $c; mail_env "TR_ENV=production\n"; ! mail_run FAKE_CURL_RC=$1 FAKE_SMTP_CODE=$2 || exit 1; grep -q "邮件发送失败.*curl 退出码 $1，SMTP 回应码 $2：$3" "$tmp/tr/logs/trading.log" || exit 1; ! grep -q re_not_a_real_key "$tmp/tr/logs/trading.log" || exit 1; done'
 check "邮件成功：日志写已发邮件" bash -c 'mail_env "TR_ENV=production\n"; mail_run && grep -q "已发邮件" "$tmp/tr/logs/trading.log"'
+# 11/30 测试环境：quote-rebase 的确认邮件（多行正文）全部被 Resend 拒（curl 退出码 8、550），一行正文的邮件能收到。
+# 以前正文的换行是只有 LF 的 \n，curl 原样上传；现在每行都是 CRLF。退出码 8（内容发完被拒）不是发件人被拒，3 秒后再试一次
+check "邮件：内容发完被拒（curl 退出码 8）再试一次；日志不说成发件人被拒" bash -c 'mail_env ""; rm -f "$tmp/curl-args.all"; ! mail_run TR_MAIL_RETRY_S=0 FAKE_CURL_RC=8 FAKE_SMTP_CODE=550 && [ "$(grep -c "" "$tmp/curl-args.all")" = 2 ] && grep -q "curl 退出码 8，SMTP 回应码 550：发件人、收件人已接受，邮件内容发完后被拒" "$tmp/tr/logs/trading.log" && rm -f "$tmp/curl-args.all" && mail_run && [ "$(grep -c "" "$tmp/curl-args.all")" = 1 ]'
 # 生产不重启、不停 Docker（11/20 事故：install --production 写了 daemon.json 后 systemctl restart docker，同机 TopUP 生产全部容器跟着重启）：
 # 生产的代码路径里不能有 systemctl restart / stop docker。只有测试环境的安装（cmd_install 里 install --production 分支之后的部分）允许
 check "生产：生产模式的代码里没有 systemctl restart / stop docker、不写 daemon.json（只有测试环境的安装允许）" bash -c '
@@ -479,6 +484,7 @@ check "11/30 写数据库的命令分清「数据库没响应（超时）」和�
   out=$(em_run env TR_SQL_TIMEOUT=1 FAKE_SQL_FAIL=timeout bash deploy/kit/trading quote-rebase EURUSD "x") && exit 1; grep -q "数据库 1 秒没有响应（超时），没有改" <<< "$out" || exit 1
   out=$(em_run env FAKE_SQL_FAIL=error bash deploy/kit/trading quote-rebase EURUSD "x") && exit 1; grep -q "数据库返回错误（退出码 1），没有改：ERROR 1146 (42S02)" <<< "$out" && ! grep -q "已确认" <<< "$out" || exit 1
   grep -q "mysql_write \"\$sql\" \"应急开关没有改\"" deploy/kit/trading && grep -q "\"没有撤销\" | tr -cd" deploy/kit/trading || exit 1'
+check "邮件：quote-rebase 确认邮件（多行正文）每行都以 CRLF 结尾，没有只有 LF 的换行" bash -c 'mail_env ""; rm -f "$tmp/curl-args.msg"; em_run env TR_REBASE_WAIT_S=3 bash deploy/kit/trading quote-rebase EURUSD "核对过（报价源）" > /dev/null || exit 1; [ -s "$tmp/curl-args.msg" ] && [ "$(grep -c "" "$tmp/curl-args.msg")" -ge 8 ] && ! grep -qv $'"'"'\r$'"'"' "$tmp/curl-args.msg"'
 check "11/30 MySQL 看门狗：ping 没回应并且 mysql 容器「触到上限」次数一直涨，连续 4 次才重启 mysql、发告警邮件；30 分钟内不重启第二次；只是没回应（没顶上限）不重启；Docker 查不到进程号时用记下的 cgroup 目录" bash -c '
   mail_env ""; d="$tmp/wd"; rm -rf "$d"; mkdir -p "$d/cg"; : > "$tmp/restart-log"; rm -f "$tmp/tr/state/mysql-watchdog"
   echo "$d/cg" > "$tmp/tr/state/mysql-cgroup"

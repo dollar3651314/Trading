@@ -239,4 +239,69 @@ class AlertMonitorTest {
     m.check();
     assertThat(outbox.sent).hasSize(2).last().asString().isEqualTo("ops@example.com OPS_RECOVERED 钱包提供方可用余额低于告警下限");
   }
+  /** 一项列出多个品种（11/30 以前报价服务的 quote.guard-hold）：说明里列着哪些品种可以变 */
+  static class Aggregate implements AlertCheck {
+    final java.util.Set<String> held = new java.util.TreeSet<>();
+
+    @Override
+    public List<Item> evaluate() {
+      return List.of(new Item("quote.guard-hold", "报价等确认", "Quote held", held.isEmpty(), held.isEmpty() ? "正常" : String.join(",", held)));
+    }
+  }
+
+  /**
+   * 11/30 测试环境复现（问题 2）：一项列出多个品种时，这一项已经异常后再加进来的品种不发邮件；一部分品种恢复时也不发恢复邮件。
+   * 这是 AlertMonitor 的设计（按项的状态变化发），这里记下来；报价服务因此改成每个品种单独一项（下一个测试）
+   */
+  @Test
+  void 一项列多个品种_已经异常后加进来的品种不发邮件_一部分恢复也不发恢复_记下现状() {
+    Aggregate agg = new Aggregate();
+    AlertMonitor m = new AlertMonitor(List.of(agg), props("ops@example.com"), outbox, clock);
+    agg.held.addAll(List.of("AUDJPY", "EURAUD", "EURGBP", "EURJPY", "GBPUSD", "USDCHF"));
+    m.check();
+    assertThat(outbox.sent).singleElement().asString().endsWith("AUDJPY,EURAUD,EURGBP,EURJPY,GBPUSD,USDCHF");
+    clock.advance(Duration.ofSeconds(10));
+    agg.held.addAll(List.of("AUDCAD", "AUDNZD", "AUDUSD", "EURCAD", "EURCHF", "GBPAUD", "NZDUSD", "USDJPY"));
+    m.check();
+    assertThat(outbox.sent).as("又进来 8 个：只改了说明，不发").hasSize(1);
+    clock.advance(Duration.ofMinutes(45));
+    agg.held.removeAll(List.of("AUDJPY", "EURAUD", "EURGBP", "EURJPY", "GBPUSD", "USDCHF"));
+    m.check();
+    assertThat(outbox.sent).as("最早的 6 个确认恢复了、还剩 8 个：不发恢复，也不再告警（这次异常已经发过）").hasSize(1);
+    clock.advance(Duration.ofHours(3));
+    m.check();
+    assertThat(outbox.sent).as("几个小时一直这样，没有新邮件").hasSize(1);
+  }
+
+  /** 每个品种单独一项（11/30 起报价服务的 quote.guard-hold.<品种>）；恢复后这一项还在（ok=true），不会消失 */
+  static class PerSymbol implements AlertCheck {
+    final java.util.Set<String> held = new java.util.TreeSet<>();
+    final java.util.Set<String> listed = new java.util.TreeSet<>();
+
+    @Override
+    public List<Item> evaluate() {
+      listed.addAll(held);
+      return listed.stream().map(sym -> new Item("quote.guard-hold." + sym, "等确认：" + sym, "held " + sym, !held.contains(sym), sym)).toList();
+    }
+  }
+
+  @Test
+  void 每个品种单独一项_后进来的品种各自发告警_每个品种恢复各自发恢复() {
+    PerSymbol per = new PerSymbol();
+    AlertMonitor m = new AlertMonitor(List.of(per), props("ops@example.com"), outbox, clock);
+    per.held.addAll(List.of("GBPUSD", "USDCHF"));
+    m.check();
+    assertThat(outbox.sent).hasSize(2);
+    clock.advance(Duration.ofSeconds(10));
+    per.held.add("USDJPY");
+    m.check();
+    assertThat(outbox.sent).as("后进来的品种也发").hasSize(3).last().asString().isEqualTo("ops@example.com OPS_ALERT 等确认：USDJPY USDJPY");
+    clock.advance(Duration.ofMinutes(45));
+    per.held.remove("GBPUSD");
+    m.check();
+    assertThat(outbox.sent).as("一个恢复：发它的恢复，别的还在等").hasSize(4).last().asString().isEqualTo("ops@example.com OPS_RECOVERED 等确认：GBPUSD");
+    per.held.clear();
+    m.check();
+    assertThat(outbox.sent).hasSize(6).filteredOn(x -> x.contains("OPS_RECOVERED")).hasSize(3);
+  }
 }
