@@ -62,7 +62,7 @@ public class Entitlements {
   }
 
   /**
-   * 12/01 审查 🟡4（保守的默认）：外汇、贵金属一律不给外部 Key，不管现在用的是哪家源——这两类的历史报价和 K 线大部分来自 biquote（条款不允许转发）。
+   * 11/30 审查 🟡4（保守的默认）：外汇、贵金属一律不给外部 Key，不管现在用的是哪家源——这两类的历史报价和 K 线大部分来自 biquote（条款不允许转发）。
    * 品种列表、报价、K 线、WebSocket 推送都经过 {@link #resaleAllowed}；加密货币照旧（主源币安）。以后要开放，先拿到授权、Amos 同意，再改这里
    */
   public static final java.util.Set<String> EXTERNAL_BLOCKED_CATEGORIES = java.util.Set.of("fx", "metal");

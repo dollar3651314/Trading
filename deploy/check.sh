@@ -444,7 +444,7 @@ check "cancel-recovery：只认编号、原因必填；写撤销请求和审计�
   out=$(em_run env TR_CANCEL_WAIT_S=1 FAKE_CANCEL_RESULT= bash deploy/kit/trading cancel-recovery 14 "x") || exit 1; grep -q "已排队" <<< "$out" || exit 1
   : > "$tmp/em-sql"; env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_SQL_LOG="$tmp/em-sql" bash deploy/kit/trading cancel-recovery 12 "停着" > /dev/null 2>&1 && exit 1
   [ -s "$tmp/em-sql" ] && exit 1; true'
-check "12/01 quote-rebase：只认品种代码、原因必填；在报价库写请求、交易库写审计（原因十六进制）、等报价服务的结果；确认了发告警邮件；Trading 停着不写" bash -c '
+check "11/30 quote-rebase：只认品种代码、原因必填；在报价库写请求、交易库写审计（原因十六进制）、等报价服务的结果；确认了发告警邮件；Trading 停着不写" bash -c '
   mail_env ""
   em_run bash deploy/kit/trading quote-rebase "eur;usd" "x" > /dev/null && exit 1; [ -s "$tmp/em-sql" ] && exit 1
   em_run bash deploy/kit/trading quote-rebase EURUSD " " < /dev/null > /dev/null && exit 1; [ -s "$tmp/em-sql" ] && exit 1

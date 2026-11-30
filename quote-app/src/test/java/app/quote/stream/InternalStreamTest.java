@@ -48,7 +48,7 @@ class InternalStreamTest {
   @Autowired QuoteProcessor processor;
   @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
-  /** 12/02 起第一次见到某个品种时用最后保存的 K 线当质量守卫的基准：清掉别的测试类留下的 K 线，这里的第一条报价照旧当基准 */
+  /** 11/30 起第一次见到某个品种时用最后保存的 K 线当质量守卫的基准：清掉别的测试类留下的 K 线，这里的第一条报价照旧当基准 */
   @org.junit.jupiter.api.BeforeEach
   void noSavedPrices() {
     jdbc.update("DELETE FROM market_kline");

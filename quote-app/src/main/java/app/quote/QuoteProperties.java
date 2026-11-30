@@ -13,8 +13,8 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
  *
  * @param source 报价模式：none（不启动报价源，测试里直接喂报价）、simulated（开发和测试环境：配了 token 的真实报价源接管它覆盖的品种，其余模拟）、
  *     live（生产：只用真实报价源）
- * @param guards 12/01 审查 🟡1：按品种类别（fx、metal…）覆盖质量守卫的点差、单次跳变、短时波动阈值；没写的类别用上面的全局值
- * @param rebaseAfter 12/01 审查 🟡1：异常的报价不再记成基准价；最后一次正常报价超过这么久（例如休市、断线、真的跳空）才用新价重新起算基准
+ * @param guards 11/30 审查 🟡1：按品种类别（fx、metal…）覆盖质量守卫的点差、单次跳变、短时波动阈值；没写的类别用上面的全局值
+ * @param rebaseAfter 11/30 审查 🟡1：异常的报价不再记成基准价；最后一次正常报价超过这么久（例如休市、断线、真的跳空）才用新价重新起算基准
  */
 @ConfigurationProperties(prefix = "quote.market")
 public record QuoteProperties(

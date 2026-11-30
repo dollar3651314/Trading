@@ -17,7 +17,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 
 /**
- * 12/01 PR #63 复审：情况 (b)（报价一直被判成异常）只有管理员确认才重新起算——服务器命令在报价库写请求，报价服务处理后写回结果；
+ * 11/30 PR #63 复审：情况 (b)（报价一直被判成异常）只有管理员确认才重新起算——服务器命令在报价库写请求，报价服务处理后写回结果；
  * 告警项 quote.guard-hold（等确认）、quote.guard-rebase（重新起算过）。
  */
 @QuoteAppTest
@@ -33,7 +33,7 @@ class GuardRebaseRequestsTest {
 
   @org.junit.jupiter.api.BeforeEach
   void noSavedPrice() {
-    // 12/02 起重启后用最后保存的 K 线当基准：清掉以前跑测试留下的 USDCHF K 线，第一条报价当基准
+    // 11/30 起重启后用最后保存的 K 线当基准：清掉以前跑测试留下的 USDCHF K 线，第一条报价当基准
     jdbc.update("DELETE FROM market_kline WHERE symbol = 'USDCHF'");
   }
 
