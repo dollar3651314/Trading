@@ -70,8 +70,8 @@ public record QuoteFeedsProperties(String primary, Duration failoverAfter, Durat
    *
    * @param enabled 现货（{@code spot} 连接）开关，{@code FX_QUOTE_BINANCE_ENABLED}
    * @param spotUrl 现货 WebSocket 地址（只读行情专用域名，美国也能连），后面自动接 {@code /stream?streams=…}
-   * @param futuresEnabled USDⓈ-M 永续（{@code futures} 连接）开关，默认关闭；同时要求 {@code enabled}。负责人 2026-10-17 决定不用币安永续给
-   *     贵金属、原油、美股报价，所以默认映射里没有任何品种用它，代码保留
+   * @param futuresEnabled USDⓈ-M 永续（{@code futures} 连接）开关，代码默认关闭；同时要求 {@code enabled}。11/30 Amos「黄金接币安」起
+   *     黄金 XAUUSD、白银 XAGUSD 用它当主源（XAUUSDT / XAGUSDT），部署配置默认打开（原来 2026-10-17 的决定是不用；原油、美股仍不用）
    * @param futuresUrl 永续 WebSocket 地址（bookTicker 走 {@code /public} 路由），后面自动接 {@code /stream?streams=…}
    * @param heartbeat 多久发一次 {@code LIST_SUBSCRIPTIONS} 确认连接活着（现货每条连接每秒最多 5 条客户端消息，30 秒一次远低于上限）
    * @param maxStreamsPerConnection 一条连接最多订阅几个流（官方上限 1024，留余量也让 URL 不太长），超过就分成多条连接

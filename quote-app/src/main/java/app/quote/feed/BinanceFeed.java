@@ -22,7 +22,8 @@ import tools.jackson.databind.ObjectMapper;
  * 永续 https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams 及其 "Important WebSocket Change Notice"）：
  * <ul>
  *   <li>两种连接：{@code spot}（现货，只读行情专用域名 {@code wss://data-stream.binance.vision}）和 {@code futures}
- *       （USDⓈ-M 永续，{@code wss://fstream.binance.com/public}，bookTicker 属于 {@code /public} 路由；默认关闭，默认映射里也没有品种用它）；</li>
+ *       （USDⓈ-M 永续，{@code wss://fstream.binance.com/public}，bookTicker 属于 {@code /public} 路由；11/30 起给黄金、白银报价，健康检查单独一项
+ *       {@code quote.binance-futures}）；</li>
  *   <li>组合流：{@code /stream?streams=btcusdt@bookTicker/ethusdt@bookTicker}（流名小写），推送包在 {@code {"stream":"…","data":{…}}} 里；
  *       <b>订阅写在 URL 里，连上不用发任何订阅消息</b>，重连就是重新带着同一个 URL 连接，自然"重新订阅"；</li>
  *   <li>一条连接最多 1024 个流（这里默认每条最多 200 个，超过分多条连接，每条晚 1 秒开始，远低于"每 IP 每 5 分钟 300 次连接"）；</li>
@@ -48,6 +49,9 @@ public class BinanceFeed extends WsFeed {
 
   private final ObjectMapper json;
   private final AtomicLong seq = new AtomicLong();
+  /** 永续连接最后一次解析出买卖价的时间（健康检查 quote.binance-futures 单独看它）；现货的看 {@link #lastSpotQuoteAt} */
+  private volatile Instant lastFuturesQuoteAt;
+  private volatile Instant lastSpotQuoteAt;
 
   public BinanceFeed(QuoteFeedsProperties props, Map<String, List<String>> codesByChannel, QuoteSink sink, ObjectMapper json, MeterRegistry metrics) {
     super(NAME, props, sink, metrics, channels(props.binance(), codesByChannel));
@@ -137,9 +141,21 @@ public class BinanceFeed extends WsFeed {
     BigDecimal ask = price(d.path("a"));
     if (s.isEmpty() || bid == null || ask == null) return;
     markHealthy(c);
+    if (isFutures(c.channel())) lastFuturesQuoteAt = Instant.now();
+    else lastSpotQuoteAt = Instant.now();
     long t = d.path("T").asLong(0);
     if (t <= 0) t = d.path("E").asLong(0);
     emit(s.toUpperCase(Locale.ROOT), bid, ask, t > 0 ? Instant.ofEpochMilli(t) : null);
+  }
+
+  /** 连接名是 futures / futures-1… 的是永续连接 */
+  public static boolean isFutures(String channel) {
+    return channel != null && channel.startsWith(FUTURES);
+  }
+
+  /** 永续（或现货）连接最后一次解析出买卖价的时间；从来没有为空 */
+  public Instant lastQuoteAt(boolean futures) {
+    return futures ? lastFuturesQuoteAt : lastSpotQuoteAt;
   }
 
   /** 价格：字符串（也接受数字）；不是正数为空（一边没有挂单时币安给 "0.00000000"） */

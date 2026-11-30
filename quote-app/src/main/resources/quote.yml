@@ -100,7 +100,8 @@ quote:
   license:
     enforce: ${FX_QUOTE_LICENSE_ENFORCE:false}
     reload-interval: 60s
-  # 真实报价源（内部文档）：外汇、指数、贵金属、原油、美股 AllTick 主、iTick 备；10 个加密货币币安现货主、AllTick 备（第 12 节）。
+  # 真实报价源（内部文档）：外汇、指数、原油、美股 AllTick 主、iTick 备；10 个加密货币币安现货主、AllTick 备（第 12 节）；
+  # 黄金、白银（11/30 Amos「黄金接币安」）币安 USDⓈ-M 永续主（XAUUSDT / XAGUSDT）、AllTick 备、iTick 第三候补。
   # AllTick、iTick 的 token 只由 负责人 填进服务器 .env，空 = 不用这家；币安不要 token，用开关 FX_QUOTE_BINANCE_ENABLED（默认关闭）。
   # 都没配时和接入以前完全一样（simulated 模式下全部模拟）。只要报价，不抛单
   feeds:
@@ -131,8 +132,8 @@ quote:
       url: ${FX_QUOTE_ITICK_URL:wss://api.itick.org}
       heartbeat: 20s
     # 币安公开行情（第 12 节）：不需要 API Key。默认关闭（不改变现有行为，也避开条款风险：币安公开数据是非商业许可），负责人 决定后在 .env 打开。
-    # 现货地址是只读行情专用域名（美国服务器也能连）。永续（futures）代码保留但默认关闭：负责人 2026-10-17 决定不用币安永续给贵金属、原油、美股报价，
-    # 映射里没有任何品种用它
+    # 现货地址是只读行情专用域名（美国服务器也能连）。永续（futures，fstream.binance.com）：11/30 Amos「黄金接币安」起给黄金、白银报价
+    # （原来 2026-10-17 的决定是不用币安永续；原油、美股仍然不用）。代码里默认关，部署配置（docker-compose）默认打开，sudo trading set 能关
     binance:
       enabled: ${FX_QUOTE_BINANCE_ENABLED:false}
       spot-url: ${FX_QUOTE_BINANCE_SPOT_WS_URL:wss://data-stream.binance.vision}
@@ -170,8 +171,10 @@ quote:
       GBPAUD: ["alltick:fx:GBPAUD", "itick:forex:GBPAUD$GB"]
       GBPCHF: ["alltick:fx:GBPCHF", "itick:forex:GBPCHF$GB"]
       USDCNH: ["alltick:fx:USDCNH", "itick:forex:USDCNH$GB"]
-      XAUUSD: ["alltick:fx:GOLD", "itick:forex:XAUUSD$GB"]
-      XAGUSD: ["alltick:fx:Silver", "itick:forex:XAGUSD$GB"]
+      # 11/30 黄金接币安：币安永续主，AllTick 备（没 token 时 iTick 补上）；永续开关关着时就是原来的"AllTick 主、iTick 备"。
+      # 交易时段不变（仍按品种配置的贵金属时段）：币安永续 24/7 有价，休市时段的报价照旧被丢弃（MARKET_CLOSED），见 PR 说明
+      XAUUSD: ["binance:futures:XAUUSDT", "alltick:fx:GOLD", "itick:forex:XAUUSD$GB"]
+      XAGUSD: ["binance:futures:XAGUSDT", "alltick:fx:Silver", "itick:forex:XAGUSD$GB"]
       XTIUSD: ["alltick:fx:USOIL", "itick:forex:XTIUSD$GB"]
       XBRUSD: ["alltick:fx:UKOIL", "itick:forex:XBRUSD$GB"]
       US30: ["alltick:fx:US30", "itick:indices:US30USD$GB"]

@@ -226,6 +226,11 @@ public class QuoteRouter implements QuoteSink {
     return routes.values().stream().filter(r -> r.feeds.stream().anyMatch(x -> x.feed().equals(feed))).map(r -> r.symbol).toList();
   }
 
+  /** 用到这家报价源某种连接（例如币安的 futures）的品种 */
+  public List<String> symbolsOf(String feed, String channel) {
+    return routes.values().stream().filter(r -> r.feeds.stream().anyMatch(x -> x.feed().equals(feed) && x.channel().equals(channel))).map(r -> r.symbol).toList();
+  }
+
   @Override
   public void onQuote(String feed, String code, BigDecimal bid, BigDecimal ask, Instant time) {
     Route r = byCode.get(key(feed, code));

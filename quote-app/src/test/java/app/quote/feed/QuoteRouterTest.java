@@ -416,21 +416,25 @@ class QuoteRouterTest {
     Map<String, List<QuoteFeedsProperties.Route>> routes = p.parsedRoutes();
     assertThat(routes).hasSize(50);
     assertThat(p.binance().enabled()).as("币安默认关闭").isFalse();
-    assertThat(p.binance().futuresEnabled()).as("币安永续默认关闭").isFalse();
+    assertThat(p.binance().futuresEnabled()).as("代码默认关闭（部署配置默认打开，见 docker-compose）").isFalse();
     assertThat(p.binance().spotUrl()).isEqualTo("wss://data-stream.binance.vision");
     assertThat(p.binance().maxConnectionAge()).isEqualTo(Duration.ofHours(23));
     List<String> binance = routes.entrySet().stream().filter(e -> e.getValue().stream().anyMatch(x -> x.feed().equals("binance"))).map(Map.Entry::getKey)
         .sorted().toList();
-    assertThat(binance).as("币安只给 10 个加密货币").containsExactly("ADAUSD", "BCHUSD", "BNBUSD", "BTCUSD", "DOGEUSD", "DOTUSD", "ETHUSD", "LTCUSD",
-        "SOLUSD", "XRPUSD");
-    assertThat(routes.values().stream().flatMap(List::stream).filter(x -> x.feed().equals("binance")).allMatch(x -> x.channel().equals("spot")))
-        .as("负责人 2026-10-17：不用币安永续，映射里没有 futures").isTrue();
+    assertThat(binance).as("币安给 10 个加密货币（现货）和黄金、白银（永续，11/30 黄金接币安）").containsExactly("ADAUSD", "BCHUSD", "BNBUSD", "BTCUSD", "DOGEUSD",
+        "DOTUSD", "ETHUSD", "LTCUSD", "SOLUSD", "XAGUSD", "XAUUSD", "XRPUSD");
+    // 11/30 Amos「黄金接币安」（原来 2026-10-17 的决定是不用币安永续）：只有黄金、白银用永续，其余币安映射都是现货；原油、美股不用
+    assertThat(routes.entrySet().stream().filter(e -> e.getValue().stream().anyMatch(x -> x.feed().equals("binance") && x.channel().equals("futures")))
+        .map(Map.Entry::getKey).sorted().toList()).containsExactly("XAGUSD", "XAUUSD");
+    assertThat(routes.get("XAUUSD")).extracting(QuoteFeedsProperties.Route::feed).as("币安永续主、AllTick 备、iTick 第三").containsExactly("binance", "alltick", "itick");
+    assertThat(routes.get("XAUUSD").getFirst().code()).isEqualTo("XAUUSDT");
+    assertThat(routes.get("XAGUSD").getFirst().code()).isEqualTo("XAGUSDT");
     assertThat(routes.get("BTCUSD")).extracting(QuoteFeedsProperties.Route::feed).containsExactly("binance", "alltick", "itick");
     assertThat(routes.get("BTCUSD").getFirst().code()).isEqualTo("BTCUSDT");
     assertThat(routes.values().stream().filter(l -> l.stream().anyMatch(x -> x.feed().equals("alltick"))).count()).isEqualTo(50);
     assertThat(routes.values().stream().filter(l -> l.stream().anyMatch(x -> x.feed().equals("itick"))).count()).isEqualTo(49);
     assertThat(routes.get("US2000")).hasSize(1);
-    assertThat(routes.get("XAGUSD").getFirst().code()).as("AllTick 代码区分大小写").isEqualTo("Silver");
+    assertThat(routes.get("XAGUSD").get(1).code()).as("AllTick 代码区分大小写").isEqualTo("Silver");
     assertThat(routes.get("EURUSD").get(1).code()).isEqualTo("EURUSD$GB");
     assertThat(p.alltick().token()).as("仓库里没有 token").isEmpty();
     assertThat(p.itick().token()).isEmpty();

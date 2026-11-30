@@ -535,6 +535,9 @@ class TelegramBotFlowTest {
     // 乱写的编号也一样
     tg.push(tg.callback(b, null, b, "private", rcrv + "R-ZZZZZZZZZZZZ"));
     assertThat(text(replies(b, m + 3).get(m + 2))).isEqualTo(UpdateHandler.TEXT_RECOVERY_BUTTON_STALE);
+    // 超过 long 范围的数字（19 位）：不解析、不报错，同样回"按钮已更新"
+    tg.push(tg.callback(b, null, b, "private", rcrv + "9999999999999999999"));
+    assertThat(text(replies(b, m + 4).get(m + 3))).isEqualTo(UpdateHandler.TEXT_RECOVERY_BUTTON_STALE);
   }
 
   /** 第 4 批 4c：机器人里自己冻结提现（BOT_SELF），先确认；只会减少权限 */
