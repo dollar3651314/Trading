@@ -30,7 +30,7 @@ function setDesktop(on: boolean) {
     ({ matches: on && query.includes('min-width: 1024px'), media: query, onchange: null, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false }) as MediaQueryList) as typeof window.matchMedia;
 }
 
-const SESSION = { token: 't', userId: 'U10086', email: 'demo@example.com' };
+const SESSION = { token: 't', customerCode: 'K7M2Q9XA', email: 'demo@example.com' };
 
 function renderShell(path = '/markets') {
   localStorage.setItem('fx.session', JSON.stringify(SESSION));
@@ -119,7 +119,7 @@ describe('第 2 条：新手引导', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '去完成认证' }));
     expect(await screen.findByText('身份认证页内容')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(localStorage.getItem('fx.onboarding.v1:U10086')).toBe('done');
+    expect(localStorage.getItem('fx.onboarding.v1:K7M2Q9XA')).toBe('done');
     view.unmount();
     renderShell();
     await screen.findByText('行情页内容');

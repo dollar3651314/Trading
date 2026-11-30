@@ -88,7 +88,17 @@ export function FreezeForm() {
   return (
     <div className="pin-form" data-testid="freeze-form">
       <p className="small">{t('freeze.intro')}</p>
-      <TextField label={t('freeze.customerNo')} value={customerNo} onChange={(v) => setCustomerNo(v.replace(/[^\d#]/g, ''))} inputMode="numeric" mono errors={missing(customerNo)} />
+      {/* 11/30：对外客户号（8 位字母和数字，C128），不再是纯数字的内部编号 */}
+      <TextField
+        label={t('freeze.customerNo')}
+        hint={t('freeze.customerNoHint')}
+        value={customerNo}
+        onChange={(v) => setCustomerNo(v.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 8))}
+        autoCapitalize="characters"
+        autoComplete="off"
+        mono
+        errors={missing(customerNo)}
+      />
       <div className="field">
         <div className="field-label">
           <span>{t('freeze.proof')}</span>

@@ -43,6 +43,16 @@ class AccountFacade implements AccountApi {
   }
 
   @Override
+  public String customerCode(long userId) {
+    return auth.customerCode(userId);
+  }
+
+  @Override
+  public Optional<Long> userIdByCustomerCode(String code) {
+    return auth.userIdByCustomerCode(code);
+  }
+
+  @Override
   public LocalDateTime registeredAt(long userId) {
     return auth.registeredAt(userId);
   }

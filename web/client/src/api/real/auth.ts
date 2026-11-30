@@ -5,14 +5,14 @@ import type { AuthOptions, EmailCodePurpose, RegisterRequest, Session, TgLoginRe
 
 /** 后端 SessionView：机器人开户的客户（纯 Telegram）email 为 null；有 TG 账户的带 telegramUsername（TG 机器人第 1 批） */
 interface SessionView {
-  userId: string;
+  customerCode: string;
   email: string | null;
   telegramUsername?: string | null;
   fromTelegram?: boolean;
 }
 
 const toSession = (v: SessionView): Session => ({
-  userId: v.userId,
+  customerCode: v.customerCode,
   email: v.email ?? null,
   ...(v.telegramUsername ? { telegramUsername: v.telegramUsername } : {}),
   ...(v.fromTelegram ? { fromTelegram: true } : {}),

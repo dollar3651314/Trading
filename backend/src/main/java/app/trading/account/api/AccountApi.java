@@ -35,6 +35,15 @@ public interface AccountApi {
   /** 当前 KYC 状态。只在提现前要求 APPROVED（需求 4.1-6）。 */
   KycStatus kycStatus(long userId);
 
+  /**
+   * 对外客户号（V45，8 位随机、不连续）：<b>客户看得到的地方一律用它，不用顺序的内部 ID</b>（C128；11/30 Amos 生产反馈"暴露平台用户数"）。
+   * 还没有时当场补一个。
+   */
+  String customerCode(long userId);
+
+  /** 按客户输入的对外客户号找内部 ID（不分大小写、忽略空格横线和 #；格式不对、没有这个客户号、纯数字的内部 ID 都为空） */
+  Optional<Long> userIdByCustomerCode(String code);
+
   /** 审核通过：只能审核"审核中"的申请；通过后个人资料锁定，并通知客户。 */
   void approveKyc(long applicationId, long reviewerId);
 

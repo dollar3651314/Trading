@@ -94,9 +94,9 @@ afterEach(() => {
 
 describe('HTTP：同源、Cookie、错误转换', () => {
   it('登录：POST JSON，同源带 Cookie，返回会话（不含令牌）', async () => {
-    stubFetch({ body: { userId: '7', email: 'a@b.com' } });
+    stubFetch({ body: { customerCode: 'K7M2Q9XA', email: 'a@b.com' } });
     const s = await auth.login('a@b.com', 'password1');
-    expect(s).toEqual({ userId: '7', email: 'a@b.com' });
+    expect(s).toEqual({ customerCode: 'K7M2Q9XA', email: 'a@b.com' });
     expect(calls[0]).toMatchObject({ url: '/api/auth/login', method: 'POST', credentials: 'same-origin', body: { email: 'a@b.com', password: 'password1' } });
   });
 
@@ -115,8 +115,8 @@ describe('HTTP：同源、Cookie、错误转换', () => {
   });
 
   it('会话：纯 Telegram 客户邮箱为 null、带 TG 用户名（TG 机器人第 1 批）', async () => {
-    stubFetch({ body: { userId: '8', email: null, telegramUsername: 'amos_tg' } });
-    expect(await auth.login('a@b.com', 'password1')).toEqual({ userId: '8', email: null, telegramUsername: 'amos_tg' });
+    stubFetch({ body: { customerCode: 'H8N3R5TW', email: null, telegramUsername: 'amos_tg' } });
+    expect(await auth.login('a@b.com', 'password1')).toEqual({ customerCode: 'H8N3R5TW', email: null, telegramUsername: 'amos_tg' });
   });
 
   it('验证码用途换成后端的枚举；返回 204 时按 60 秒倒计时', async () => {
@@ -178,7 +178,7 @@ describe('HTTP：同源、Cookie、错误转换', () => {
     stubFetch(
       { body: [{ id: '1', symbol: 'XAUUSD', side: 'buy', takeProfit: null, stopLoss: '4000.00' }] },
       { body: { status: 'rejected', docType: 'idCard', docNumber: '****1234', submittedAt: '2026-10-15T08:00:00', reviewedAt: null, rejectReason: '照片模糊' } },
-      { body: { userId: '7', email: 'a@b.com', firstName: 'A', middleName: null, lastName: 'B', birthDate: '1990-01-01', nationality: 'CN', registeredAt: '2026-10-01T00:00:00', locked: false } },
+      { body: { customerCode: 'K7M2Q9XA', email: 'a@b.com', firstName: 'A', middleName: null, lastName: 'B', birthDate: '1990-01-01', nationality: 'CN', registeredAt: '2026-10-01T00:00:00', locked: false } },
     );
     const [p] = await trading.listPositions();
     expect('takeProfit' in p).toBe(false);

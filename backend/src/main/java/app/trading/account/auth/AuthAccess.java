@@ -11,9 +11,19 @@ import org.springframework.stereotype.Component;
 public class AuthAccess {
 
   private final AuthService auth;
+  private final CustomerCodes codes;
 
-  AuthAccess(AuthService auth) {
+  AuthAccess(AuthService auth, CustomerCodes codes) {
     this.auth = auth;
+    this.codes = codes;
+  }
+
+  public String customerCode(long userId) {
+    return codes.of(userId);
+  }
+
+  public Optional<Long> userIdByCustomerCode(String code) {
+    return codes.userIdOf(code);
   }
 
   public void freeze(long userId) {

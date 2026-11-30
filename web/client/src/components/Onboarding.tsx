@@ -26,7 +26,8 @@ export function Onboarding() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { session } = useAuth();
-  const userId = session?.userId;
+  // 新手引导"看过"记在本机，按对外客户号区分客户（#61 审查起接口不再返回内部 ID；老客户会再看到一次引导）
+  const userId = session?.customerCode;
   const { forcedOpen, finish } = useOnboarding(userId);
   const kyc = useAsync(() => getKyc(currentLang()), `kyc|${i18n.language}`);
   const [closed, setClosed] = useState(false);

@@ -71,6 +71,7 @@ class WhitelistService {
     if (tg) tgGate.verifyPin(userId, pin);
     LocalDateTime now = LocalDateTime.now(clock.withZone(ZoneOffset.UTC));
     WhitelistRow r = new WhitelistRow();
+    r.publicCode = app.trading.common.id.PublicCodes.whitelist();
     r.userId = userId;
     r.network = chain.name();
     r.address = a;

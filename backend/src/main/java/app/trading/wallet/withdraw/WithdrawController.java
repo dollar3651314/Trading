@@ -85,8 +85,23 @@ class WithdrawController {
 
   @UserWriteLimited
   @DeleteMapping("/api/wallet/whitelist/{id}")
-  void removeWhitelist(@PathVariable long id) {
-    whitelist.remove(CurrentUser.id(), id);
+  void removeWhitelist(@PathVariable String id) {
+    long uid = CurrentUser.id();
+    Long internal = whitelistId(uid, id);
+    whitelist.remove(uid, internal == null ? -1 : internal);
+  }
+
+  /** V46：客户传白名单的公开编号 W-xxxx；在接口边界换成内部 ID（不是自己的、格式不对、纯数字内部 ID 都查不到） */
+  private Long whitelistId(long uid, String code) {
+    String c = app.trading.common.id.PublicCodes.normalize(code, 'W');
+    return c == null ? null : mapper.whitelistIdByCode(uid, c);
+  }
+
+  /** 提交提现用：没选地址时为空（提示选择地址），选了但查不到时给一个不存在的 ID（提示只能提到白名单地址） */
+  private String whitelistInternal(long uid, String code) {
+    if (code == null || code.isBlank()) return null;
+    Long id = whitelistId(uid, code);
+    return String.valueOf(id == null ? -1 : id);
   }
 
   /** 提现页需要的参数：KYC 状态、可提金额、今天已用、限额、手续费等 */
@@ -128,7 +143,8 @@ class WithdrawController {
   @UserWriteLimited
   @PostMapping("/api/wallet/withdrawals")
   WithdrawalView submit(@RequestBody SubmitWithdraw req) {
-    return views(List.of(withdraws.submit(CurrentUser.id(), req.whitelistId(), req.amount(), req.pin(), CurrentUser.botSession() ? "BOT" : "WEB"))).getFirst();
+    long uid = CurrentUser.id();
+    return views(List.of(withdraws.submit(uid, whitelistInternal(uid, req.whitelistId()), req.amount(), req.pin(), CurrentUser.botSession() ? "BOT" : "WEB"))).getFirst();
   }
 
   @GetMapping("/api/wallet/withdrawals")
@@ -148,7 +164,7 @@ class WithdrawController {
   }
 
   static WhitelistView view(WhitelistRow r) {
-    return new WhitelistView(String.valueOf(r.id), r.network, r.address, r.label, iso(r.createdAt), iso(r.activeAt));
+    return new WhitelistView(r.publicCode, r.network, r.address, r.label, iso(r.createdAt), iso(r.activeAt));
   }
 
   /** 一批提现连同付款编号、付款状态、每一步的时间一起查出来（每页两次查询） */

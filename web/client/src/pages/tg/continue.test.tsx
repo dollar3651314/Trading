@@ -73,7 +73,7 @@ describe('回到机器人继续', () => {
   });
 
   it('有会话时直接进入，不提示', async () => {
-    localStorage.setItem('fx.session', JSON.stringify({ token: 't', userId: '1', email: null, fromTelegram: true }));
+    localStorage.setItem('fx.session', JSON.stringify({ token: 't', customerCode: 'K7M2Q9XA', email: null, fromTelegram: true }));
     renderPage(routes(), '/trade?from=tg');
     expect(await screen.findByText('交易页')).toBeInTheDocument();
   });
@@ -81,7 +81,7 @@ describe('回到机器人继续', () => {
   it('一次性链接过期了，但浏览器里本来就有会话：直接进去，不让客户感知重新登录', async () => {
     window.history.replaceState(null, '', '/tg-link#t=' + 'a'.repeat(43));
     tgLink.mockResolvedValue({ reason: 'expired' });
-    restoreSession.mockResolvedValue({ userId: '1', email: null, fromTelegram: true });
+    restoreSession.mockResolvedValue({ customerCode: 'K7M2Q9XA', email: null, fromTelegram: true });
     renderPage(routes(), '/tg-link');
     expect(await screen.findByText('首页')).toBeInTheDocument();
   });
@@ -98,7 +98,7 @@ describe('回到机器人继续', () => {
   it('#51 审查：旧菜单的「持仓」令牌过期、浏览器里有会话：进持仓页，不是首页', async () => {
     window.history.replaceState(null, '', '/tg-link?p=positions#t=' + 'c'.repeat(43));
     tgLink.mockResolvedValue({ reason: 'expired' });
-    restoreSession.mockResolvedValue({ userId: '1', email: null, fromTelegram: true });
+    restoreSession.mockResolvedValue({ customerCode: 'K7M2Q9XA', email: null, fromTelegram: true });
     renderPage(routes(), '/tg-link?p=positions');
     expect(await screen.findByText('持仓页')).toBeInTheDocument();
     expect(window.location.hash).toBe('');

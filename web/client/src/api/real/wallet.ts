@@ -61,13 +61,13 @@ export async function resetPin(code: string, pin: PinInput, confirm: PinInput): 
 /** 自己账户的找回申请（自己是被找回的账户） */
 export const listMyRecoveries = (): Promise<MyRecovery[]> => get<MyRecovery[]>('/api/me/recoveries');
 /** 点了"不是我"以后输提现密码：输对不冻结；输错冻结提现 */
-export async function objectRecovery(id: number, pin: PinInput): Promise<void> {
+export async function objectRecovery(id: string, pin: PinInput): Promise<void> {
   await post<void>(`/api/me/recoveries/${encodeURIComponent(String(id))}/object`, { pin });
 }
 /** 撤销：正常路径直接撤销，争议路径转审核员决定；返回说明文字 */
-export const revokeRecovery = (id: number): Promise<{ message: string }> => post<{ message: string }>(`/api/me/recoveries/${encodeURIComponent(String(id))}/revoke`);
+export const revokeRecovery = (id: string): Promise<{ message: string }> => post<{ message: string }>(`/api/me/recoveries/${encodeURIComponent(String(id))}/revoke`);
 /** 没邮箱忘记提现密码：申请人工重设 */
-export const requestPinReset = (): Promise<{ id: number }> => post<{ id: number }>('/api/me/withdraw-pin/forgot/manual');
+export const requestPinReset = (): Promise<{ id: string }> => post<{ id: string }>('/api/me/withdraw-pin/forgot/manual');
 
 // ---------- 第 4 批 4c：申请冻结提现（不用登录，wallet/freeze/WebFreezeController.java）、自己的冻结和自助解冻 ----------
 export const getFreezeCaptcha = (fp?: string): Promise<FreezeCaptcha> => post<FreezeCaptcha>(`/api/public/withdraw-freeze/captcha${fp ? `?fp=${encodeURIComponent(fp)}` : ''}`);

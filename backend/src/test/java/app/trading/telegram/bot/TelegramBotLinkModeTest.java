@@ -82,6 +82,7 @@ class TelegramBotLinkModeTest {
   }
 
   @Autowired TelegramAccountApi accounts;
+  @Autowired app.trading.account.api.AccountApi account;
   @Autowired SystemConfig config;
   @Autowired MockMvc mvc;
   @Autowired JdbcTemplate jdbc;
@@ -162,7 +163,8 @@ class TelegramBotLinkModeTest {
     FakeTelegram.Call m = sent(id, 1).getFirst();
     List<String> menu = layout(m.body());
     assertFreshMenu(menu, UpdateHandler.TEXT_ENTER);
-    assertThat(m.body().path("text").asString("")).contains("点下面任一个按钮").contains("60 秒").contains("7 天").doesNotContain("上面");
+    // 11/30 Amos 生产反馈：不再解释 60 秒、只能用一次、7 天；客户号是对外的 8 位客户号（C128）
+    assertThat(m.body().path("text").asString("")).isEqualTo("客户号 " + account.customerCode(a.userId()) + "。").doesNotContain("60 秒").doesNotContain("7 天").doesNotContain(String.valueOf(a.userId()));
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_tg_link_token WHERE user_id = ?", Integer.class, a.userId())).as("一页一个令牌").isEqualTo(5);
     assertThat(jdbc.queryForObject("SELECT COUNT(DISTINCT group_id) FROM account_tg_link_token WHERE user_id = ? AND group_id IS NOT NULL", Integer.class, a.userId()))
         .as("同一组").isEqualTo(1);
@@ -179,7 +181,7 @@ class TelegramBotLinkModeTest {
     tg.push(tg.text(id, null, "/start open"));
     FakeTelegram.Call m = sent(id, 1).getFirst();
     List<String> menu = layout(m.body());
-    assertThat(m.body().path("text").asString("")).startsWith("客户号 #" + a.userId()).contains("60 秒").contains("7 天");
+    assertThat(m.body().path("text").asString("")).isEqualTo("客户号 " + account.customerCode(a.userId()) + "。");
     assertFreshMenu(menu, UpdateHandler.TEXT_ENTER);
     String trade = token(menu);
     String markets = token(menu, "行情");
@@ -187,7 +189,7 @@ class TelegramBotLinkModeTest {
     assertThat(r.getContentAsString()).as("点「行情」落在行情页").isEqualTo("{\"next\":\"/markets\"}");
     assertThat(r.getHeader("Set-Cookie")).contains("Max-Age=604800");
     assertThat(mvc.perform(get("/api/me/session").cookie(r.getCookie("fx_session"))).andReturn().getResponse().getContentAsString())
-        .contains("\"userId\":\"" + a.userId() + "\"").contains("\"fromTelegram\":true");
+        .contains("\"customerCode\":\"" + account.customerCode(a.userId()) + "\"").contains("\"fromTelegram\":true");
     assertThat(redeem(markets).getContentAsString()).as("只能用一次").contains("TG_LOGIN_EXPIRED");
     assertThat(redeem(trade).getContentAsString()).as("同一套菜单的其余令牌一起作废").contains("TG_LOGIN_EXPIRED");
     assertThat(redeem(token(menu, "提现")).getContentAsString()).contains("TG_LOGIN_EXPIRED");
@@ -226,7 +228,7 @@ class TelegramBotLinkModeTest {
     MockHttpServletResponse r = redeem(token(menu, "进入持仓 ›"));
     assertThat(r.getContentAsString()).isEqualTo("{\"next\":\"/positions\"}");
     assertThat(mvc.perform(get("/api/me/session").cookie(r.getCookie("fx_session"))).andReturn().getResponse().getContentAsString())
-        .contains("\"userId\":\"" + a.userId() + "\"");
+        .contains("\"customerCode\":\"" + account.customerCode(a.userId()) + "\"");
 
     // 就算客户点的不是第一个，菜单里别的按钮（例如「行情」）也一样能登录——不会再回到「回到机器人继续」
     tg.push(tg.text(id, null, "/start open_positions"));
@@ -312,7 +314,7 @@ class TelegramBotLinkModeTest {
         .content("{\"token\":\"" + token(layout(sent(other, 1).getFirst().body())) + "\"}")).andReturn().getResponse();
     assertThat(rb.getCookie("fx_session").getValue()).isNotEqualTo(c.getValue());
     assertThat(mvc.perform(get("/api/me/session").cookie(rb.getCookie("fx_session"))).andReturn().getResponse().getContentAsString())
-        .contains("\"userId\":\"" + b.userId() + "\"");
+        .contains("\"customerCode\":\"" + account.customerCode(b.userId()) + "\"");
   }
 
   @Test
@@ -336,7 +338,7 @@ class TelegramBotLinkModeTest {
     FakeTelegram.Call menu = null;
     end = System.nanoTime() + Duration.ofSeconds(15).toNanos();
     while (menu == null && System.nanoTime() < end) {
-      for (FakeTelegram.Call c : sent(id, 0).subList(n, sent(id, 0).size())) if (c.body().path("text").asString("").startsWith("客户号 #")) menu = c;
+      for (FakeTelegram.Call c : sent(id, 0).subList(n, sent(id, 0).size())) if (c.body().path("text").asString("").startsWith("客户号 ")) menu = c;
       Thread.sleep(20);
     }
     assertThat(menu).as("授权后的新菜单").isNotNull();
@@ -356,12 +358,12 @@ class TelegramBotLinkModeTest {
     // owner 的旧消息被转发到 clicker 那边，clicker 点了以前的回调按钮「持仓」（回调里 from 是 clicker、聊天是 owner）
     tg.push(tg.callback(clicker, null, owner, "private", "open:/positions"));
     FakeTelegram.Call reply = sent(clicker, 1).getFirst();
-    assertThat(reply.body().path("text").asString("")).startsWith("客户号 #" + c.userId());
+    assertThat(reply.body().path("text").asString("")).isEqualTo("客户号 " + account.customerCode(c.userId()) + "。");
     List<String> menu = layout(reply.body());
     assertFreshMenu(menu, "进入持仓 ›");
     String t = token(menu, "进入持仓 ›");
     assertThat(mvc.perform(get("/api/me/session").cookie(redeem(t).getCookie("fx_session"))).andReturn().getResponse().getContentAsString())
-        .as("令牌是点的人自己的").contains("\"userId\":\"" + c.userId() + "\"");
+        .as("令牌是点的人自己的").contains("\"customerCode\":\"" + account.customerCode(c.userId()) + "\"");
     Thread.sleep(300);
     assertThat(tg.calls().stream().filter(x -> x.body().path("chat_id").asString("").equals(String.valueOf(owner)))).as("不给原主发、不改原主的消息").isEmpty();
 

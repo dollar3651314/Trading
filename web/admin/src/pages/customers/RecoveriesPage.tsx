@@ -301,7 +301,16 @@ export function RecoveriesPage() {
           emptyText={t('recoveries.empty')}
           onRow={(r) => ({ onClick: () => setSelected(r.id), className: 'clickable-row' })}
           columns={[
-            { title: t('recoveries.no', { id: '' }), dataIndex: 'id', render: (v: string) => <Num>{v}</Num> },
+            {
+              title: t('recoveries.no', { id: '' }),
+              dataIndex: 'id',
+              render: (v: string, r: Recovery) => (
+                <span>
+                  <Num>{v}</Num>
+                  {r.publicCode ? <small className="mono" style={{ display: 'block' }}>{r.publicCode}</small> : null}
+                </span>
+              ),
+            },
             { title: t('recoveries.kindCol'), dataIndex: 'kind', render: (v: Recovery['kind']) => t(`recoveries.kind.${v}`) },
             { title: t('recoveries.customer'), key: 'c', render: (_, r) => `${r.customerName ?? '—'} #${r.customerId}` },
             {

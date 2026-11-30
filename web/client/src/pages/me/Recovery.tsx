@@ -109,7 +109,7 @@ function Item({ r, focus, onChanged }: { r: MyRecovery; focus: boolean; onChange
 export default function Recovery() {
   const { t } = useTranslation();
   const [params] = useSearchParams();
-  const focus = Number(params.get('id')) || null;
+  const focus = params.get('id')?.trim().toUpperCase() || null;
   const s = useAsync(listMyRecoveries, 'my-recoveries');
   return (
     <div className="page page-narrow">

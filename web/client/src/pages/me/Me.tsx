@@ -56,7 +56,7 @@ export default function Me() {
               <b>{displayName(profile.data, i18n.language)}</b>
               <span className="break">{profile.data.email ?? t('profile.noEmail')}</span>
               <small>
-                UID <span className="num">{profile.data.userId}</span>
+                {t('me.customerCode')} <span className="num" data-testid="me-customer-code">{profile.data.customerCode}</span>
               </small>
             </div>
             {kyc.data && <span className={`kyc-tag k-${kyc.data.status}`}>{t(`kyc.status.${kyc.data.status}`)}</span>}

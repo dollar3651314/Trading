@@ -46,7 +46,7 @@ class NotificationController {
   }
 
   @PostMapping("/api/notifications/{id}/read")
-  void read(@PathVariable long id) {
+  void read(@PathVariable String id) {
     service.markRead(CurrentUser.id(), id);
   }
 

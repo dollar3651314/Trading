@@ -30,7 +30,8 @@ export type TgLoginReason = 'refused' | 'invalid' | 'expired' | 'used' | 'no_acc
 export interface Session {
   /** 只有原型（mock 模式）有；真实环境的令牌在 HttpOnly Cookie 里，前端拿不到 */
   token?: string;
-  userId: string;
+  /** 对外客户号（#61 审查：接口不再返回内部用户 ID，C128）；前端只拿它当客户的标识（例如新手引导记在本机的键） */
+  customerCode: string;
   /** 机器人开户的客户（纯 Telegram，TG 机器人第 1 批）没有邮箱 */
   email: string | null;
   /** 有 TG 账户的客户的 Telegram 用户名（可能为空） */
@@ -53,7 +54,8 @@ export interface RegisterRequest {
 }
 
 export interface Profile {
-  userId: string;
+  /** 对外客户号（8 位随机；11/30 起页面上显示它，不显示内部 userId，C128） */
+  customerCode: string;
   /** 纯 Telegram 客户没有邮箱；姓名、生日、国籍在第一次保存前也是空的（接口返回 null，这里换成空字符串） */
   email: string | null;
   firstName: string;
@@ -447,7 +449,8 @@ export type ServerEvent =
 
 /** 第 4 批 4b：自己账户的找回申请（GET /api/me/recoveries）。kind：rebind 人工换绑 / pin_reset 没邮箱人工重设提现密码 */
 export interface MyRecovery {
-  id: number;
+  /** 公开编号 R-xxxx（V46 起不给内部 ID，C128） */
+  id: string;
   kind: 'rebind' | 'pin_reset';
   status: 'objection' | 'proof' | 'approved' | 'executed' | 'rejected' | 'cancelled';
   /** 点过"不是我"（争议路径） */

@@ -95,6 +95,8 @@ interface OrderMapper {
   /** 后台：余额流水（trading_ledger） */
   class LedgerRow {
     long id;
+    /** 公开编号 L-xxxx（V46）：客户接口只给它 */
+    String publicCode;
     String entryType;
     java.math.BigDecimal amount;
     java.math.BigDecimal valueAfter;

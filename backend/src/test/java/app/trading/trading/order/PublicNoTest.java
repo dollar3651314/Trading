@@ -20,6 +20,8 @@ import tools.jackson.databind.ObjectMapper;
  */
 class PublicNoTest extends TradingTestSupport {
 
+  @org.springframework.beans.factory.annotation.Autowired app.trading.account.api.AccountApi accounts;
+
   static final long JS_MAX_SAFE = (1L << 53) - 1;
   final ObjectMapper json = new ObjectMapper();
 
@@ -34,7 +36,8 @@ class PublicNoTest extends TradingTestSupport {
   }
 
   long uid(Cookie c) throws Exception {
-    return getJson("/api/me/session", c).get("userId").asLong();
+    // #61 审查起会话信息只带对外客户号：按客户号换回内部 ID（测试用）
+    return accounts.userIdByCustomerCode(getJson("/api/me/session", c).get("customerCode").asString()).orElseThrow();
   }
 
   @Test

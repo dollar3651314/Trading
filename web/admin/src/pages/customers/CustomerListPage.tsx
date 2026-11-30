@@ -74,6 +74,7 @@ export function CustomerListPage() {
               <div className="user-cell">
                 <b title={r.name}>{r.name}</b>
                 <small>{contact(r.email, r.telegramUsername)}</small>
+                {r.customerCode ? <small className="mono">{t('customers.customerCode')} {r.customerCode}</small> : null}
               </div>
             ),
           },

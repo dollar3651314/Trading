@@ -55,13 +55,14 @@ describe('申请冻结提现（网页，不用登录）', () => {
     fireEvent.click(within(form).getByRole('button', { name: '申请冻结提现' }));
     expect(within(form).getAllByText('必填').length).toBeGreaterThan(0);
     expect(requestWithdrawFreeze).not.toHaveBeenCalled();
-    fireEvent.change(within(form).getByLabelText('客户号'), { target: { value: '100482' } });
+    // 11/30：对外客户号（8 位字母和数字），输入时自动转大写、去掉空格横线等
+    fireEvent.change(within(form).getByLabelText('客户号'), { target: { value: 'k7m2-q9xa' } });
     fireEvent.change(within(form).getByLabelText('身份认证时的姓名'), { target: { value: '李雷' } });
     fireEvent.change(within(form).getByLabelText('证件号后 4 位'), { target: { value: '4321' } });
     fireEvent.change(within(form).getByLabelText('验证码'), { target: { value: 'ac34' } });
     fireEvent.click(within(form).getByRole('button', { name: '申请冻结提现' }));
     expect(await screen.findByTestId('freeze-done')).toHaveTextContent('已受理；信息正确的话会冻结提现');
-    expect(requestWithdrawFreeze).toHaveBeenCalledWith(expect.objectContaining({ customerNo: '100482', name: '李雷', docLast4: '4321', captchaId: 'cap-1', captcha: 'AC34' }));
+    expect(requestWithdrawFreeze).toHaveBeenCalledWith(expect.objectContaining({ customerNo: 'K7M2Q9XA', name: '李雷', docLast4: '4321', captchaId: 'cap-1', captcha: 'AC34' }));
     expect(requestWithdrawFreeze.mock.calls[0][0]).not.toHaveProperty('depositAmount');
   });
 
@@ -70,7 +71,7 @@ describe('申请冻结提现（网页，不用登录）', () => {
     renderForm();
     const form = await screen.findByTestId('freeze-form');
     fireEvent.click(within(form).getByRole('radio', { name: '没做身份认证' }));
-    fireEvent.change(within(form).getByLabelText('客户号'), { target: { value: '100482' } });
+    fireEvent.change(within(form).getByLabelText('客户号'), { target: { value: 'K7M2Q9XA' } });
     fireEvent.change(within(form).getByLabelText('最近一笔充值的金额'), { target: { value: '123.45' } });
     fireEvent.change(within(form).getByLabelText('最近一笔充值的日期'), { target: { value: '2026-10-01' } });
     fireEvent.change(within(form).getByLabelText('验证码'), { target: { value: 'AC34' } });

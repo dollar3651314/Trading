@@ -65,11 +65,14 @@ public class UpdateHandler {
       + "要解除：在网页输对提现密码，24 小时后自动解冻（期间 Telegram 和邮箱各通知一次）；这 24 小时里如果有人在网页申请冻结，就转人工。确定冻结吗？";
   static final String TEXT_FREEZE_DONE = "已冻结提现（交易照常）。要解除请点主菜单里的「解除自己设的提现冻结」，在网页输提现密码。";
 
+  /** 找回申请的按钮对不上（编号不对、不是自己的、已经结束）：V46 之后旧按钮也走到这里 */
+  static final String TEXT_RECOVERY_BUTTON_STALE = "这个按钮已更新，请到网页「找回申请」处理";
+
   /** 第 4 批 4b：没绑账户的新 TG 点「找回原账户」 */
   static final String CB_RECOVER = "recover";
-  static final String TEXT_RECOVER_ASK = "找回原账户（人工换绑）：请发一条消息，写原账户的客户号、KYC 时的姓名和证件号后 4 位，用空格隔开，例如：\n100482 张三 1234\n\n"
+  static final String TEXT_RECOVER_ASK = "找回原账户（人工换绑）：请发一条消息，写原账户的客户号（8 位字母和数字）、KYC 时的姓名和证件号后 4 位，用空格隔开，例如：\nK7M2Q9XA 张三 1234\n\n"
       + "只有原账户做过身份认证才能找回。原账户持有人会收到通知，48 小时内没人反对后，审核员会通过这个 Telegram 联系你做视频核对。客服不会私信向你要密码或验证码。";
-  static final String TEXT_RECOVER_FORMAT = "格式不对。请发：客户号 姓名 证件号后4位（用空格隔开），例如：100482 张三 1234。";
+  static final String TEXT_RECOVER_FORMAT = "格式不对。请发：客户号（8 位字母和数字） 姓名 证件号后4位（用空格隔开），例如：K7M2Q9XA 张三 1234。";
   static final String TEXT_RECOVER_FREQUENT = "申请太频繁，请明天再试。";
   /** 信息对不对都回这一句（防止拿来猜客户号、姓名、证件号） */
   static final String TEXT_RECOVER_APPLIED = "已收到你的找回申请。信息核对无误的话，我们会通知原账户持有人；48 小时内没人反对，审核员会通过这个 Telegram 联系你做本人和资金来源核对。"
@@ -79,7 +82,8 @@ public class UpdateHandler {
   static final String TEXT_RECOVER_PAUSED = "找回申请暂停受理中（审核员暂时不在）。如果担心账户被别人用，请先在网页「申请冻结提现」止损，之后再来申请找回。";
   /** 等申请人发信息的时间 */
   static final Duration RECOVER_WAIT = Duration.ofMinutes(10);
-  private static final java.util.regex.Pattern RECOVER_INPUT = java.util.regex.Pattern.compile("^\\s*#?(\\d{1,19})\\s+(.+?)\\s+([0-9A-Za-z]{4})\\s*$");
+  /** 找回申请："客户号 姓名 证件号后4位"；客户号是对外的 8 位客户号（11/30 起，纯数字的内部 ID 不认，C128） */
+  private static final java.util.regex.Pattern RECOVER_INPUT = java.util.regex.Pattern.compile("^\\s*#?([0-9A-Za-z]{8})\\s+(.+?)\\s+([0-9A-Za-z]{4})\\s*$");
 
   /** "刚在浏览器里登录"提醒里的「不是我，退出所有网页会话」 */
   static final String CB_LOGOUT_ALL = app.trading.notification.api.TelegramSender.ACTION_LOGOUT_ALL;
@@ -292,13 +296,8 @@ public class UpdateHandler {
       return;
     }
     awaitingRecover.remove(chat);
-    long customerNo;
-    try {
-      customerNo = Long.parseLong(m.group(1));
-    } catch (NumberFormatException e) {
-      send(chat, TEXT_RECOVER_FORMAT, null);
-      return;
-    }
+    // 没有这个客户号也照常走一遍（记次数、回同一句），不让人拿来试客户号是否存在
+    long customerNo = account.userIdByCustomerCode(m.group(1)).orElse(-1L);
     app.trading.account.api.RecoveryApi.ApplyResult r;
     try {
       r = recovery.applyRebind(from.getId(), from.getUserName(), customerNo, m.group(2), m.group(3));
@@ -318,24 +317,39 @@ public class UpdateHandler {
   /** 原 TG 点了找回申请通知里的按钮 */
   private void recoveryAction(long chat, TgAccount a, String data) {
     int i = data.indexOf(':');
-    long id;
-    try {
-      id = Long.parseLong(data.substring(i + 1));
-    } catch (NumberFormatException e) {
+    // V46：按钮数据里是公开编号 R-xxxx（不露内部 ID），只认这个客户自己的申请
+    String code = data.substring(i + 1);
+    String p = data.substring(0, i + 1);
+    var found = recovery.idByPublicCode(a.userId(), code);
+    // 过渡兼容（#62 审查）：V46 之前发出的旧按钮带纯数字内部 ID——只认点的人自己的、还在进行中的申请；
+    // 认出来照常处理，再补发一个带公开编号的新按钮。2026-12-31 之后删掉这一段（连同 RecoveryApi.legacyOpenId）
+    boolean legacy = false;
+    if (found.isEmpty() && code.matches("\\d{1,19}")) {
+      found = recovery.legacyOpenId(a.userId(), Long.parseLong(code));
+      legacy = found.isPresent();
+      if (legacy) code = recovery.publicCode(found.get());
+    }
+    if (found.isEmpty()) {
+      send(chat, TEXT_RECOVERY_BUTTON_STALE, null);
       return;
     }
-    String p = data.substring(0, i + 1);
+    long id = found.get();
     try {
       if (p.equals(app.trading.notification.api.TelegramSender.ACTION_RECOVERY_OBJECT)) {
         String reply = recovery.object(a.userId(), id);
         List<InlineKeyboardRow> rows = new ArrayList<>();
-        if (props.hasWebUrl()) rows.add(row(login("输提现密码（输对不冻结）", "/me/recovery?id=" + id)));
-        rows.add(row(cb("不输，直接冻结提现", app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE + id)));
+        if (props.hasWebUrl()) rows.add(row(login("输提现密码（输对不冻结）", "/me/recovery?id=" + code)));
+        rows.add(row(cb("不输，直接冻结提现", app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE + code)));
         send(chat, reply, reply.startsWith("已记下") ? keyboard(rows) : null);
       } else if (p.equals(app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE)) {
         send(chat, recovery.freezeNow(a.userId(), id), null);
       } else {
         send(chat, recovery.revokeByOwner(a.userId(), id), null);
+      }
+      // 旧按钮：补发带公开编号的同一个按钮（以后点新的）；「不是我」的回复里已经带了新编号的后续按钮，不用再补
+      if (legacy && !p.equals(app.trading.notification.api.TelegramSender.ACTION_RECOVERY_OBJECT) && recovery.legacyOpenId(a.userId(), id).isPresent()) {
+        String label = p.equals(app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE) ? "不输，直接冻结提现" : "撤销";
+        send(chat, "这份申请的编号已更新为 " + code + "，以后请用下面的新按钮。", keyboard(List.of(row(cb(label, p + code)))));
       }
     } catch (RuntimeException e) {
       log.warn("找回申请按钮处理出错 user={} id={}：{}", a.userId(), id, e.toString());
@@ -360,7 +374,7 @@ public class UpdateHandler {
     edit(chat, messageId, "已授权开户。", null);
     // 刚开户还没有网页会话：欢迎卡片的「打开交易」带一次性链接
     InlineKeyboardMarkup kb = menuKeyboard(a.userId(), true, null);
-    send(chat, welcomeText(a) + (hasTokens(kb) ? freshHint() : ""), kb);
+    send(chat, welcomeText(a), kb);
   }
 
   private void togglePref(long chat, Integer messageId, TgAccount a, String code) {
@@ -461,11 +475,12 @@ public class UpdateHandler {
   // ---------- 文案和按钮 ----------
 
   private String welcomeText(TgAccount a) {
-    return "开户成功，客户号 #" + a.userId() + "。可以充值、交易了。" + noWebHint();
+    // 11/30 Amos 生产反馈：内部 ID 会暴露平台用户数——用对外客户号（C128）
+    return "开户成功，客户号 " + account.customerCode(a.userId()) + "。可以充值、交易了。" + noWebHint();
   }
 
   private String menuText(TgAccount a) {
-    return "客户号 #" + a.userId() + "。" + noWebHint();
+    return "客户号 " + account.customerCode(a.userId()) + "。" + noWebHint();
   }
 
   private String noWebHint() {
@@ -500,16 +515,8 @@ public class UpdateHandler {
   /** 主菜单；fresh 时（一次性链接模式）每个进网页的按钮都带自己的 60 秒一次性令牌，target 那一页放第一个「进入… ›」 */
   private void sendMenu(long chat, TgAccount a, boolean fresh, Page target) {
     InlineKeyboardMarkup kb = menuKeyboard(a.userId(), fresh, target);
-    send(chat, menuText(a) + (fresh && hasTokens(kb) ? freshHint() : ""), kb);
-  }
-
-  private boolean hasTokens(InlineKeyboardMarkup kb) {
-    return kb.getKeyboard().stream().flatMap(List::stream).anyMatch(b -> b.getUrl() != null && b.getUrl().startsWith(props.base() + "/tg-link") && b.getUrl().contains("#t="));
-  }
-
-  private String freshHint() {
-    return "\n\n点下面任一个按钮进入网页（60 秒内有效，只能用一次，用掉一个其余一起失效；别转发）。过期以后再点：这个浏览器 7 天内用过网页的直接进入那一页，"
-        + "没用过的网页会让你回到机器人拿新按钮。";
+    // 11/30 Amos 生产反馈：不再解释 60 秒、只能用一次、7 天这些（客户用不上），按钮本身说明了去哪
+    send(chat, menuText(a), kb);
   }
 
   /** 没有指定目标页时第一个按钮上的字 */

@@ -109,6 +109,8 @@ export interface CustomerSummary {
   /** 有 TG 账户的客户：TG 用户编号（字符串，超过 JS 安全整数也不丢精度）和用户名（可能为空）；没有 TG 账户时都为空 */
   telegramId?: string | null;
   telegramUsername?: string | null;
+  /** 对外客户号（8 位随机，客户在机器人和网页上看到的就是它；11/30 起客户看不到内部 id，C128）；后台两个都显示、都能搜 */
+  customerCode?: string | null;
   nationality: string;
   status: CustomerStatus;
   kycStatus: KycStatus;
@@ -1141,6 +1143,8 @@ export type RecoveryStatus = 'objection' | 'proof' | 'approved' | 'executed' | '
 
 export interface Recovery {
   id: string;
+  /** 客户看到的公开编号 R-xxxx（V46；客户报这个编号时用它找） */
+  publicCode?: string | null;
   kind: 'rebind' | 'pin_reset';
   customerId: number;
   customerName: string | null;

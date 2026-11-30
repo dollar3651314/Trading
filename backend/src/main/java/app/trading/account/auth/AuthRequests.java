@@ -51,5 +51,6 @@ final class AuthRequests {
    * @param fromTelegram 验收反馈 A：这次会话是从机器人进来的（login_url 一键登录 / 一次性链接，会话种类 BOT）。网页据此不显示"添加到主屏幕"引导
    *     （Telegram 内置浏览器里加不了，iOS 内置浏览器的 User-Agent 也靠不住）。登录、注册刚建的网页会话是 false
    */
-  record SessionView(String userId, String email, String telegramUsername, boolean fromTelegram) {}
+  /** customerCode：对外客户号（#61 审查：响应里不再带内部用户 ID，C128） */
+  record SessionView(String customerCode, String email, String telegramUsername, boolean fromTelegram) {}
 }
