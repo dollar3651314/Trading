@@ -25,8 +25,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class ProfileController {
 
-  /** customerCode：对外客户号（11/30，C128：页面上显示它，不显示内部 ID） */
-  record ProfileView(String userId, String customerCode, String email, String firstName, String middleName, String lastName, LocalDate birthDate, String nationality,
+  /** customerCode：对外客户号（11/30，C128：页面上显示它；#61 审查起响应里不再带内部 userId） */
+  record ProfileView(String customerCode, String email, String firstName, String middleName, String lastName, LocalDate birthDate, String nationality,
       String registeredAt, boolean locked) {}
 
   record ProfileUpdate(
@@ -51,7 +51,7 @@ class ProfileController {
     long id = CurrentUser.id();
     ProfileRow p = mapper.find(id);
     if (p == null) throw new BizException("USER_NOT_FOUND", "用户不存在");
-    return new ProfileView(String.valueOf(p.userId()), auth.customerCode(id), p.email(), p.firstName(), p.middleName(), p.lastName(), p.birthDate(), p.nationality(), utc(p.registeredAt()),
+    return new ProfileView(auth.customerCode(id), p.email(), p.firstName(), p.middleName(), p.lastName(), p.birthDate(), p.nationality(), utc(p.registeredAt()),
         kyc.status(id) == KycStatus.APPROVED);
   }
 

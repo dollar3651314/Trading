@@ -8,7 +8,7 @@ afterEach(() => localStorage.clear());
 
 describe('「我的」页的客户号', () => {
   it('显示 8 位对外客户号，页面上没有内部 userId', async () => {
-    localStorage.setItem('fx.session', JSON.stringify({ token: 't', userId: 'U10086', email: 'demo@example.com' }));
+    localStorage.setItem('fx.session', JSON.stringify({ token: 't', customerCode: 'K7M2Q9XA', email: 'demo@example.com' }));
     renderPage(
       <Routes>
         <Route path="/me" element={<Me />} />

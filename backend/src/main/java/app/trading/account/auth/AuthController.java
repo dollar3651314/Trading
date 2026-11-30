@@ -28,8 +28,10 @@ class AuthController {
   private final SessionService sessions;
   private final AuthProperties props;
   private final TelegramAccounts telegram;
+  private final CustomerCodes codes;
 
-  AuthController(AuthService auth, SessionService sessions, AuthProperties props, TelegramAccounts telegram) {
+  AuthController(AuthService auth, SessionService sessions, AuthProperties props, TelegramAccounts telegram, CustomerCodes codes) {
+    this.codes = codes;
     this.telegram = telegram;
     this.auth = auth;
     this.sessions = sessions;
@@ -85,7 +87,7 @@ class AuthController {
   }
 
   private SessionView view(UserRow u, boolean fromTelegram) {
-    return new SessionView(String.valueOf(u.id()), u.email(), telegram.byUserId(u.id()).map(t -> t.username()).orElse(null), fromTelegram);
+    return new SessionView(codes.of(u.id()), u.email(), telegram.byUserId(u.id()).map(t -> t.username()).orElse(null), fromTelegram);
   }
 
   private SessionView startSession(UserRow u, HttpServletRequest req, HttpServletResponse res) {

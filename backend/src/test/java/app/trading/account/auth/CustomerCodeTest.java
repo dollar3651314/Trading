@@ -71,6 +71,23 @@ class CustomerCodeTest {
     assertThat(admin.customers(String.valueOf(a), null, null, 0, 50).items()).extracting(CustomerAdminApi.Customer::id).contains(a);
   }
 
+  @Autowired javax.sql.DataSource dataSource;
+
+  @Test
+  void 迁移V45可以重跑_列和唯一键已在时跳过_不报错_不改已有客户号() {
+    long a = telegram.openAccount(8_300_000_000L + ThreadLocalRandom.current().nextLong(1_000_000_000L), null).userId();
+    String before = accounts.customerCode(a);
+    var script = new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(new ClassPathResource("db/migration/V45__customer_code.sql"));
+    script.execute(dataSource);
+    script.execute(dataSource);
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'account_user' AND INDEX_NAME = 'uk_account_user_customer_code'", Integer.class))
+        .isPositive();
+    assertThat(accounts.customerCode(a)).as("已有的客户号不变").isEqualTo(before);
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_user WHERE customer_code IS NULL", Integer.class)).as("没有客户号的都补上").isZero();
+    assertThat(jdbc.queryForObject("SELECT body_zh FROM notify_template WHERE code = 'TELEGRAM_LINK_CHANGED'", String.class))
+        .contains("客户号 {customerCode}").doesNotContain("{userId}");
+  }
+
   @Test
   void 迁移V45的补号语句_给没有客户号的老客户补上_格式对_互不相同() throws Exception {
     String sql = new ClassPathResource("db/migration/V45__customer_code.sql").getContentAsString(StandardCharsets.UTF_8);

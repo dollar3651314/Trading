@@ -39,7 +39,7 @@ export function sendEmailCode(email: string, purpose: EmailCodePurpose): Promise
 }
 
 function makeSession(email: string): Session {
-  return { token: nextId('tok_'), userId: db.profile.userId, email };
+  return { token: nextId('tok_'), customerCode: db.profile.customerCode, email };
 }
 
 export function login(email: string, password: string): Promise<Session> {

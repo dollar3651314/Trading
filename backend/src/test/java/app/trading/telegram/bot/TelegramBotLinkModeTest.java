@@ -189,7 +189,7 @@ class TelegramBotLinkModeTest {
     assertThat(r.getContentAsString()).as("点「行情」落在行情页").isEqualTo("{\"next\":\"/markets\"}");
     assertThat(r.getHeader("Set-Cookie")).contains("Max-Age=604800");
     assertThat(mvc.perform(get("/api/me/session").cookie(r.getCookie("fx_session"))).andReturn().getResponse().getContentAsString())
-        .contains("\"userId\":\"" + a.userId() + "\"").contains("\"fromTelegram\":true");
+        .contains("\"customerCode\":\"" + account.customerCode(a.userId()) + "\"").contains("\"fromTelegram\":true");
     assertThat(redeem(markets).getContentAsString()).as("只能用一次").contains("TG_LOGIN_EXPIRED");
     assertThat(redeem(trade).getContentAsString()).as("同一套菜单的其余令牌一起作废").contains("TG_LOGIN_EXPIRED");
     assertThat(redeem(token(menu, "提现")).getContentAsString()).contains("TG_LOGIN_EXPIRED");
@@ -228,7 +228,7 @@ class TelegramBotLinkModeTest {
     MockHttpServletResponse r = redeem(token(menu, "进入持仓 ›"));
     assertThat(r.getContentAsString()).isEqualTo("{\"next\":\"/positions\"}");
     assertThat(mvc.perform(get("/api/me/session").cookie(r.getCookie("fx_session"))).andReturn().getResponse().getContentAsString())
-        .contains("\"userId\":\"" + a.userId() + "\"");
+        .contains("\"customerCode\":\"" + account.customerCode(a.userId()) + "\"");
 
     // 就算客户点的不是第一个，菜单里别的按钮（例如「行情」）也一样能登录——不会再回到「回到机器人继续」
     tg.push(tg.text(id, null, "/start open_positions"));
@@ -314,7 +314,7 @@ class TelegramBotLinkModeTest {
         .content("{\"token\":\"" + token(layout(sent(other, 1).getFirst().body())) + "\"}")).andReturn().getResponse();
     assertThat(rb.getCookie("fx_session").getValue()).isNotEqualTo(c.getValue());
     assertThat(mvc.perform(get("/api/me/session").cookie(rb.getCookie("fx_session"))).andReturn().getResponse().getContentAsString())
-        .contains("\"userId\":\"" + b.userId() + "\"");
+        .contains("\"customerCode\":\"" + account.customerCode(b.userId()) + "\"");
   }
 
   @Test
@@ -363,7 +363,7 @@ class TelegramBotLinkModeTest {
     assertFreshMenu(menu, "进入持仓 ›");
     String t = token(menu, "进入持仓 ›");
     assertThat(mvc.perform(get("/api/me/session").cookie(redeem(t).getCookie("fx_session"))).andReturn().getResponse().getContentAsString())
-        .as("令牌是点的人自己的").contains("\"userId\":\"" + c.userId() + "\"");
+        .as("令牌是点的人自己的").contains("\"customerCode\":\"" + account.customerCode(c.userId()) + "\"");
     Thread.sleep(300);
     assertThat(tg.calls().stream().filter(x -> x.body().path("chat_id").asString("").equals(String.valueOf(owner)))).as("不给原主发、不改原主的消息").isEmpty();
 

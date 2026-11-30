@@ -1083,6 +1083,6 @@
       "recovery": "Recovery verification",
       "admin": "Support action (Telegram link changed)"
     },
-    "customerNoHint": "8 letters and digits, shown at the top of the bot's main menu"
+    "customerNoHint": "8 letters and digits: shown at the top of the bot's main menu, and on the web \"Me\" page (if your browser is still signed in). If you can't see either, contact support."
   }
 }
