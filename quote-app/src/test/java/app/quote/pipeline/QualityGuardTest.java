@@ -130,22 +130,45 @@ class QualityGuardTest {
     }
   }
 
+  /** 和 byClass 一样，另外 T0 + 1 小时到 T0 + 48 小时休市（模拟周末） */
+  static QualityGuard withWeekend() {
+    Instant close = T0.plus(Duration.ofHours(1));
+    Instant open = T0.plus(Duration.ofHours(48));
+    return new QualityGuard(BY_CLASS, sym -> switch (sym) {
+      case "EURUSD" -> "fx";
+      case "XAUUSD" -> "metal";
+      default -> null;
+    }, (sym, t) -> t.isBefore(close) || !t.isBefore(open));
+  }
+
   @Test
-  void 情况a_5分钟以上根本没有报价进来_休市后跳空自动重新起算并记一条_没超阈值的不记() {
-    QualityGuard g = byClass();
+  void 情况a_没有报价进来并且跨过了休市_周末跳空自动重新起算并记一条_没超阈值的不记() {
+    QualityGuard g = withWeekend();
     g.evaluate(q("EURUSD", "1.10000", "1.10002", T0), T0);
     Instant monday = T0.plus(Duration.ofHours(49));
-    assertThat(g.evaluate(q("EURUSD", "1.12000", "1.12002", monday), monday)).as("跳空 1.8%，中间没有任何报价").isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.evaluate(q("EURUSD", "1.12000", "1.12002", monday), monday)).as("跳空 1.8%，中间跨过了休市").isEqualTo(QuoteStatus.FRESH);
     assertThat(g.rebases(T0)).singleElement().satisfies(r -> {
       assertThat(r.symbol()).isEqualTo("EURUSD");
       assertThat(r.how()).isEqualTo("gap");
       assertThat(r.to()).isEqualByComparingTo("1.12001");
     });
     g.evaluate(q("XAUUSD", "4170.0", "4170.4", T0), T0);
-    Instant later = T0.plus(Duration.ofHours(1));
-    assertThat(g.evaluate(q("XAUUSD", "4175.0", "4175.4", later), later)).isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.evaluate(q("XAUUSD", "4175.0", "4175.4", monday), monday)).isEqualTo(QuoteStatus.FRESH);
     assertThat(g.rebases(T0)).as("没超阈值的不算重新起算").hasSize(1);
     assertThat(g.held()).isEmpty();
+  }
+
+  @Test
+  void 开市时段里断了6分钟没跨休市_回来跳了3个百分点_按情况b保持异常等确认() {
+    QualityGuard g = withWeekend();
+    g.evaluate(q("EURUSD", "1.10000", "1.10002", T0), T0);
+    Instant back = T0.plus(Duration.ofMinutes(6));
+    assertThat(g.evaluate(q("EURUSD", "1.13300", "1.13302", back), back)).isEqualTo(QuoteStatus.ABNORMAL);
+    assertThat(g.held()).containsOnlyKeys("EURUSD");
+    assertThat(g.held().get("EURUSD")).isEqualByComparingTo("1.13301");
+    assertThat(g.rebases(T0)).isEmpty();
+    Instant later = back.plusSeconds(1);
+    assertThat(g.evaluate(q("EURUSD", "1.13300", "1.13302", later), later)).as("一直这个价也不自动接受").isEqualTo(QuoteStatus.ABNORMAL);
   }
 
   @Test
@@ -188,7 +211,7 @@ class QualityGuardTest {
   }
 
   @Test
-  void 情况b_管理员确认后下一条报价当新基准_没在等确认的品种确认无效() {
+  void 情况b_管理员确认告警里的价格_下一条报价接近它才当新基准_没在等确认的品种确认无效() {
     QualityGuard g = byClass();
     g.evaluate(q("EURUSD", "1.10000", "1.10002", T0), T0);
     g.evaluate(q("XAUUSD", "4170.0", "4170.4", T0), T0);
@@ -197,16 +220,60 @@ class QualityGuardTest {
       t = T0.plusSeconds(i);
       g.evaluate(q("EURUSD", "1.20000", "1.20002", t), t);
     }
+    assertThat(g.held().get("EURUSD")).as("告警里显示的价格").isEqualByComparingTo("1.20001");
     assertThat(g.confirmRebase("XAUUSD", t, "server:ops")).as("XAUUSD 没在等确认").isFalse();
     assertThat(g.confirmRebase("EURUSD", t, "server:ops")).isTrue();
+    assertThat(g.rebases(T0)).as("确认了，但要等下一条报价").isEmpty();
+    Instant next = t.plusSeconds(1);
+    assertThat(g.evaluate(q("EURUSD", "1.20100", "1.20102", next), next)).as("和确认的价格差 0.08%").isEqualTo(QuoteStatus.FRESH);
     assertThat(g.held()).isEmpty();
     assertThat(g.rebases(T0)).singleElement().satisfies(r -> {
       assertThat(r.how()).isEqualTo("admin");
       assertThat(r.by()).isEqualTo("server:ops");
       assertThat(r.from()).isEqualByComparingTo("1.10001");
+      assertThat(r.to()).isEqualByComparingTo("1.20101");
     });
+    assertThat(g.confirmRebase("EURUSD", next, "server:ops")).as("已经正常了，不能再确认").isFalse();
+  }
+
+  @Test
+  void 情况b_管理员确认后下一条报价对不上确认的价格_继续等确认并记一条_再确认对得上才生效() {
+    QualityGuard g = byClass();
+    g.evaluate(q("EURUSD", "1.10000", "1.10002", T0), T0);
+    Instant t = T0;
+    for (int i = 1; i <= 301; i++) {
+      t = T0.plusSeconds(i);
+      g.evaluate(q("EURUSD", "1.20000", "1.20002", t), t);
+    }
+    assertThat(g.confirmRebase("EURUSD", t, "server:ops")).isTrue();
     Instant next = t.plusSeconds(1);
-    assertThat(g.evaluate(q("EURUSD", "1.20000", "1.20002", next), next)).isEqualTo(QuoteStatus.FRESH);
-    assertThat(g.confirmRebase("EURUSD", next, "server:ops")).as("确认过一次就不能再确认").isFalse();
+    assertThat(g.evaluate(q("EURUSD", "1.30000", "1.30002", next), next)).as("下一条跑到 1.30，和确认的 1.20 对不上").isEqualTo(QuoteStatus.ABNORMAL);
+    assertThat(g.held().get("EURUSD")).as("继续等确认，告警里显示新的价格").isEqualByComparingTo("1.30001");
+    assertThat(g.rebases(T0)).isEmpty();
+    assertThat(g.confirmMismatches(T0)).singleElement().satisfies(r -> {
+      assertThat(r.from()).isEqualByComparingTo("1.20001");
+      assertThat(r.to()).isEqualByComparingTo("1.30001");
+    });
+    assertThat(g.confirmRebase("EURUSD", next, "server:ops")).isTrue();
+    Instant again = next.plusSeconds(1);
+    assertThat(g.evaluate(q("EURUSD", "1.30000", "1.30002", again), again)).isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.rebases(T0)).singleElement().satisfies(r -> assertThat(r.to()).isEqualByComparingTo("1.30001"));
+  }
+
+  @Test
+  void 情况b_确认以后报价回到原来的价位_按正常接受_确认作废() {
+    QualityGuard g = byClass();
+    g.evaluate(q("EURUSD", "1.10000", "1.10002", T0), T0);
+    Instant t = T0;
+    for (int i = 1; i <= 301; i++) {
+      t = T0.plusSeconds(i);
+      g.evaluate(q("EURUSD", "1.20000", "1.20002", t), t);
+    }
+    g.confirmRebase("EURUSD", t, "server:ops");
+    Instant next = t.plusSeconds(1);
+    assertThat(g.evaluate(q("EURUSD", "1.10002", "1.10004", next), next)).isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.held()).isEmpty();
+    Instant later = next.plusSeconds(1);
+    assertThat(g.evaluate(q("EURUSD", "1.20000", "1.20002", later), later)).as("确认已经作废，1.20 又是异常").isEqualTo(QuoteStatus.ABNORMAL);
   }
 }

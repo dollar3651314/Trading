@@ -39,7 +39,7 @@
 #                                    恢复后**暂停把提现交给 TopUP**（备份之后已交的提现会变回"已审核待放款"，再交就重复付款），人工在 TopUP 后台核对后：
 #   sudo trading start-payout --confirm   恢复提现交给 TopUP
 #   sudo trading cancel-recovery <编号> "原因"   撤销一份找回申请（后台打不开时；TB-37）：写撤销请求和审计，应用 1 分钟内按后台撤销的规则处理
-#   sudo trading quote-rebase <品种> "原因"   某个品种的报价一直被质量守卫判成异常（告警 quote.guard-hold）、核对过新价位是真的以后，让报价服务用新价重新起算基准（写请求和审计、发告警邮件）
+#   sudo trading quote-rebase <品种> "原因"   某个品种的报价一直被质量守卫判成异常（告警 quote.guard-hold）、核对过告警里的价格是真的以后确认它（写请求和审计、发告警邮件）；下一条报价接近这个价格才重新起算基准
 #   sudo trading backup-key <age 公钥> | off   备份另加 Amos 的公钥（私钥在 Amos 的密码管理器）；off = 去掉
 #   sudo trading watch               每 5 分钟的检查（含 24 小时内容器被内核按内存超限杀掉），状态变化时发邮件（定时器运行；trading-deploy 定时器停着时不检查）
 # 给 TopUP 用的约定（TopUP topup.sh 的 stop_other）：装在 /opt/trading/，更新定时器叫 trading-deploy.timer，/opt/trading/backup.sh before-topup 能备份
@@ -1041,9 +1041,9 @@ cmd_quote_rebase() {
   for ((i = 0; i < wait; i += 3)); do
     res=$(mysql_trading "SELECT IFNULL(result, '') FROM quote.quote_guard_rebase_request WHERE id = $req" 2> /dev/null | tr -cd 'A-Z_')
     case "$res" in
-      REBASED)
-        ok "$sym 已重新起算：报价服务用下一条报价当新基准（告警 quote.guard-rebase 1 小时内会显示）"
-        send_mail "报价基准已重新起算 $sym" "$(printf '品种 %s 的报价一直被质量守卫判成异常，已由服务器命令确认，用新价重新起算基准。\n操作人：%s\n原因：%s\n时间（UTC）：%s' "$sym" "$who" "$reason" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" || true
+      CONFIRMED)
+        ok "$sym 已确认：下一条报价接近告警 quote.guard-hold 里显示的价格就重新起算（看 quote.guard-rebase）；对不上会继续等确认、再告警（quote.guard-confirm-mismatch）"
+        send_mail "报价新价位已确认 $sym" "$(printf '品种 %s 的报价一直被质量守卫判成异常，已由服务器命令确认告警里显示的新价位；下一条报价接近这个价位就重新起算基准，对不上继续等确认。\n操作人：%s\n原因：%s\n时间（UTC）：%s' "$sym" "$who" "$reason" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" || true
         return 0 ;;
       NOT_HELD) ok "$sym 现在没有在等确认（报价正常，或者备源已经认同新价位），没有改"; return 0 ;;
       NOT_FOUND) bad "报价服务里没有品种 $sym，请核对代码"; return 1 ;;

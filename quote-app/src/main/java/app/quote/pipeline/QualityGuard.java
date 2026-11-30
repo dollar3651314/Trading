@@ -23,10 +23,14 @@ import org.slf4j.LoggerFactory;
  *   <li>12/01 审查 🟡1：<b>异常的报价不记成基准</b>（以前先记下再判断，一个持续的坏价第二条就被当成新基准、过了波动窗口就被接受）。
  *       只有正常的报价才更新上一条价格和波动窗口。</li>
  *   <li>12/01 复审：什么时候重新起算基准（{@link QuoteProperties#rebaseAfter}，默认 5 分钟）分两种：
- *       (a) 这段时间<b>根本没有报价进来</b>（休市、断线）→ 新价自动当基准；新价超出阈值时记一条"重新起算"（告警邮件）；
+ *       (a) 这段时间<b>根本没有报价进来</b>，并且中间<b>跨过了休市</b>（收盘或开盘）→ 新价自动当基准；新价超出阈值时记一条"重新起算"（告警邮件）。
+ *       12/01 修正：开市时段里断了一阵（没跨休市）、回来的新价超出阈值，不算 (a)，按 (b) 处理；</li>
+ *   <li>
  *       (b) 报价一直在来、但<b>全被判成异常</b> → <b>不自动重新起算</b>，这个品种保持异常（不能交易）并告警（{@link #held}），
  *       只有备源或参考价在正常阈值内认同新价位（{@link #setConfirmer}），或者管理员确认（{@link #confirmRebase}，服务器命令
- *       {@code sudo trading quote-rebase}，有审计）才重新起算；每次重新起算都记下来（{@link #rebases}，告警邮件）。</li>
+ *       {@code sudo trading quote-rebase}，有审计）才重新起算；每次重新起算都记下来（{@link #rebases}，告警邮件）。
+ *       12/01 修正：管理员确认的是告警里显示的那个价格（{@link #held}）——确认后下一条报价要在阈值内接近它才当新基准，
+ *       否则继续等确认、再告警（{@link #confirmMismatches}）。</li>
  * </ul>
  * 同一品种的报价由同一个线程按顺序调用（见 {@link QuoteProcessor}）。
  */
@@ -50,11 +54,18 @@ public class QualityGuard {
     volatile boolean held;
     /** 被判异常的价格（held 时告警里显示） */
     volatile BigDecimal rejectedMid;
+    /** 管理员确认过的价格（告警里显示的 rejectedMid）和确认人；下一条报价要在阈值内接近它才当新基准 */
+    volatile BigDecimal confirmedMid;
+    volatile String confirmedBy;
     final Deque<Point> window = new ArrayDeque<>();
   }
 
   private final QuoteProperties p;
   private final Function<String, String> categoryOf;
+  /** 品种在某个时刻是否开市（判断断档中间有没有跨过休市）；没给时当作一直开市（断档一律按 (b)） */
+  private final java.util.function.BiPredicate<String, Instant> isOpen;
+  /** 管理员确认后，下一条报价对不上确认价的记录（告警邮件） */
+  private final Deque<Rebase> mismatches = new java.util.concurrent.ConcurrentLinkedDeque<>();
   private final Map<String, State> states = new ConcurrentHashMap<>();
   /** 重新起算基准的记录（最近的在后面，最多留 100 条） */
   private final Deque<Rebase> rebases = new java.util.concurrent.ConcurrentLinkedDeque<>();
@@ -70,8 +81,24 @@ public class QualityGuard {
 
   /** categoryOf：品种 → 类别（fx、metal…），用来取这一类的阈值 */
   QualityGuard(QuoteProperties p, Function<String, String> categoryOf) {
+    this(p, categoryOf, (s, t) -> true);
+  }
+
+  /** isOpen：品种在某个时刻是否开市（{@code SymbolCatalog.isOpen}） */
+  QualityGuard(QuoteProperties p, Function<String, String> categoryOf, java.util.function.BiPredicate<String, Instant> isOpen) {
     this.p = p;
     this.categoryOf = categoryOf;
+    this.isOpen = isOpen;
+  }
+
+  /** from 到 to 之间这个品种有没有休市的时候（每分钟看一次，最多看 2 万次；更长的断档当作跨过了休市） */
+  private boolean crossedClose(String symbol, Instant from, Instant to) {
+    int n = 0;
+    for (Instant t = from; t.isBefore(to); t = t.plusSeconds(60)) {
+      if (++n > 20000) return true;
+      if (!isOpen.test(symbol, t)) return true;
+    }
+    return !isOpen.test(symbol, to.minusMillis(1));
   }
 
   static BigDecimal mid(BigDecimal bid, BigDecimal ask) {
@@ -93,10 +120,31 @@ public class QualityGuard {
     while (!s.window.isEmpty() && s.window.peekFirst().at().isBefore(from)) s.window.removeFirst();
     // 先判断，正常了才记下（异常的不改基准）
     if (anomalous(s, mid, t)) {
+      // 管理员确认过（情况 (b)）：这条报价要在阈值内接近确认的价格才当新基准，否则继续等确认（报价回到原来的价位就按正常接受）
+      boolean adminRebased = false;
+      if (s.confirmedMid != null) {
+        BigDecimal want = s.confirmedMid;
+        String by = s.confirmedBy;
+        s.confirmedMid = null;
+        s.confirmedBy = null;
+        if (mid.subtract(want).abs().divide(want, MC).compareTo(t.maxTickJumpRate()) <= 0) {
+          rebase(s, q.symbol(), now, mid, "admin", by);
+          adminRebased = true;
+        } else {
+          log.error("品种 {} 管理员确认的价格是 {}，下一条报价 {} 对不上，继续等确认", q.symbol(), want, mid);
+          mismatches.addLast(new Rebase(q.symbol(), now, "admin-mismatch", want, mid, by));
+          while (mismatches.size() > 100) mismatches.pollFirst();
+          s.held = true;
+          s.rejectedMid = mid;
+          return QuoteStatus.ABNORMAL;
+        }
+      }
       boolean expired = s.acceptedAt != null && Duration.between(s.acceptedAt, now).compareTo(p.rebaseAfter()) > 0;
       boolean gap = prevSeen == null || Duration.between(prevSeen, now).compareTo(p.rebaseAfter()) > 0;
-      if (expired && gap) {
-        rebase(s, q.symbol(), now, mid, "gap", null); // (a) 这段时间根本没有报价进来：休市、断线后的跳空
+      if (adminRebased) {
+        // 管理员确认的价位，接着当新基准
+      } else if (expired && gap && prevSeen != null && crossedClose(q.symbol(), prevSeen, now)) {
+        rebase(s, q.symbol(), now, mid, "gap", null); // (a) 这段时间根本没有报价进来，并且跨过了休市：休市后的跳空
       } else if (expired && confirmer.test(q.symbol(), mid)) {
         rebase(s, q.symbol(), now, mid, "confirmed", null); // (b) 但备源 / 参考价认同新价位
       } else {
@@ -120,6 +168,8 @@ public class QualityGuard {
     s.acceptedAt = now;
     s.held = false;
     s.rejectedMid = null;
+    s.confirmedMid = null;
+    s.confirmedBy = null;
     s.window.addLast(new Point(now, mid));
     if (!changed && s.changedAt.plus(p.unchangedMaxAge()).isBefore(now)) return QuoteStatus.NO_QUOTE;
     return QuoteStatus.FRESH;
@@ -168,13 +218,20 @@ public class QualityGuard {
   }
 
   /**
-   * 管理员确认（情况 (b)）：清掉基准，下一条报价当新基准。只对正在等确认的品种有效，返回是否做了。要在这个品种的处理线程上调用
+   * 管理员确认（情况 (b)）：确认的是告警里显示的价格（rejectedMid）。下一条报价在阈值内接近它才当新基准（记一条重新起算），
+   * 对不上就继续等确认、再告警。只对正在等确认的品种有效，返回是否接受了确认。要在这个品种的处理线程上调用
    */
   boolean confirmRebase(String symbol, Instant now, String by) {
     State s = states.get(symbol);
-    if (s == null || !s.held) return false;
-    rebase(s, symbol, now, null, "admin", by);
-    s.acceptedAt = null;
+    if (s == null || !s.held || s.rejectedMid == null) return false;
+    s.confirmedMid = s.rejectedMid;
+    s.confirmedBy = by;
+    log.warn("品种 {} 管理员 {} 确认新价位 {}，下一条报价在阈值内接近它就重新起算", symbol, by, s.rejectedMid);
     return true;
+  }
+
+  /** since 以后"管理员确认了、但下一条报价对不上"的记录（from = 确认的价格，to = 实际的报价） */
+  java.util.List<Rebase> confirmMismatches(Instant since) {
+    return mismatches.stream().filter(r -> !r.at().isBefore(since)).toList();
   }
 }
