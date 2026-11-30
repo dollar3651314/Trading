@@ -112,8 +112,9 @@ class PushFlowTest extends NotifyTestSupport {
     assertThat(msg.get("title").asString()).isEqualTo("持仓已被强平");
     assertThat(msg.get("body").asString()).isEqualTo("XAUUSD 持仓已按 4100.00 强制平仓，盈亏 -206.34 USDT。逐仓模式下亏损最多为这笔持仓的保证金，不影响其他持仓。");
     assertThat(msg.get("kind").asString()).isEqualTo("liquidation");
-    long messageId = jdbc.queryForObject("SELECT id FROM notify_message WHERE user_id = ?", Long.class, u.id());
-    assertThat(msg.get("id").asString()).isEqualTo(String.valueOf(messageId));
+    // V46：推送里带的是站内信的公开编号（客户端点开后用它跳到这条站内信），不是内部 id
+    String messageCode = jdbc.queryForObject("SELECT public_code FROM notify_message WHERE user_id = ?", String.class, u.id());
+    assertThat(msg.get("id").asString()).isEqualTo(messageCode).startsWith("N-");
     assertThat(open(to(laptop).getFirst(), laptop).get("title").asString()).isEqualTo("持仓已被强平");
   }
 

@@ -26,9 +26,9 @@ export const resetPin = (code: string, pin: PinInput, confirm: PinInput): Promis
 
 // 找回申请（第 4 批 4b）
 export const listMyRecoveries = (): Promise<MyRecovery[]> => (IS_MOCK ? mock.listMyRecoveries() : real.listMyRecoveries());
-export const objectRecovery = (id: number, pin: PinInput): Promise<void> => (IS_MOCK ? mock.objectRecovery(id, pin) : real.objectRecovery(id, pin));
-export const revokeRecovery = (id: number): Promise<{ message: string }> => (IS_MOCK ? mock.revokeRecovery(id) : real.revokeRecovery(id));
-export const requestPinReset = (): Promise<{ id: number }> => (IS_MOCK ? mock.requestPinReset() : real.requestPinReset());
+export const objectRecovery = (id: string, pin: PinInput): Promise<void> => (IS_MOCK ? mock.objectRecovery(id, pin) : real.objectRecovery(id, pin));
+export const revokeRecovery = (id: string): Promise<{ message: string }> => (IS_MOCK ? mock.revokeRecovery(id) : real.revokeRecovery(id));
+export const requestPinReset = (): Promise<{ id: string }> => (IS_MOCK ? mock.requestPinReset() : real.requestPinReset());
 
 // 申请冻结提现、自己的冻结和自助解冻（第 4 批 4c）
 export const getFreezeCaptcha = (fp?: string): Promise<FreezeCaptcha> => (IS_MOCK ? mock.getFreezeCaptcha() : real.getFreezeCaptcha(fp));

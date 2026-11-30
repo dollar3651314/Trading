@@ -76,7 +76,13 @@ class NotifyFlowTest extends NotifyTestSupport {
         .doesNotContain("not approved");
     assertThat(call(get("/api/notifications/unread-count"), u.cookie(), null).getContentAsString()).isEqualTo("{\"count\":2}");
 
-    long first = jdbc.queryForObject("SELECT MIN(id) FROM notify_message WHERE user_id = ?", Long.class, u.id());
+    // V46：站内信接口只认公开编号 N-xxxx；纯数字的内部 id 什么都不做
+    long firstId = jdbc.queryForObject("SELECT MIN(id) FROM notify_message WHERE user_id = ?", Long.class, u.id());
+    String first = jdbc.queryForObject("SELECT public_code FROM notify_message WHERE id = ?", String.class, firstId);
+    assertThat(first).matches("N-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{12}");
+    assertThat(zh).contains("\"id\":\"" + first + "\"").doesNotContain("\"id\":\"" + firstId + "\"");
+    call(post("/api/notifications/" + firstId + "/read"), u.cookie(), null);
+    assertThat(call(get("/api/notifications/unread-count"), u.cookie(), null).getContentAsString()).as("内部 id 不认").isEqualTo("{\"count\":2}");
     assertThat(call(post("/api/notifications/" + first + "/read"), other.cookie(), null).getStatus()).isEqualTo(200);
     assertThat(call(get("/api/notifications/unread-count"), u.cookie(), null).getContentAsString()).as("别人标记不了").isEqualTo("{\"count\":2}");
     call(post("/api/notifications/" + first + "/read"), u.cookie(), null);

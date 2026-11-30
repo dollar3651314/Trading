@@ -21,7 +21,7 @@ type Mode = 'set' | 'change' | 'forgot';
 function ManualReset() {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<number | null>(null);
+  const [done, setDone] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const apply = async () => {
     setBusy(true);

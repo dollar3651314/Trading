@@ -120,6 +120,7 @@ class RecoveryService implements RecoveryApi {
       // 或者加唯一约束兜底
       if (mapper.openCount(customerNo) > 0 || mapper.countSince(customerNo, REBIND, now.minus(TARGET_WINDOW)) > 0) return;
       RecoveryMapper.Row r = new RecoveryMapper.Row();
+      r.publicCode = app.trading.common.id.PublicCodes.recovery();
       r.kind = REBIND;
       r.userId = customerNo;
       r.applicantTgId = applicantTgId;
@@ -129,7 +130,7 @@ class RecoveryService implements RecoveryApi {
       r.createdAt = now;
       mapper.insert(r);
       mapper.insertEvent(r.id, "APPLY", "tg:" + applicantTgId, null, now);
-      notify.toUser(customerNo, "RECOVERY_REQUESTED", Map.of("id", String.valueOf(r.id)));
+      notify.toUser(customerNo, "RECOVERY_REQUESTED", Map.of("id", r.publicCode));
     });
     return ApplyResult.ACCEPTED;
   }
@@ -147,13 +148,14 @@ class RecoveryService implements RecoveryApi {
       if (mapper.openCount(userId) > 0) throw new BizException("RECOVERY_OPEN", "已经有一份进行中的申请");
       LocalDateTime now = now();
       RecoveryMapper.Row r = new RecoveryMapper.Row();
+      r.publicCode = app.trading.common.id.PublicCodes.recovery();
       r.kind = PIN_RESET;
       r.userId = userId;
       r.status = "PROOF";
       r.createdAt = now;
       mapper.insert(r);
       mapper.insertEvent(r.id, "APPLY", "user:" + userId, null, now);
-      notify.toUser(userId, "PIN_RESET_REQUESTED", Map.of("id", String.valueOf(r.id)));
+      notify.toUser(userId, "PIN_RESET_REQUESTED", Map.of("id", r.publicCode));
       return r.id;
     });
   }
@@ -320,6 +322,7 @@ class RecoveryService implements RecoveryApi {
       if (mapper.openCount(userId) > 0) throw new BizException("RECOVERY_OPEN", "这个客户已经有一份进行中的找回申请，请先在\"找回申请\"里处理完");
       // 更换：建一份已批准的换绑申请，24 小时执行等待期后执行；原 TG 的撤销按 4b 规则转 Amos
       RecoveryMapper.Row r = new RecoveryMapper.Row();
+      r.publicCode = app.trading.common.id.PublicCodes.recovery();
       r.kind = REBIND;
       r.userId = userId;
       r.applicantTgId = newTelegramId;
@@ -333,10 +336,33 @@ class RecoveryService implements RecoveryApi {
       mapper.approve(r.id, adminId, cut(note, 500), now, at);
       mapper.insertEvent(r.id, "APPROVE", "admin:" + adminId, cut(note, 500), now);
       pins.freezeWithdraw(userId, "ADMIN", "后台更换 Telegram 关联（找回申请 #" + r.id + "）");
-      notify.toUser(userId, "RECOVERY_APPROVED", Map.of("id", String.valueOf(r.id), "executeAt", at.format(TIME)));
+      notify.toUser(userId, "RECOVERY_APPROVED", Map.of("id", r.publicCode, "executeAt", at.format(TIME)));
       toApplicant(newTelegramId, "客服已安排把客户号 " + auth.customerCode(userId) + " 关联到这个 Telegram，将在 " + at.format(TIME) + " 生效。生效前原账户持有人还可以提出撤销。");
       return new TelegramChange(old, r.id, at);
     });
+  }
+
+  // ---------- 公开编号（V46，C128） ----------
+
+  @Override
+  public java.util.Optional<Long> idByPublicCode(long userId, String publicCode) {
+    String c = app.trading.common.id.PublicCodes.normalize(publicCode, 'R');
+    return c == null ? java.util.Optional.empty() : java.util.Optional.ofNullable(mapper.idByPublicCode(c, userId));
+  }
+
+  @Override
+  public java.util.Optional<Long> legacyOpenId(long userId, long recoveryId) {
+    // 过渡兼容，2026-12-31 之后删掉（见 RecoveryApi.legacyOpenId）
+    RecoveryMapper.Row r = mapper.byId(recoveryId);
+    return r != null && r.userId == userId && OPEN.contains(r.status) ? java.util.Optional.of(r.id) : java.util.Optional.empty();
+  }
+
+  @Override
+  public String publicCode(long recoveryId) {
+    String c = mapper.publicCodeOf(recoveryId);
+    if (c != null) return c;
+    mapper.fillPublicCode(recoveryId, app.trading.common.id.PublicCodes.recovery());
+    return mapper.publicCodeOf(recoveryId);
   }
 
   // ---------- 后台 ----------
@@ -371,8 +397,8 @@ class RecoveryService implements RecoveryApi {
       mapper.approve(r.id, adminId, cut(note, 500), now, at);
       mapper.insertEvent(r.id, "APPROVE", "admin:" + adminId, cut(note, 500), now);
       notify.toUser(r.userId, REBIND.equals(r.kind) ? "RECOVERY_APPROVED" : "PIN_RESET_APPROVED",
-          Map.of("id", String.valueOf(r.id), "executeAt", at.format(TIME)));
-      if (r.applicantTgId != null) toApplicant(r.applicantTgId, "你的找回申请 #" + r.id + " 已经人工批准，将在 " + at.format(TIME) + " 执行换绑。执行前原账户持有人还可以提出撤销。");
+          Map.of("id", publicCode(r.id), "executeAt", at.format(TIME)));
+      if (r.applicantTgId != null) toApplicant(r.applicantTgId, "你的找回申请 " + publicCode(r.id) + " 已经人工批准，将在 " + at.format(TIME) + " 执行换绑。执行前原账户持有人还可以提出撤销。");
       return at;
     });
   }
@@ -387,7 +413,7 @@ class RecoveryService implements RecoveryApi {
       if (r.applicantTgId != null) {
         // 驳回：封申请人用过的新 TG（长期）；IP 7 天要等网页入口（第 4 批 4c）
         mapper.insertBan("TG", String.valueOf(r.applicantTgId), BAN_FOREVER, r.id, now);
-        toApplicant(r.applicantTgId, "你的找回申请 #" + r.id + " 没有通过。");
+        toApplicant(r.applicantTgId, "你的找回申请 " + publicCode(r.id) + " 没有通过。");
       }
     });
   }
@@ -398,7 +424,7 @@ class RecoveryService implements RecoveryApi {
       RecoveryMapper.Row r = lockOrThrow(id);
       if (!OPEN.contains(r.status)) throw new BizException("RECOVERY_NOT_OPEN", "这份申请已经结束了");
       close(r, "CANCELLED", "admin:" + adminId, reason);
-      if (r.applicantTgId != null) toApplicant(r.applicantTgId, "你的找回申请 #" + r.id + " 已被审核员撤销。");
+      if (r.applicantTgId != null) toApplicant(r.applicantTgId, "你的找回申请 " + publicCode(r.id) + " 已被审核员撤销。");
     });
   }
 
@@ -425,7 +451,7 @@ class RecoveryService implements RecoveryApi {
       mapper.insertEvent(r.id, "PROOF", "system", "48 小时反对期结束，没人反对", now());
       pins.freezeWithdraw(r.userId, SOURCE_RECOVERY, "找回申请 #" + r.id + " 证明阶段");
       if (r.applicantTgId != null) {
-        toApplicant(r.applicantTgId, "找回申请 #" + r.id + "：48 小时反对期已过。审核员会通过这个 Telegram 联系你，做视频核对本人和资金来源（只认手机 App 的实时共享）。请不要相信其他渠道自称客服的人。");
+        toApplicant(r.applicantTgId, "找回申请 " + publicCode(r.id) + "：48 小时反对期已过。审核员会通过这个 Telegram 联系你，做视频核对本人和资金来源（只认手机 App 的实时共享）。请不要相信其他渠道自称客服的人。");
       }
     });
   }
@@ -453,7 +479,7 @@ class RecoveryService implements RecoveryApi {
           // 等待期里申请人的新 TG 自己开了户：不能换绑（一个 TG 只能对应一个客户号）
           mapper.insertEvent(r.id, "EXECUTE_FAILED", "system", "新 Telegram 已经绑了别的客户号", now);
           close(r, "REJECTED", "system", "新 Telegram 已经绑了别的客户号，没有执行");
-          toApplicant(r.applicantTgId, "找回申请 #" + r.id + " 没有执行：这个 Telegram 已经绑了别的客户号。");
+          toApplicant(r.applicantTgId, "找回申请 " + publicCode(r.id) + " 没有执行：这个 Telegram 已经绑了别的客户号。");
           return;
         }
         oldTg[0] = telegram.byUserId(r.userId).map(TelegramAccountApi.TgAccount::telegramId).orElse(null);
@@ -471,10 +497,10 @@ class RecoveryService implements RecoveryApi {
       mapper.insertEvent(r.id, "EXECUTE", "system", null, now);
       releaseFreezes(r.userId);
       mapper.close(r.id, "APPROVED", "EXECUTED", "system", null, now);
-      notify.toUser(r.userId, REBIND.equals(r.kind) ? "RECOVERY_EXECUTED" : "PIN_RESET_EXECUTED", Map.of("id", String.valueOf(r.id)));
+      notify.toUser(r.userId, REBIND.equals(r.kind) ? "RECOVERY_EXECUTED" : "PIN_RESET_EXECUTED", Map.of("id", publicCode(r.id)));
       if (REBIND.equals(r.kind) && oldTg[0] != null) {
         long old = oldTg[0];
-        toApplicant(old, "你的账户（客户号 " + auth.customerCode(r.userId) + "）已按找回申请 #" + r.id + " 换绑到另一个 Telegram，这个 Telegram 不再能操作它。如果不是你本人安排的，请马上联系客服。");
+        toApplicant(old, "你的账户（客户号 " + auth.customerCode(r.userId) + "）已按找回申请 " + publicCode(r.id) + " 换绑到另一个 Telegram，这个 Telegram 不再能操作它。如果不是你本人安排的，请马上联系客服。");
       }
     });
   }
@@ -507,7 +533,7 @@ class RecoveryService implements RecoveryApi {
     releaseFreezes(r.userId);
     String zh = "CANCELLED".equals(to) ? "已撤销" : "没有通过";
     String en = "CANCELLED".equals(to) ? "cancelled" : "rejected";
-    notify.toUser(r.userId, "RECOVERY_CLOSED", Map.of("id", String.valueOf(r.id), "result", zh, "resultEn", en));
+    notify.toUser(r.userId, "RECOVERY_CLOSED", Map.of("id", publicCode(r.id), "result", zh, "resultEn", en));
   }
 
   /**
@@ -618,7 +644,7 @@ class RecoveryService implements RecoveryApi {
       RecoveryMapper.Row r = mapper.lock(id);
       if (r == null || !OPEN.contains(r.status)) return LinkRevoke.NOT_OPEN;
       close(r, "CANCELLED", "mail", "告警邮件里的撤销链接");
-      if (r.applicantTgId != null) toApplicant(r.applicantTgId, "你的找回申请 #" + r.id + " 已被审核员撤销。");
+      if (r.applicantTgId != null) toApplicant(r.applicantTgId, "你的找回申请 " + publicCode(r.id) + " 已被审核员撤销。");
       done[0] = r;
       return LinkRevoke.CANCELLED;
     });
@@ -639,7 +665,7 @@ class RecoveryService implements RecoveryApi {
           else if (!OPEN.contains(r.status)) result = "NOT_OPEN";
           else {
             close(r, "CANCELLED", cut(c.requestedBy(), 32), c.reason());
-            if (r.applicantTgId != null) toApplicant(r.applicantTgId, "你的找回申请 #" + r.id + " 已被审核员撤销。");
+            if (r.applicantTgId != null) toApplicant(r.applicantTgId, "你的找回申请 " + publicCode(r.id) + " 已被审核员撤销。");
             done[0] = r;
             result = "CANCELLED";
           }
@@ -718,7 +744,7 @@ class RecoveryService implements RecoveryApi {
   }
 
   static View view(RecoveryMapper.Row r) {
-    return new View(r.id, r.kind, r.userId, r.applicantTgId, r.applicantTgUsername, r.status, r.disputed, r.disputePinOk, r.disputeFrozen,
+    return new View(r.id, r.publicCode, r.kind, r.userId, r.applicantTgId, r.applicantTgUsername, r.status, r.disputed, r.disputePinOk, r.disputeFrozen,
         r.objectionEndsAt, r.proofNote, r.approvedBy, r.approvedAt, r.executeAt, r.revokeRequestedBy, r.revokeRequestedAt, r.keptAt, r.closedBy, r.closeReason,
         r.closedAt, r.createdAt);
   }

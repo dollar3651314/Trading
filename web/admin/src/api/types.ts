@@ -1143,6 +1143,8 @@ export type RecoveryStatus = 'objection' | 'proof' | 'approved' | 'executed' | '
 
 export interface Recovery {
   id: string;
+  /** 客户看到的公开编号 R-xxxx（V46；客户报这个编号时用它找） */
+  publicCode?: string | null;
   kind: 'rebind' | 'pin_reset';
   customerId: number;
   customerName: string | null;

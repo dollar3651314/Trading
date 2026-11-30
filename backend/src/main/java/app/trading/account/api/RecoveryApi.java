@@ -43,6 +43,18 @@ public interface RecoveryApi {
   /** 原 TG（或本人）点「撤销」：换绑在证明阶段和批准后一律记撤销请求、暂停、转 Amos；反对期按"不是我"；人工重设提现密码直接撤销。返回给机器人回的话 */
   String revokeByOwner(long userId, long recoveryId);
 
+  /** 客户传来的公开编号（R-xxxx）→ 内部 ID；只认这个客户自己的申请，格式不对、不是他的都为空 */
+  java.util.Optional<Long> idByPublicCode(long userId, String publicCode);
+
+  /**
+   * 过渡兼容（#62 审查）：V46 之前发出的 Telegram 找回按钮带的是内部 ID。只在这份申请<b>属于这个客户自己</b>、并且还在进行中
+   * （反对期 / 证明阶段 / 已批准待执行）时认它，返回内部 ID；别人的、已结束的都为空。<b>2026-12-31 之后删掉</b>（旧按钮那时都已失效）
+   */
+  java.util.Optional<Long> legacyOpenId(long userId, long recoveryId);
+
+  /** 申请的公开编号（没有时当场补一个） */
+  String publicCode(long recoveryId);
+
   /** 没邮箱的 TG 客户申请人工重设提现密码；返回申请编号 */
   long applyPinReset(long userId);
 
@@ -76,7 +88,8 @@ public interface RecoveryApi {
 
   record Event(String action, String actor, String note, LocalDateTime at) {}
 
-  record View(long id, String kind, long userId, Long applicantTgId, String applicantTgUsername, String status, boolean disputed, boolean disputePinOk,
+  /** publicCode：给客户看的公开编号（R-xxxx，V46；客户接口、机器人消息、给客户的通知一律用它，C128） */
+  record View(long id, String publicCode, String kind, long userId, Long applicantTgId, String applicantTgUsername, String status, boolean disputed, boolean disputePinOk,
       boolean disputeFrozen, LocalDateTime objectionEndsAt, String proofNote, Long approvedBy, LocalDateTime approvedAt, LocalDateTime executeAt,
       String revokeRequestedBy, LocalDateTime revokeRequestedAt, LocalDateTime keptAt, String closedBy, String closeReason, LocalDateTime closedAt, LocalDateTime createdAt) {}
 

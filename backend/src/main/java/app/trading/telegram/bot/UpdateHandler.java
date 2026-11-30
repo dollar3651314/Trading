@@ -65,6 +65,9 @@ public class UpdateHandler {
       + "要解除：在网页输对提现密码，24 小时后自动解冻（期间 Telegram 和邮箱各通知一次）；这 24 小时里如果有人在网页申请冻结，就转人工。确定冻结吗？";
   static final String TEXT_FREEZE_DONE = "已冻结提现（交易照常）。要解除请点主菜单里的「解除自己设的提现冻结」，在网页输提现密码。";
 
+  /** 找回申请的按钮对不上（编号不对、不是自己的、已经结束）：V46 之后旧按钮也走到这里 */
+  static final String TEXT_RECOVERY_BUTTON_STALE = "这个按钮已更新，请到网页「找回申请」处理";
+
   /** 第 4 批 4b：没绑账户的新 TG 点「找回原账户」 */
   static final String CB_RECOVER = "recover";
   static final String TEXT_RECOVER_ASK = "找回原账户（人工换绑）：请发一条消息，写原账户的客户号（8 位字母和数字）、KYC 时的姓名和证件号后 4 位，用空格隔开，例如：\nK7M2Q9XA 张三 1234\n\n"
@@ -314,24 +317,39 @@ public class UpdateHandler {
   /** 原 TG 点了找回申请通知里的按钮 */
   private void recoveryAction(long chat, TgAccount a, String data) {
     int i = data.indexOf(':');
-    long id;
-    try {
-      id = Long.parseLong(data.substring(i + 1));
-    } catch (NumberFormatException e) {
+    // V46：按钮数据里是公开编号 R-xxxx（不露内部 ID），只认这个客户自己的申请
+    String code = data.substring(i + 1);
+    String p = data.substring(0, i + 1);
+    var found = recovery.idByPublicCode(a.userId(), code);
+    // 过渡兼容（#62 审查）：V46 之前发出的旧按钮带纯数字内部 ID——只认点的人自己的、还在进行中的申请；
+    // 认出来照常处理，再补发一个带公开编号的新按钮。2026-12-31 之后删掉这一段（连同 RecoveryApi.legacyOpenId）
+    boolean legacy = false;
+    if (found.isEmpty() && code.matches("\\d{1,19}")) {
+      found = recovery.legacyOpenId(a.userId(), Long.parseLong(code));
+      legacy = found.isPresent();
+      if (legacy) code = recovery.publicCode(found.get());
+    }
+    if (found.isEmpty()) {
+      send(chat, TEXT_RECOVERY_BUTTON_STALE, null);
       return;
     }
-    String p = data.substring(0, i + 1);
+    long id = found.get();
     try {
       if (p.equals(app.trading.notification.api.TelegramSender.ACTION_RECOVERY_OBJECT)) {
         String reply = recovery.object(a.userId(), id);
         List<InlineKeyboardRow> rows = new ArrayList<>();
-        if (props.hasWebUrl()) rows.add(row(login("输提现密码（输对不冻结）", "/me/recovery?id=" + id)));
-        rows.add(row(cb("不输，直接冻结提现", app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE + id)));
+        if (props.hasWebUrl()) rows.add(row(login("输提现密码（输对不冻结）", "/me/recovery?id=" + code)));
+        rows.add(row(cb("不输，直接冻结提现", app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE + code)));
         send(chat, reply, reply.startsWith("已记下") ? keyboard(rows) : null);
       } else if (p.equals(app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE)) {
         send(chat, recovery.freezeNow(a.userId(), id), null);
       } else {
         send(chat, recovery.revokeByOwner(a.userId(), id), null);
+      }
+      // 旧按钮：补发带公开编号的同一个按钮（以后点新的）；「不是我」的回复里已经带了新编号的后续按钮，不用再补
+      if (legacy && !p.equals(app.trading.notification.api.TelegramSender.ACTION_RECOVERY_OBJECT) && recovery.legacyOpenId(a.userId(), id).isPresent()) {
+        String label = p.equals(app.trading.notification.api.TelegramSender.ACTION_RECOVERY_FREEZE) ? "不输，直接冻结提现" : "撤销";
+        send(chat, "这份申请的编号已更新为 " + code + "，以后请用下面的新按钮。", keyboard(List.of(row(cb(label, p + code)))));
       }
     } catch (RuntimeException e) {
       log.warn("找回申请按钮处理出错 user={} id={}：{}", a.userId(), id, e.toString());

@@ -31,6 +31,9 @@ interface WithdrawMapper {
 
   int insertWhitelist(WhitelistRow row);
 
+  /** 白名单公开编号 → 内部 ID（只认这个客户自己的） */
+  Long whitelistIdByCode(@Param("userId") long userId, @Param("code") String code);
+
   int deleteWhitelist(@Param("userId") long userId, @Param("id") long id);
 
   /** 第 4 批 4b：找回申请执行时清空这个客户的白名单 */

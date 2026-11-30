@@ -32,12 +32,12 @@
   </insert>
 
   <insert id="insertMessage" useGeneratedKeys="true" keyProperty="id">
-    INSERT INTO notify_message (user_id, kind, template_code, params, title, body, created_at)
-    VALUES (#{userId}, #{kind}, #{templateCode}, #{params}, #{title}, #{body}, #{createdAt})
+    INSERT INTO notify_message (public_code, user_id, kind, template_code, params, title, body, created_at)
+    VALUES (#{publicCode}, #{userId}, #{kind}, #{templateCode}, #{params}, #{title}, #{body}, #{createdAt})
   </insert>
 
   <select id="messages" resultType="app.trading.notification.service.Rows$MessageRow">
-    SELECT id, user_id, kind, template_code, params, title, body, read_at, created_at
+    SELECT id, public_code, user_id, kind, template_code, params, title, body, read_at, created_at
     FROM notify_message WHERE user_id = #{userId} ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}
   </select>
 
@@ -50,7 +50,7 @@
   </select>
 
   <update id="markRead">
-    UPDATE notify_message SET read_at = #{now} WHERE id = #{id} AND user_id = #{userId} AND read_at IS NULL
+    UPDATE notify_message SET read_at = #{now} WHERE public_code = #{code} AND user_id = #{userId} AND read_at IS NULL
   </update>
 
   <update id="markAllRead">

@@ -50,6 +50,8 @@ final class Rows {
   /** notify_message 的一行 */
   static class MessageRow {
     Long id;
+    /** 公开编号 N-xxxx（V46）：客户接口、推送、网址里用它，不用 id */
+    String publicCode;
     long userId;
     String kind;
     String templateCode;

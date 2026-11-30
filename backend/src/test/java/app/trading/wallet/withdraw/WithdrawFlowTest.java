@@ -379,13 +379,19 @@ class WithdrawFlowTest {
     String wl = mvc.perform(post("/api/wallet/whitelist").cookie(c).contentType(MediaType.APPLICATION_JSON)
         .content("{\"network\":\"ERC20\",\"address\":\"" + ETH_ADDR + "\",\"label\":\"冷钱包\"}")).andReturn().getResponse().getContentAsString();
     assertThat(wl).contains("\"network\":\"ERC20\"").contains("\"activeAt\":\"2026-10-15T10:00:00Z\"");
-    String wid = wl.replaceAll(".*\"id\":\"(\\d+)\".*", "$1");
+    // V46：白名单接口给的是公开编号 W-xxxx，提交提现也用它
+    String wid = wl.replaceAll(".*\"id\":\"(W-[0-9A-Z]{12})\".*", "$1");
+    assertThat(wid).matches("W-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{12}");
     var notActive = mvc.perform(post("/api/wallet/withdrawals").cookie(c).contentType(MediaType.APPLICATION_JSON)
         .content("{\"whitelistId\":\"" + wid + "\",\"amount\":\"100\"}")).andReturn().getResponse();
     assertThat(notActive.getContentAsString()).as("还没 KYC").contains("KYC_REQUIRED");
     jdbc.update("INSERT INTO account_kyc_application (user_id, doc_type, doc_number, front_key, back_key, selfie_key, status) VALUES (?, 'PASSPORT', ?, 'f', 'b', 's', 'APPROVED')",
         uid, "P" + uid);
-    jdbc.update("UPDATE wallet_whitelist SET active_at = created_at - INTERVAL 1 HOUR WHERE id = ?", Long.parseLong(wid));
+    jdbc.update("UPDATE wallet_whitelist SET active_at = created_at - INTERVAL 1 HOUR WHERE public_code = ?", wid);
+    long widInternal = jdbc.queryForObject("SELECT id FROM wallet_whitelist WHERE public_code = ?", Long.class, wid);
+    assertThat(mvc.perform(post("/api/wallet/withdrawals").cookie(c).contentType(MediaType.APPLICATION_JSON)
+        .content("{\"whitelistId\":\"" + widInternal + "\",\"amount\":\"100\"}")).andReturn().getResponse().getContentAsString())
+        .as("内部 id 不认").contains("NOT_WHITELISTED");
     String sub = mvc.perform(post("/api/wallet/withdrawals").cookie(c).contentType(MediaType.APPLICATION_JSON)
         .content("{\"whitelistId\":\"" + wid + "\",\"amount\":\"100\"}")).andReturn().getResponse().getContentAsString();
     assertThat(sub).contains("\"amount\":\"100.00\",\"fee\":\"5.00\",\"network\":\"ERC20\"").contains("\"status\":\"cooling\"")

@@ -449,7 +449,8 @@ export type ServerEvent =
 
 /** 第 4 批 4b：自己账户的找回申请（GET /api/me/recoveries）。kind：rebind 人工换绑 / pin_reset 没邮箱人工重设提现密码 */
 export interface MyRecovery {
-  id: number;
+  /** 公开编号 R-xxxx（V46 起不给内部 ID，C128） */
+  id: string;
   kind: 'rebind' | 'pin_reset';
   status: 'objection' | 'proof' | 'approved' | 'executed' | 'rejected' | 'cancelled';
   /** 点过"不是我"（争议路径） */

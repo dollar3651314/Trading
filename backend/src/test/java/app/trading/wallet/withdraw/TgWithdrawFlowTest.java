@@ -151,7 +151,12 @@ class TgWithdrawFlowTest {
       pinJson = ",\"pin\":{\"keypadId\":\"" + p.keypadId() + "\",\"positions\":" + p.positions() + "}";
     }
     return mvc.perform(post("/api/wallet/withdrawals").cookie(c).contentType(MediaType.APPLICATION_JSON)
-        .content("{\"whitelistId\":\"" + wid + "\",\"amount\":\"" + amount + "\"" + pinJson + "}")).andReturn().getResponse();
+        .content("{\"whitelistId\":\"" + whitelistCode(wid) + "\",\"amount\":\"" + amount + "\"" + pinJson + "}")).andReturn().getResponse();
+  }
+
+  /** V46：接口里白名单用公开编号 W-xxxx */
+  String whitelistCode(long wid) {
+    return jdbc.queryForObject("SELECT public_code FROM wallet_whitelist WHERE id = ?", String.class, wid);
   }
 
   @Test

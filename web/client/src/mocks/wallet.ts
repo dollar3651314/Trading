@@ -280,7 +280,7 @@ export function listMyRecoveries(): Promise<MyRecovery[]> {
   return respond(() => recoveries.map((r) => ({ ...r })));
 }
 
-export function objectRecovery(id: number, pin: PinInput): Promise<void> {
+export function objectRecovery(id: string, pin: PinInput): Promise<void> {
   return mutate(() => {
     const r = recoveries.find((x) => x.id === id);
     if (!r) throw new ApiError('notFound');
@@ -293,7 +293,7 @@ export function objectRecovery(id: number, pin: PinInput): Promise<void> {
   });
 }
 
-export function revokeRecovery(id: number): Promise<{ message: string }> {
+export function revokeRecovery(id: string): Promise<{ message: string }> {
   return mutate(() => {
     const r = recoveries.find((x) => x.id === id);
     if (!r) throw new ApiError('notFound');
@@ -302,10 +302,10 @@ export function revokeRecovery(id: number): Promise<{ message: string }> {
   });
 }
 
-export function requestPinReset(): Promise<{ id: number }> {
+export function requestPinReset(): Promise<{ id: string }> {
   return mutate(() => {
     if (recoveries.some((r) => ['objection', 'proof', 'approved'].includes(r.status))) throw new ApiError('recoveryOpen');
-    const id = recoveries.length + 1;
+    const id = `R-PROTO${String(recoveries.length + 1).padStart(7, '2')}`;
     recoveries.unshift({ id, kind: 'pin_reset', status: 'proof', disputed: false, disputePinOk: false, disputeFrozen: false, objectionEndsAt: null, executeAt: null, revokeRequested: false, createdAt: new Date().toISOString() });
     return { id };
   });

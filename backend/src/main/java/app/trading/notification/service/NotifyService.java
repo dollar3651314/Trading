@@ -112,9 +112,10 @@ class NotifyService implements NotifyApi, NotifyAdminApi, TelegramPrefsApi {
     Rows.PrefRow pref = prefRow(userId);
     String title = Render.render(t, params, Render.ZH).title();
     String paramsJson = json.writeValueAsString(params == null ? Map.of() : params);
-    Long messageId = null;
+    String messageId = null;
     if (t.has("INBOX")) {
       Rows.MessageRow m = new Rows.MessageRow();
+      m.publicCode = app.trading.common.id.PublicCodes.notification();
       m.userId = userId;
       m.kind = t.kind;
       m.templateCode = t.code;
@@ -122,7 +123,7 @@ class NotifyService implements NotifyApi, NotifyAdminApi, TelegramPrefsApi {
       m.createdAt = now();
       mapper.insertMessage(m);
       record(userId, null, "TEMPLATE", t.code, "INBOX", title, "SENT", null, null);
-      messageId = m.id;
+      messageId = m.publicCode;
       afterCommit(() -> pushItem(userId, view(m, t, pref.lang)));
     }
     if (t.has("PUSH")) {
@@ -217,9 +218,10 @@ class NotifyService implements NotifyApi, NotifyAdminApi, TelegramPrefsApi {
     String tt = title.trim();
     String bb = body.trim();
     Rows.PrefRow pref = prefRow(userId);
-    Long messageId = null;
+    String messageId = null;
     if (channels.contains(NotifyChannel.INBOX)) {
       Rows.MessageRow m = new Rows.MessageRow();
+      m.publicCode = app.trading.common.id.PublicCodes.notification();
       m.userId = userId;
       m.kind = "system";
       m.title = tt;
@@ -227,7 +229,7 @@ class NotifyService implements NotifyApi, NotifyAdminApi, TelegramPrefsApi {
       m.createdAt = now();
       mapper.insertMessage(m);
       record(userId, null, "MANUAL", null, "INBOX", tt, "SENT", null, operatorId);
-      messageId = m.id;
+      messageId = m.publicCode;
       afterCommit(() -> pushItem(userId, view(m, null, pref.lang)));
     }
     if (channels.contains(NotifyChannel.PUSH)) {
@@ -435,8 +437,10 @@ class NotifyService implements NotifyApi, NotifyAdminApi, TelegramPrefsApi {
   }
 
   @Transactional
-  void markRead(long userId, long id) {
-    mapper.markRead(userId, id, now());
+  void markRead(long userId, String publicCode) {
+    String c = app.trading.common.id.PublicCodes.normalize(publicCode, 'N');
+    if (c == null) return; // 格式不对（包括纯数字的内部 ID）：什么都不做，和"不是你的"一样
+    mapper.markRead(userId, c, now());
   }
 
   @Transactional
@@ -550,6 +554,6 @@ class NotifyService implements NotifyApi, NotifyAdminApi, TelegramPrefsApi {
       title = text.title();
       body = text.body();
     }
-    return new Item(String.valueOf(m.id), m.kind, title, body, m.readAt != null, m.createdAt.toInstant(ZoneOffset.UTC).toString());
+    return new Item(m.publicCode, m.kind, title, body, m.readAt != null, m.createdAt.toInstant(ZoneOffset.UTC).toString());
   }
 }

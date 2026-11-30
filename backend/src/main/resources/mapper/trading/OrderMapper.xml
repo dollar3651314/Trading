@@ -306,7 +306,7 @@
   </sql>
 
   <select id="userLedger" resultType="app.trading.trading.order.OrderMapper$LedgerRow">
-    SELECT l.id, l.entry_type, l.amount, l.value_after, l.biz_type, l.biz_id, l.created_at <include refid="userLedgerWhere"/>
+    SELECT l.id, l.public_code, l.entry_type, l.amount, l.value_after, l.biz_type, l.biz_id, l.created_at <include refid="userLedgerWhere"/>
     ORDER BY l.id DESC LIMIT #{limit} OFFSET #{offset}
   </select>
 

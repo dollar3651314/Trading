@@ -1018,7 +1018,7 @@
     "whitelistLabel": "提现密码（加白名单要输）",
     "manualApply": "申请人工重设",
     "manualIntro": "没有绑邮箱：忘记提现密码要人工重设——审核员会通过 Telegram 联系你，视频核对本人和资金来源；批准后 48 小时生效，原提现密码作废、白名单清空，之后 48 小时内不能提现。",
-    "manualDone": "已提交（申请 #{{id}}）。可以在「找回申请」里查看或撤销。",
+    "manualDone": "已提交（申请 {{id}}）。可以在「找回申请」里查看或撤销。",
     "manualView": "查看找回申请"
   },
   "recovery": {
@@ -1037,7 +1037,7 @@
       "rejected": "没有通过",
       "cancelled": "已撤销"
     },
-    "no": "申请 #{{id}}",
+    "no": "申请 {{id}}",
     "createdAt": "提交时间 {{time}}",
     "objectionEnds": "反对期到 {{time}}",
     "executeAt": "{{time}} 执行",

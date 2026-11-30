@@ -12,6 +12,8 @@ interface RecoveryMapper {
   /** 一份申请 */
   class Row {
     Long id;
+    /** 公开编号 R-xxxx（V46）；新记录插入时生成 */
+    String publicCode;
     String kind;
     long userId;
     Long applicantTgId;
@@ -134,4 +136,10 @@ interface RecoveryMapper {
       @Param("now") LocalDateTime now);
 
   List<IntakeChange> intakeHistory(@Param("limit") int limit);
+
+  Long idByPublicCode(@org.apache.ibatis.annotations.Param("code") String code, @org.apache.ibatis.annotations.Param("userId") long userId);
+
+  String publicCodeOf(@org.apache.ibatis.annotations.Param("id") long id);
+
+  int fillPublicCode(@org.apache.ibatis.annotations.Param("id") long id, @org.apache.ibatis.annotations.Param("code") String code);
 }

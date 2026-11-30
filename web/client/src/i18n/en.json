@@ -1018,7 +1018,7 @@
     "whitelistLabel": "Withdrawal PIN (needed to add an address)",
     "manualApply": "Request a manual reset",
     "manualIntro": "No email linked: a forgotten PIN needs a manual reset. A reviewer will contact you on Telegram for a video check of your identity and source of funds. Once approved it takes effect after 48 hours: the old PIN stops working, the whitelist is cleared and withdrawals pause for 48 hours.",
-    "manualDone": "Submitted (request #{{id}}). You can view or cancel it under Recovery requests.",
+    "manualDone": "Submitted (request {{id}}). You can view or cancel it under Recovery requests.",
     "manualView": "View recovery requests"
   },
   "recovery": {
@@ -1037,7 +1037,7 @@
       "rejected": "Rejected",
       "cancelled": "Cancelled"
     },
-    "no": "Request #{{id}}",
+    "no": "Request {{id}}",
     "createdAt": "Submitted {{time}}",
     "objectionEnds": "Objection period ends {{time}}",
     "executeAt": "Runs at {{time}}",
