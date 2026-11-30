@@ -31,6 +31,12 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-websocket</artifactId>
     </dependency>
+    <!-- 11/30 biquote 实时报价是 SignalR hub：用微软官方 Java 客户端（MIT，C160）；版本按 Maven Central 上最新的 10.0.x 正式版 -->
+    <dependency>
+      <groupId>com.microsoft.signalr</groupId>
+      <artifactId>signalr</artifactId>
+      <version>10.0.15</version>
+    </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>

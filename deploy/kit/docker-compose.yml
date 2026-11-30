@@ -195,7 +195,10 @@ services:
       # 测试环境：模拟价，配了 token 的真实源接管它覆盖的品种；live 只给生产
       FX_QUOTE_MARKET_SOURCE: simulated
       FX_QUOTE_BINANCE_ENABLED: ${FX_QUOTE_BINANCE_ENABLED:-true}
-      FX_QUOTE_BINANCE_FUTURES_ENABLED: "false"
+      # 11/30「黄金接币安」：黄金 XAUUSD、白银 XAGUSD 用币安 USDⓈ-M 永续（XAUUSDT / XAGUSDT）当主源，AllTick / iTick 备；sudo trading set 改成 false 可以关
+      FX_QUOTE_BINANCE_FUTURES_ENABLED: ${FX_QUOTE_BINANCE_FUTURES_ENABLED:-true}
+      # 11/30 Amos 批准：biquote 给外汇（唯一源）、黄金白银（主源）、加密货币（备源）；sudo trading set FX_QUOTE_BIQUOTE_ENABLED false 可以关
+      FX_QUOTE_BIQUOTE_ENABLED: ${FX_QUOTE_BIQUOTE_ENABLED:-true}
       # 报价源授权检查关（Amos 2026-11-17"授权检查彻底关掉"，所有环境默认关；代码默认也是 false，这里写明）
       FX_QUOTE_LICENSE_ENFORCE: "false"
       # 开发者文档 /docs/：测试环境明确打开（测试环境验收 T-1）。auto 在"配了任何真实报价源"时也不给看，而测试环境币安默认打开（TD4-11），

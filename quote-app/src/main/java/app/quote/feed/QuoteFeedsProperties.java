@@ -24,13 +24,16 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param reconnectMax 断线重连的最长等待时间
  * @param idleTimeout 一条连接多久没收到任何消息（含心跳回应）就断开重连
  * @param binance 币安公开行情（不需要 token，用启用开关，内部文档 第 12 节）
+ * @param biquote biquote（11/30 Amos 批准的报价源路由：外汇唯一源、黄金主源、加密货币备源；免费、不要 Key，SignalR hub）
+ * @param policies 按品种类别 / 品种的保护参数（11/30 安全措施：过期暂停开仓、偏差时切备源还是暂停、偏差阈值）
+ * @param references 只做粗校验的参考价（例如 EURUSD 对币安 EURUSDT）：偏差太大告警并暂停开仓，不当备源
  * @param routes 品种 → [主源, 备源, 第三候补] 映射，每项写成 "报价源:连接:代码"，例如 "alltick:fx:EURUSD"、"itick:forex:EURUSD$GB"、
  *     "binance:spot:BTCUSDT"；{@link QuoteRouter} 只用排在最前面的两个可用的源（没配 token / 没打开开关的跳过）
  */
 @ConfigurationProperties(prefix = "quote.feeds")
 public record QuoteFeedsProperties(String primary, Duration failoverAfter, Duration failbackAfter, BigDecimal maxDeviation, Duration crossCheckMaxAge,
     BigDecimal usdtUsdRate, Duration silenceAlert, Duration reconnectInitial, Duration reconnectMax, Duration idleTimeout, AllTick alltick, ITick itick,
-    Binance binance, Map<String, List<String>> routes) {
+    Binance binance, Map<String, List<String>> routes, Biquote biquote, Policies policies, List<ReferenceCheck> references) {
 
   /**
    * AllTick。
@@ -70,8 +73,8 @@ public record QuoteFeedsProperties(String primary, Duration failoverAfter, Durat
    *
    * @param enabled 现货（{@code spot} 连接）开关，{@code FX_QUOTE_BINANCE_ENABLED}
    * @param spotUrl 现货 WebSocket 地址（只读行情专用域名，美国也能连），后面自动接 {@code /stream?streams=…}
-   * @param futuresEnabled USDⓈ-M 永续（{@code futures} 连接）开关，默认关闭；同时要求 {@code enabled}。负责人 2026-10-17 决定不用币安永续给
-   *     贵金属、原油、美股报价，所以默认映射里没有任何品种用它，代码保留
+   * @param futuresEnabled USDⓈ-M 永续（{@code futures} 连接）开关，代码默认关闭；同时要求 {@code enabled}。11/30 Amos「黄金接币安」起
+   *     黄金 XAUUSD、白银 XAGUSD 用它当主源（XAUUSDT / XAGUSDT），部署配置默认打开（原来 2026-10-17 的决定是不用；原油、美股仍不用）
    * @param futuresUrl 永续 WebSocket 地址（bookTicker 走 {@code /public} 路由），后面自动接 {@code /stream?streams=…}
    * @param heartbeat 多久发一次 {@code LIST_SUBSCRIPTIONS} 确认连接活着（现货每条连接每秒最多 5 条客户端消息，30 秒一次远低于上限）
    * @param maxStreamsPerConnection 一条连接最多订阅几个流（官方上限 1024，留余量也让 URL 不太长），超过就分成多条连接
@@ -93,6 +96,93 @@ public record QuoteFeedsProperties(String primary, Duration failoverAfter, Durat
     }
   }
 
+  /**
+   * biquote（11/30）：免费、不要 Key；实时是 SignalR hub（{@code Subscribe(string[])}、{@code ReceiveTick(tick)}，重连后要重新订阅）。
+   * 条款允许商用和给用户看，<b>不允许转发原始报价</b>：报价服务的对外接口（8085）不给 biquote 报价的品种（见 {@link QuoteRouter#NO_REDISTRIBUTION}）。
+   *
+   * @param enabled 开关 {@code FX_QUOTE_BIQUOTE_ENABLED}（代码默认关，部署配置默认开）
+   * @param hubUrl hub 地址
+   * @param skipNegotiation 跳过 negotiate 直接连 WebSocket（测试用假服务器时打开；正式环境走正常的 negotiate）
+   * @param silentReconnectAfter "连着但不推"：订阅的品种有开市的、却这么久没有收到任何 tick → 主动断开、重连、重新订阅（默认 15 秒，审查 🟡2）
+   */
+  public record Biquote(boolean enabled, String hubUrl, boolean skipNegotiation, Duration silentReconnectAfter) {
+    public Biquote {
+      hubUrl = blank(hubUrl) ? "https://biquote.io/hubs/tick" : stripSlash(hubUrl.strip());
+      silentReconnectAfter = silentReconnectAfter == null || !silentReconnectAfter.isPositive() ? Duration.ofSeconds(15) : silentReconnectAfter;
+    }
+
+    public static Biquote off() {
+      return new Biquote(false, null, false, null);
+    }
+  }
+
+  /**
+   * 一类（或一个）品种的保护参数；为空的项用上一级（品种 → 类别 → 默认）。
+   *
+   * @param stalePauseAfter 正在用的源这个品种多久没有新报价就暂停开仓（平仓照常；有备源的再到 failoverAfter 切备源）；0 = 不单独暂停（只靠质量守卫的 stale-after）
+   * @param failoverAfter 主源这个品种多久没报价切备源（覆盖全局的 failover-after）
+   * @param maxDeviation 主备两家中间价的最大偏差（覆盖全局的 max-deviation）
+   * @param onDeviation 超过偏差时：pause（暂停开仓、固定用主源，原来的做法）或 switch（切到备源并告警）
+   * @param switchBackDeviation switch 策略切回主源的阈值（审查 🔴1：回差带）：偏差要低于它、并且主源有新价，连续满 failback-after 才切回；
+   *     为空时用 maxDeviation 的一半
+   * @param frozenPauseAfter 价格冻结：开市时正在用的源的买卖价这么久一点没变 → 当作过期，暂停开仓（审查 🟡3）；为空或 0 = 不检查
+   */
+  public record Policy(Duration stalePauseAfter, Duration failoverAfter, BigDecimal maxDeviation, String onDeviation, BigDecimal switchBackDeviation,
+      Duration frozenPauseAfter) {
+    public Policy {
+      if (onDeviation != null && !onDeviation.isBlank() && !"pause".equalsIgnoreCase(onDeviation.strip()) && !"switch".equalsIgnoreCase(onDeviation.strip())) {
+        throw new IllegalArgumentException("quote.feeds.policies 的 on-deviation 只能是 pause 或 switch，现在是 " + onDeviation);
+      }
+      onDeviation = onDeviation == null || onDeviation.isBlank() ? null : onDeviation.strip().toLowerCase(Locale.ROOT);
+    }
+
+    Policy or(Policy p) {
+      if (p == null) return this;
+      return new Policy(stalePauseAfter != null ? stalePauseAfter : p.stalePauseAfter, failoverAfter != null ? failoverAfter : p.failoverAfter,
+          maxDeviation != null ? maxDeviation : p.maxDeviation, onDeviation != null ? onDeviation : p.onDeviation,
+          switchBackDeviation != null ? switchBackDeviation : p.switchBackDeviation, frozenPauseAfter != null ? frozenPauseAfter : p.frozenPauseAfter);
+    }
+
+    public boolean switchOnDeviation() {
+      return "switch".equalsIgnoreCase(onDeviation);
+    }
+
+    /** 切回主源的偏差阈值（回差带的下沿） */
+    public BigDecimal switchBack() {
+      return switchBackDeviation != null ? switchBackDeviation : maxDeviation.divide(BigDecimal.TWO);
+    }
+  }
+
+  /** 保护参数：categories 按品种类别（fx、metal、crypto…），symbols 按品种，优先级 品种 > 类别 > 全局 */
+  public record Policies(Map<String, Policy> categories, Map<String, Policy> symbols) {
+    public Policies {
+      categories = norm(categories, false);
+      symbols = norm(symbols, true);
+    }
+
+    private static Map<String, Policy> norm(Map<String, Policy> m, boolean upper) {
+      Map<String, Policy> out = new LinkedHashMap<>();
+      if (m != null) m.forEach((k, v) -> out.put(upper ? k.strip().toUpperCase(Locale.ROOT) : k.strip().toLowerCase(Locale.ROOT), v));
+      return Map.copyOf(out);
+    }
+  }
+
+  /**
+   * 参考价粗校验（11/30 安全措施 2）：品种的中间价和参考源对比，偏差超过 maxDeviation 告警并暂停开仓；参考源不当备源、不进交易链路。
+   *
+   * @param symbol 平台品种，例如 EURUSD
+   * @param source "报价源:连接:代码"，例如 binance:spot:EURUSDT
+   */
+  public record ReferenceCheck(String symbol, String source, BigDecimal maxDeviation) {}
+
+  /** 这个品种的保护参数（品种 > 类别 > 全局默认） */
+  public Policy policy(String symbol, String category) {
+    Policy base = new Policy(Duration.ZERO, failoverAfter, maxDeviation, "pause", null, Duration.ZERO);
+    Policy c = category == null ? null : policies.categories().get(category.toLowerCase(Locale.ROOT));
+    Policy s = policies.symbols().get(symbol.toUpperCase(Locale.ROOT));
+    return (s == null ? (c == null ? base : c.or(base)) : s.or(c == null ? base : c.or(base)));
+  }
+
   /** 映射里的一项 */
   public record Route(String feed, String channel, String code) {
 
@@ -106,6 +196,8 @@ public record QuoteFeedsProperties(String primary, Duration failoverAfter, Durat
     }
   }
 
+  /** 有两个构造方法时，配置绑定要明确用这一个（完整参数） */
+  @org.springframework.boot.context.properties.bind.ConstructorBinding
   public QuoteFeedsProperties {
     primary = blank(primary) ? AllTickFeed.NAME : primary.strip().toLowerCase(Locale.ROOT);
     failoverAfter = failoverAfter == null ? Duration.ofSeconds(10) : failoverAfter;
@@ -121,14 +213,26 @@ public record QuoteFeedsProperties(String primary, Duration failoverAfter, Durat
     itick = itick == null ? new ITick(null, null, null) : itick;
     binance = binance == null ? Binance.off() : binance;
     routes = routes == null ? Map.of() : Map.copyOf(routes);
+    biquote = biquote == null ? Biquote.off() : biquote;
+    policies = policies == null ? new Policies(null, null) : policies;
+    references = references == null ? List.of() : List.copyOf(references);
   }
 
-  /** 这家报价源能用没有：AllTick、iTick 看有没有 token，币安看启用开关 */
+  /** 原来的参数（没有 biquote、保护参数、参考价）：测试和老代码用 */
+  public QuoteFeedsProperties(String primary, Duration failoverAfter, Duration failbackAfter, BigDecimal maxDeviation, Duration crossCheckMaxAge,
+      BigDecimal usdtUsdRate, Duration silenceAlert, Duration reconnectInitial, Duration reconnectMax, Duration idleTimeout, AllTick alltick, ITick itick,
+      Binance binance, Map<String, List<String>> routes) {
+    this(primary, failoverAfter, failbackAfter, maxDeviation, crossCheckMaxAge, usdtUsdRate, silenceAlert, reconnectInitial, reconnectMax, idleTimeout, alltick,
+        itick, binance, routes, null, null, null);
+  }
+
+  /** 这家报价源能用没有：AllTick、iTick 看有没有 token，币安、biquote 看启用开关 */
   public boolean configured(String feed) {
     return switch (feed) {
       case AllTickFeed.NAME -> !alltick.token().isEmpty();
       case ITickFeed.NAME -> !itick.token().isEmpty();
       case BinanceFeed.NAME -> binance.enabled();
+      case BiquoteFeed.NAME -> biquote.enabled();
       default -> false;
     };
   }

@@ -324,7 +324,7 @@ public class UpdateHandler {
     // 过渡兼容（#62 审查）：V46 之前发出的旧按钮带纯数字内部 ID——只认点的人自己的、还在进行中的申请；
     // 认出来照常处理，再补发一个带公开编号的新按钮。2026-12-31 之后删掉这一段（连同 RecoveryApi.legacyOpenId）
     boolean legacy = false;
-    if (found.isEmpty() && code.matches("\\d{1,19}")) {
+    if (found.isEmpty() && code.matches("\\d{1,18}")) { // 18 位以内一定放得进 long，不会解析出错
       found = recovery.legacyOpenId(a.userId(), Long.parseLong(code));
       legacy = found.isPresent();
       if (legacy) code = recovery.publicCode(found.get());

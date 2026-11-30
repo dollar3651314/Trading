@@ -48,11 +48,28 @@ public class Entitlements {
     return catalog.get(symbol).isPresent() && (k.symbols().isEmpty() || k.symbols().contains(symbol));
   }
 
-  /** 闸 2：这一路报价（报价源 feed）能不能给这个 Key。内部测试 Key 不看转售授权 */
+  /**
+   * 闸 2：这一路报价（报价源 feed）能不能给这个 Key。内部测试 Key 不看转售授权。
+   * 11/30：条款不允许转发原始报价的源（biquote，{@link QuoteRouter#NO_REDISTRIBUTION}）一律不给外部 Key，不管授权检查开没开
+   * （品种列表里看不到、报价是 NO_QUOTE、K 线拿不到；源切走后自动恢复）
+   */
   public boolean resaleAllowed(ApiKeys.Key k, String feed, String symbol) {
     if (!k.external()) return true;
+    if (externalBlocked(symbol)) return false;
+    if (feed != null && QuoteRouter.NO_REDISTRIBUTION.contains(feed)) return false;
     if (!licenses.enforced()) return true;
     return feed != null && licenses.allowed(feed, symbol, Use.RESALE);
+  }
+
+  /**
+   * 12/01 审查 🟡4（保守的默认）：外汇、贵金属一律不给外部 Key，不管现在用的是哪家源——这两类的历史报价和 K 线大部分来自 biquote（条款不允许转发）。
+   * 品种列表、报价、K 线、WebSocket 推送都经过 {@link #resaleAllowed}；加密货币照旧（主源币安）。以后要开放，先拿到授权、Amos 同意，再改这里
+   */
+  public static final java.util.Set<String> EXTERNAL_BLOCKED_CATEGORIES = java.util.Set.of("fx", "metal");
+
+  boolean externalBlocked(String symbol) {
+    return catalog.get(symbol).map(s -> s.category() != null && EXTERNAL_BLOCKED_CATEGORIES.contains(s.category().toLowerCase(java.util.Locale.ROOT)))
+        .orElse(false);
   }
 
   /** 这个品种现在在用的报价源；没有为空 */

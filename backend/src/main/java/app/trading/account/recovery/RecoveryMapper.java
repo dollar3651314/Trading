@@ -141,5 +141,8 @@ interface RecoveryMapper {
 
   String publicCodeOf(@org.apache.ibatis.annotations.Param("id") long id);
 
+  /** 过渡兼容（2026-12-31 后删）：id + 客户 + 进行中三个条件都在 SQL 里 */
+  Long legacyOpenId(@org.apache.ibatis.annotations.Param("id") long id, @org.apache.ibatis.annotations.Param("userId") long userId);
+
   int fillPublicCode(@org.apache.ibatis.annotations.Param("id") long id, @org.apache.ibatis.annotations.Param("code") String code);
 }

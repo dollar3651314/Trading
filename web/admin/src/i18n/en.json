@@ -372,6 +372,7 @@
   "configGroup": {
     "adjust": "Balance adjustment",
     "deposit": "Deposits",
+    "fxLimit": "FX limits",
     "hotWallet": "Hot wallet balance alerts",
     "notify": "Notifications",
     "payment": "Wallet provider balance alert",
@@ -396,6 +397,8 @@
     "login_lockThreshold": "Failed sign-ins before lock",
     "notify_marginCallThrottleMinutes": "Margin call throttle",
     "payment_balance_minUsdt": "Wallet provider available balance alert threshold (USDT)",
+    "risk_fx_maxOrderUsd": "FX max notional per order (USD)",
+    "risk_fx_maxUserUsd": "FX max notional per customer, positions + pending orders (USD)",
     "telegram_enabled": "Telegram bot switch",
     "telegram_signup_allowIds": "Telegram user IDs allowed to sign up",
     "telegram_withdraw_enabled": "Telegram customer withdrawals (turn on after batch 4 acceptance)",
