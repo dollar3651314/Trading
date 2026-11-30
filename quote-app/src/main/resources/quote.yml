@@ -67,6 +67,23 @@ quote:
         max-spread-rate: ${FX_QUOTE_GUARD_METAL_MAX_SPREAD:0.01}
         max-tick-jump-rate: ${FX_QUOTE_GUARD_METAL_MAX_JUMP:0.03}
         max-volatility-rate: ${FX_QUOTE_GUARD_METAL_MAX_VOLATILITY:0.035}
+      # 11/30 原油、指数、美股接 biquote（理由见 PR；都是估计值，上线后看告警再调。要改用 Spring 的环境变量写法，例如 QUOTE_MARKET_GUARDS_INDEX_MAXTICKJUMPRATE）
+      # 指数：主要指数日内波动约 1%，正常一跳远小于 0.1%，大跌时一分钟约 1～2%；点差约万分之 0.2～2（11/30 实测 US30 0.002%、HK50 0.02%）
+      index:
+        max-spread-rate: 0.005
+        max-tick-jump-rate: 0.015
+        max-volatility-rate: 0.03
+      # 原油：日内波动约 2～3%，库存数据、欧佩克消息时一分钟能动 2～3%；点差约万分之 1（11/30 实测 USOIL 0.012%）
+      energy:
+        max-spread-rate: 0.005
+        max-tick-jump-rate: 0.03
+        max-volatility-rate: 0.05
+      # 美股（单只股票，代币化价格）：日内波动约 2～4%，消息时一分钟能动 3～5%；点差约万分之 0.3（11/30 实测 AAPLUSDT 0.01 / 359）。
+      # 开盘跳空（含财报）在休市之后，按"跨过休市"自动重新起算，不受这里的单次跳变限制
+      stock:
+        max-spread-rate: 0.01
+        max-tick-jump-rate: 0.04
+        max-volatility-rate: 0.06
     # 异常报价不记成基准；最后一次正常报价超过这么久（休市、断线、真的跳空）才用新价重新起算
     rebase-after: 5m
     # K 线保留条数（v2 第 11.2 节，quote-app 的 kline/KlineRetention，第 2 批第二步从 trading-app 搬来）：每个品种每个周期只保留最近 N 根，每天 UTC 20:10 分批清理一次
@@ -171,19 +188,44 @@ quote:
     #   frozen-pause-after：开市时正在用的源买卖价这么久一点没变（价格冻结）→ 同样暂停开仓；不写 = 不检查
     #   failover-after：多久没报价切备源；max-deviation：两家偏差阈值；on-deviation：pause（暂停开仓，默认）/ switch（切到备源、照常开仓、告警）
     #   switch-back-deviation：switch 之后偏差要低于它、两边都有新价、连续满 failback-after（30 秒）才切回主源（回差带，避免在阈值附近来回切）
+    # 11/30 Amos 批准的秒数（"一同意"）：依据是 11/30 08:01～08:16 UTC（伦敦早盘）真连 biquote 15 分钟，每个代码相邻两条报价的间隔
+    # （原始数据见 PR）。原来外汇 5 秒：这 15 分钟里 21 个货币对合计会暂停开仓 383 次。质量守卫自己 5 秒后就把报价判成过期、不能成交，不受这里影响
     policies:
       categories:
+        # 外汇：主要货币对最长间隔 4～10.5 秒、次要货币对 10～17.7 秒（EURGBP 17.7、AUDUSD 17.5）→ 20 秒；冻结 60 秒
         fx:
-          stale-pause-after: ${FX_QUOTE_FX_STALE_PAUSE_AFTER:5s}
-          frozen-pause-after: ${FX_QUOTE_FX_FROZEN_PAUSE_AFTER:20s}
+          stale-pause-after: ${FX_QUOTE_FX_STALE_PAUSE_AFTER:20s}
+          frozen-pause-after: ${FX_QUOTE_FX_FROZEN_PAUSE_AFTER:60s}
+        # 11/30 指数、原油、美股（biquote 单一来源，没有备源）：指数最长间隔 1.3～9.5 秒（HK50 13.7）→ 15 秒；
+        # 原油最长 6.1 秒、美股（代币化价格）最长 7.4 秒 → 10 秒
+        index:
+          stale-pause-after: 15s
+          frozen-pause-after: 60s
+        energy:
+          stale-pause-after: 10s
+          frozen-pause-after: 30s
+        stock:
+          stale-pause-after: 10s
+          frozen-pause-after: 30s
+        # 贵金属：黄金最长间隔 2.4 秒、白银 5.8 秒（5 秒时白银会切一次币安）→ 过期、切备源都 10 秒；冻结不变
         metal:
-          stale-pause-after: ${FX_QUOTE_METAL_STALE_PAUSE_AFTER:5s}
+          stale-pause-after: ${FX_QUOTE_METAL_STALE_PAUSE_AFTER:10s}
           frozen-pause-after: ${FX_QUOTE_METAL_FROZEN_PAUSE_AFTER:20s}
-          failover-after: ${FX_QUOTE_METAL_FAILOVER_AFTER:5s}
+          failover-after: ${FX_QUOTE_METAL_FAILOVER_AFTER:10s}
           # biquote 现货参考价 对 币安永续：永续有资金费率带来的基差（平时一般在千分之一到二，推断，上线后观察），阈值放到 0.4%
           max-deviation: ${FX_QUOTE_METAL_MAX_DEVIATION:0.004}
           on-deviation: switch
           switch-back-deviation: ${FX_QUOTE_METAL_SWITCH_BACK_DEVIATION:0.002}
+      # 单独设的品种（优先于类别）
+      symbols:
+        # USDCNH：中位数 2.1 秒、p99 17.9 秒、最长 42.1 秒 → 45 秒；冻结 120 秒
+        USDCNH:
+          stale-pause-after: 45s
+          frozen-pause-after: 120s
+        # AUS200（澳洲收盘后的夜盘）：p99 20.4 秒、最长 38.9 秒，15 分钟里 8 次超过 15 秒 → 45 秒；冻结 120 秒
+        AUS200:
+          stale-pause-after: 45s
+          frozen-pause-after: 120s
     # 参考价粗校验（只比较、不当备源）：品种当前价和参考源的中间价偏差超过阈值 → 告警并暂停开仓。外汇没有备源，用币安现货 EURUSDT 粗看 biquote 有没有离谱
     references:
       - symbol: EURUSD
@@ -219,18 +261,22 @@ quote:
       # 交易时段不变（仍按品种配置的贵金属时段）：币安永续 24/7 有价，休市时段的报价照旧被丢弃（MARKET_CLOSED），见 PR 说明
       XAUUSD: ["biquote:hub:XAUUSD", "binance:futures:XAUUSDT", "alltick:fx:GOLD", "itick:forex:XAUUSD$GB"]
       XAGUSD: ["biquote:hub:XAGUSD", "binance:futures:XAGUSDT", "alltick:fx:Silver", "itick:forex:XAGUSD$GB"]
-      XTIUSD: ["alltick:fx:USOIL", "itick:forex:XTIUSD$GB"]
-      XBRUSD: ["alltick:fx:UKOIL", "itick:forex:XBRUSD$GB"]
-      US30: ["alltick:fx:US30", "itick:indices:US30USD$GB"]
-      US500: ["alltick:fx:US500", "itick:indices:SPX500USD$GB"]
-      NAS100: ["alltick:fx:NAS100", "itick:indices:NAS100$GB"]
+      # 11/30 Amos 批准（"A、C"）：原油、指数、美股也走 biquote（主源；AllTick / iTick 留在后面）。biquote 的代码和我们的不一样的：
+      # NAS100→USTEC、GER40→DE30、FRA40→FR40、JPN225→JP225、XTIUSD→USOIL、XBRUSD→UKOIL；原油、指数来自它的 MT5 经纪商行情（和外汇同一路）。
+      # 美股来自它的"aggr"源、代码是 <股票>USDT、7×24 有价：推断是代币化股票 / 永续的价格，不是交易所的成交价（Amos 已接受）；
+      # 我们的交易时段以外的报价照旧被丢弃（MARKET_CLOSED）。US2000（罗素 2000）biquote 没有，照旧没有真实源
+      XTIUSD: ["biquote:hub:USOIL", "alltick:fx:USOIL", "itick:forex:XTIUSD$GB"]
+      XBRUSD: ["biquote:hub:UKOIL", "alltick:fx:UKOIL", "itick:forex:XBRUSD$GB"]
+      US30: ["biquote:hub:US30", "alltick:fx:US30", "itick:indices:US30USD$GB"]
+      US500: ["biquote:hub:US500", "alltick:fx:US500", "itick:indices:SPX500USD$GB"]
+      NAS100: ["biquote:hub:USTEC", "alltick:fx:NAS100", "itick:indices:NAS100$GB"]
       US2000: ["alltick:fx:US2000"]
-      GER40: ["alltick:fx:GER30", "itick:indices:GER40$GB"]
-      UK100: ["alltick:fx:UK100", "itick:indices:UK100$GB"]
-      FRA40: ["alltick:fx:FRA40", "itick:indices:FR40EUR$GB"]
-      JPN225: ["alltick:fx:JPN225", "itick:indices:JPN225$GB"]
-      HK50: ["alltick:fx:HK50", "itick:indices:HKG33$GB"]
-      AUS200: ["alltick:fx:AUS200", "itick:indices:AUS200$GB"]
+      GER40: ["biquote:hub:DE30", "alltick:fx:GER30", "itick:indices:GER40$GB"]
+      UK100: ["biquote:hub:UK100", "alltick:fx:UK100", "itick:indices:UK100$GB"]
+      FRA40: ["biquote:hub:FR40", "alltick:fx:FRA40", "itick:indices:FR40EUR$GB"]
+      JPN225: ["biquote:hub:JP225", "alltick:fx:JPN225", "itick:indices:JPN225$GB"]
+      HK50: ["biquote:hub:HK50", "alltick:fx:HK50", "itick:indices:HKG33$GB"]
+      AUS200: ["biquote:hub:AUS200", "alltick:fx:AUS200", "itick:indices:AUS200$GB"]
       BTCUSD: ["binance:spot:BTCUSDT", "biquote:hub:BTCUSD", "alltick:fx:BTCUSDT", "itick:crypto:BTCUSDT$BA"]
       ETHUSD: ["binance:spot:ETHUSDT", "biquote:hub:ETHUSD", "alltick:fx:ETHUSDT", "itick:crypto:ETHUSDT$BA"]
       SOLUSD: ["binance:spot:SOLUSDT", "biquote:hub:SOLUSD", "alltick:fx:SOLUSDT", "itick:crypto:SOLUSDT$BA"]
@@ -241,8 +287,8 @@ quote:
       LTCUSD: ["binance:spot:LTCUSDT", "biquote:hub:LTCUSD", "alltick:fx:LTCUSDT", "itick:crypto:LTCUSDT$BA"]
       DOTUSD: ["binance:spot:DOTUSDT", "biquote:hub:DOTUSD", "alltick:fx:DOTUSDT", "itick:crypto:DOTUSDT$BA"]
       BCHUSD: ["binance:spot:BCHUSDT", "biquote:hub:BCHUSD", "alltick:fx:BCHUSDT", "itick:crypto:BCHUSDT$BA"]
-      AAPL: ["alltick:stock:AAPL.US", "itick:stock:AAPL$US"]
-      MSFT: ["alltick:stock:MSFT.US", "itick:stock:MSFT$US"]
-      NVDA: ["alltick:stock:NVDA.US", "itick:stock:NVDA$US"]
-      TSLA: ["alltick:stock:TSLA.US", "itick:stock:TSLA$US"]
-      AMZN: ["alltick:stock:AMZN.US", "itick:stock:AMZN$US"]
+      AAPL: ["biquote:hub:AAPLUSDT", "alltick:stock:AAPL.US", "itick:stock:AAPL$US"]
+      MSFT: ["biquote:hub:MSFTUSDT", "alltick:stock:MSFT.US", "itick:stock:MSFT$US"]
+      NVDA: ["biquote:hub:NVDAUSDT", "alltick:stock:NVDA.US", "itick:stock:NVDA$US"]
+      TSLA: ["biquote:hub:TSLAUSDT", "alltick:stock:TSLA.US", "itick:stock:TSLA$US"]
+      AMZN: ["biquote:hub:AMZNUSDT", "alltick:stock:AMZN.US", "itick:stock:AMZN$US"]

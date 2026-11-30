@@ -103,6 +103,8 @@ class LicenseOffLiveTest {
     Key k = externalKey("外汇不对外测试");
     Set<String> codes = symbols(k);
     assertThat(codes).contains("BTCUSD").doesNotContain("EURUSD", "GBPUSD", "XAUUSD", "XAGUSD");
+    // 11/30 起指数、原油、美股也由 biquote 报价：同样不给外部 Key
+    assertThat(codes).doesNotContain("US30", "NAS100", "GER40", "JPN225", "XTIUSD", "XBRUSD", "AAPL", "TSLA", "AMZN");
     var q = c.call(k.id, k.secret, "GET", "/v1/quotes?symbols=EURUSD,XAUUSD,BTCUSD");
     assertThat(q.body().path("items")).hasSize(1);
     assertThat(q.body().path("unavailable").toString()).contains("EURUSD").contains("XAUUSD");
@@ -119,6 +121,27 @@ class LicenseOffLiveTest {
       waitFor(() -> ws.quotes("BTCUSD").size() >= 2);
       assertThat(ws.quotes("EURUSD")).isEmpty();
       assertThat(ws.quotes("XAUUSD")).isEmpty();
+    }
+    // 11/30：指数、原油、美股的报价、K 线、推送同样拿不到
+    push("US30");
+    push("XTIUSD");
+    push("AAPL");
+    var q2 = c.call(k.id, k.secret, "GET", "/v1/quotes?symbols=US30,XTIUSD,AAPL,BTCUSD");
+    assertThat(q2.body().path("items")).hasSize(1);
+    assertThat(q2.body().path("unavailable").toString()).contains("US30").contains("XTIUSD").contains("AAPL");
+    assertThat(c.call(k.id, k.secret, "GET", "/v1/klines?symbol=AAPL&tf=1m").body().toString()).contains("SYMBOL_NOT_AVAILABLE");
+    try (OpenClient.Ws ws = c.connect(k.id, k.secret)) {
+      waitFor(() -> !ws.of("hello").isEmpty());
+      ws.send("{\"op\":\"subscribe\",\"symbols\":[\"US30\",\"XTIUSD\",\"AAPL\",\"BTCUSD\"]}");
+      waitFor(() -> !ws.of("subscribed").isEmpty());
+      assertThat(ws.of("subscribed").getFirst().path("symbols").toString()).isEqualTo("[\"BTCUSD\"]");
+      assertThat(ws.of("error").getFirst().path("symbols").toString()).contains("US30").contains("XTIUSD").contains("AAPL");
+      push("US30");
+      push("AAPL");
+      push("BTCUSD");
+      waitFor(() -> ws.quotes("BTCUSD").size() >= 2);
+      assertThat(ws.quotes("US30")).isEmpty();
+      assertThat(ws.quotes("AAPL")).isEmpty();
     }
     // 内部测试 Key 不受影响（staging-e2e 用它查 EURUSD）
     var cl = c.internal("POST", "/internal/open/clients", "{\"name\":\"内部" + System.nanoTime() + "\",\"email\":\"dev@example.com\",\"note\":\"测试\"}");

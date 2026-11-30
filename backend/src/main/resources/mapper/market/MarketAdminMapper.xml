@@ -29,9 +29,9 @@
   <select id="maxSortOrder" resultType="int">SELECT COALESCE(MAX(sort_order), 0) FROM market_symbol</select>
 
   <insert id="insertSymbol">
-    INSERT INTO market_symbol (code, name_zh, name_en, category, digits, contract_size, unit, base_ccy, quote_ccy, max_leverage, min_lots, max_lots,
+    INSERT INTO market_symbol (code, name_zh, name_en, category, session_tz, digits, contract_size, unit, base_ccy, quote_ccy, max_leverage, min_lots, max_lots,
       lot_step, fee_rate, maintenance_margin_rate, markup, sim_start_price, swap_long, swap_short, hot, open_paused, sort_order, enabled)
-    VALUES (#{code}, #{nameZh}, #{nameEn}, #{category}, #{digits}, #{contractSize}, #{unit}, #{baseCcy}, #{quoteCcy}, #{maxLeverage}, #{minLots},
+    VALUES (#{code}, #{nameZh}, #{nameEn}, #{category}, #{sessionTz}, #{digits}, #{contractSize}, #{unit}, #{baseCcy}, #{quoteCcy}, #{maxLeverage}, #{minLots},
       #{maxLots}, #{lotStep}, #{feeRate}, #{maintenanceMarginRate}, #{markup}, #{simStartPrice}, #{swapLong}, #{swapShort}, #{hot}, #{openPaused}, #{sortOrder}, #{enabled})
   </insert>
 
@@ -40,6 +40,10 @@
   </insert>
 
   <update id="setEnabled">UPDATE market_symbol SET enabled = #{enabled} WHERE code = #{code}</update>
+
+  <select id="sessionZones" resultType="java.util.HashMap">
+    SELECT code, session_tz FROM market_symbol
+  </select>
 
   <select id="sessions" resultType="app.trading.market.admin.MarketAdminMapper$SessionRow">
     SELECT symbol, day_of_week, open_minute, close_minute FROM market_session ORDER BY symbol, day_of_week, open_minute

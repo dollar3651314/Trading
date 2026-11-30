@@ -88,6 +88,11 @@ class BiquoteFeedTest {
     assertThat(sub).contains("\"type\":1").contains("[[\"EURUSD\",\"XAUUSD\"]]");
     await("连接状态是已连接", () -> feed.status().getFirst().state() == QuoteFeed.State.CONNECTED);
 
+    // 11/30：订阅后服务器推一次各代码的状态；不认识的代码记下来（并写警告日志）
+    c.send("{\"type\":1,\"target\":\"ReceiveSubscriptionState\",\"arguments\":[[{\"symbol\":\"EURUSD\",\"state\":\"closed\",\"quoteAgeSeconds\":12.5,"
+        + "\"seeded\":true},{\"symbol\":\"XAUUSD\",\"state\":\"unknown\",\"seeded\":false}]]}" + RS);
+    await("收到订阅状态", () -> feed.unknownCodes().equals(List.of("XAUUSD")));
+
     c.send(tick("XAUUSD", "4170.53", "4170.71", ""));
     FeedTestSupport.Got g = sink.next();
     assertThat(g.feed()).isEqualTo("biquote");

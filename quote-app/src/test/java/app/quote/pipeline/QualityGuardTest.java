@@ -401,4 +401,61 @@ class QualityGuardTest {
     });
     assertThat(g.held()).isEmpty();
   }
+
+  // ---- 11/30 美股接 biquote（代币化价格 7×24 有价）：13:30 UTC 开盘的跳空按"跨过休市"自动重新起算 ----
+
+  @Test
+  void 美股_前一天收盘前最后一条到第二天纽约0930开盘_中间跨过休市_跳空6个百分点自动接受并记一条() {
+    // 和迁移 V48 一样的美股时段：纽约时间周一到周五 09:30～16:00（12 月是冬令时：UTC 14:30～21:00）
+    QuoteProperties stockGuard = new QuoteProperties("none", Duration.ofMillis(500), Duration.ofSeconds(5), Duration.ofMinutes(1), new BigDecimal("0.05"),
+        new BigDecimal("0.10"), new BigDecimal("0.05"), Duration.ofSeconds(60),
+        Map.of("stock", new QuoteProperties.Guard(new BigDecimal("0.01"), new BigDecimal("0.04"), new BigDecimal("0.06"))), Duration.ofMinutes(5));
+    var cat = app.quote.catalog.TestCatalogs.v48();
+    QualityGuard g = new QualityGuard(stockGuard, sym -> "stock", cat::isOpen);
+    Instant mon = Instant.parse("2026-11-30T20:59:30Z");
+    assertThat(cat.isOpen("AAPL", mon)).isTrue();
+    assertThat(g.evaluate(q("AAPL", "359.46", "359.47", mon), mon)).isEqualTo(QuoteStatus.FRESH);
+    // 休市时的报价不进质量守卫（报价主链路按交易时段先丢掉，MARKET_CLOSED），所以下一条就是周二开盘
+    Instant tueOpen = Instant.parse("2026-12-01T14:30:00Z");
+    assertThat(cat.isOpen("AAPL", tueOpen)).isTrue();
+    assertThat(cat.isOpen("AAPL", Instant.parse("2026-12-01T13:30:00Z"))).as("冬天 UTC 13:30 还是盘前").isFalse();
+    assertThat(g.evaluate(q("AAPL", "381.00", "381.01", tueOpen), tueOpen)).as("开盘跳空 6%，超过单次跳变 4%").isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.rebases(mon)).singleElement().satisfies(r -> assertThat(r.how()).isEqualTo("gap"));
+    // 盘中再跳 6%：照常判异常
+    Instant t = tueOpen.plusSeconds(1);
+    assertThat(g.evaluate(q("AAPL", "404.00", "404.01", t), t)).isEqualTo(QuoteStatus.ABNORMAL);
+  }
+
+  // ---- 11/30（V48）：指数每天休市按纽约时间 17:00～18:00，跨过它的跳空自动重新起算（夏令时切换前后都对） ----
+
+  static QualityGuard indexGuard() {
+    QuoteProperties p = new QuoteProperties("none", Duration.ofMillis(500), Duration.ofSeconds(5), Duration.ofMinutes(1), new BigDecimal("0.05"),
+        new BigDecimal("0.10"), new BigDecimal("0.05"), Duration.ofSeconds(60),
+        Map.of("index", new QuoteProperties.Guard(new BigDecimal("0.005"), new BigDecimal("0.015"), new BigDecimal("0.03"))), Duration.ofMinutes(5));
+    var cat = app.quote.catalog.TestCatalogs.v48();
+    return new QualityGuard(p, sym -> "index", cat::isOpen);
+  }
+
+  @Test
+  void 指数_每天休市后跳空2个百分点自动接受_冬天和夏天的休市时间不同也都对() {
+    for (String[] c : new String[][] {{"2026-11-02T21:59:00Z", "2026-11-02T23:00:00Z"}, {"2027-03-15T20:59:00Z", "2027-03-15T22:00:00Z"},
+        {"2026-10-30T19:59:00Z", "2026-11-01T23:00:00Z"}, {"2027-03-12T20:59:00Z", "2027-03-14T22:00:00Z"}}) {
+      QualityGuard g = indexGuard();
+      Instant before = Instant.parse(c[0]);
+      Instant after = Instant.parse(c[1]);
+      assertThat(g.evaluate(q("US30", "50000.0", "50001.0", before), before)).isEqualTo(QuoteStatus.FRESH);
+      assertThat(g.evaluate(q("US30", "51000.0", "51001.0", after), after)).as(c[0] + " → " + c[1]).isEqualTo(QuoteStatus.FRESH);
+      assertThat(g.rebases(before)).singleElement().satisfies(r -> assertThat(r.how()).isEqualTo("gap"));
+    }
+  }
+
+  @Test
+  void 指数_开市时段里断了一阵没跨休市_跳空照样等确认() {
+    QualityGuard g = indexGuard();
+    Instant before = Instant.parse("2026-11-02T15:00:00Z");
+    Instant after = Instant.parse("2026-11-02T15:10:00Z");
+    assertThat(g.evaluate(q("US30", "50000.0", "50001.0", before), before)).isEqualTo(QuoteStatus.FRESH);
+    assertThat(g.evaluate(q("US30", "51000.0", "51001.0", after), after)).isEqualTo(QuoteStatus.ABNORMAL);
+    assertThat(g.held()).containsOnlyKeys("US30");
+  }
 }

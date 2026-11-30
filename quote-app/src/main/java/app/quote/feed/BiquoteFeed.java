@@ -51,6 +51,19 @@ public class BiquoteFeed implements QuoteFeed {
     public String timestamp;
   }
 
+  /**
+   * 11/30：每次 Subscribe 之后服务器推一次 ReceiveSubscriptionState（llms.txt：state = open / closed / unknown）。
+   * unknown = biquote 没有这个代码（写错了，或者它不提供）：写一条警告日志，代码配错了一眼能看到
+   */
+  public static class SubscriptionState {
+    public String symbol;
+    public String state;
+    public Double quoteAgeSeconds;
+    public Boolean seeded;
+  }
+
+  private volatile List<String> unknownCodes = List.of();
+
   private final QuoteFeedsProperties props;
   private final List<String> codes;
   private final QuoteSink sink;
@@ -133,6 +146,7 @@ public class BiquoteFeed implements QuoteFeed {
     HubConnection h = HubConnectionBuilder.create(props.biquote().hubUrl()).withTransport(TransportEnum.WEBSOCKETS)
         .shouldSkipNegotiate(props.biquote().skipNegotiation()).build();
     h.on("ReceiveTick", this::tick, Tick.class);
+    h.on("ReceiveSubscriptionState", this::subscriptionState, SubscriptionState[].class);
     h.onClosed(e -> {
       if (hub != h) return;
       state = State.DISCONNECTED;
@@ -187,6 +201,25 @@ public class BiquoteFeed implements QuoteFeed {
     lastQuoteAt = Instant.now();
     quotes.increment();
     sink.onQuote(NAME, code, t.bid, t.ask, time(t.timestamp));
+  }
+
+  void subscriptionState(SubscriptionState[] states) {
+    if (states == null) return;
+    List<String> unknown = new java.util.ArrayList<>();
+    int open = 0;
+    for (SubscriptionState st : states) {
+      if (st == null || st.symbol == null) continue;
+      if ("unknown".equalsIgnoreCase(st.state)) unknown.add(st.symbol);
+      else if ("open".equalsIgnoreCase(st.state)) open++;
+    }
+    unknownCodes = List.copyOf(unknown);
+    if (!unknown.isEmpty()) log.warn("biquote 不认识这些代码（没有这个品种或代码写错了），收不到报价：{}", unknown);
+    log.info("biquote 订阅状态：{} 个代码，开市 {} 个，不认识 {} 个", states.length, open, unknown.size());
+  }
+
+  /** 上一次订阅时 biquote 说"不认识"的代码 */
+  List<String> unknownCodes() {
+    return unknownCodes;
   }
 
   static Instant time(String ts) {

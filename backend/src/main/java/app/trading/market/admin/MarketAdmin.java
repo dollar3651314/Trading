@@ -210,7 +210,8 @@ class MarketAdmin implements MarketAdminApi {
         for (int d = 1; d <= 7; d++) out.add(new int[] {d, 0, 1440});
       }
       case US_STOCK -> {
-        for (int d = 1; d <= 5; d++) out.add(new int[] {d, 810, 1200});
+        // 11/30（V48）：纽约时间 09:30～16:00（时区 America/New_York，跟着夏令时走；以前是 UTC 13:30～20:00，冬天早一小时）
+        for (int d = 1; d <= 5; d++) out.add(new int[] {d, 570, 960});
       }
     }
     return out;
@@ -293,14 +294,17 @@ class MarketAdmin implements MarketAdminApi {
     String copy = x.copySessionsFrom() == null || x.copySessionsFrom().isBlank() ? null : x.copySessionsFrom().strip();
     String tpl = x.sessionTemplate() == null || x.sessionTemplate().isBlank() ? null : x.sessionTemplate().strip().toUpperCase(Locale.ROOT);
     List<int[]> sessions = List.of();
+    String sessionTz = "UTC";
     if (copy == null && tpl == null) c.add("sessions", "required");
     else if (copy != null && tpl != null) c.add("sessions", "invalid");
     else if (copy != null) {
       sessions = mapper.sessions().stream().filter(s -> s.symbol.equals(copy)).map(s -> new int[] {s.dayOfWeek, s.openMinute, s.closeMinute}).toList();
       if (sessions.isEmpty()) c.add("copySessionsFrom", "invalid");
+      sessionTz = sessionZones().getOrDefault(copy, "UTC"); // 11/30：时段按时区写，复制时连时区一起复制
     } else {
       try {
         sessions = template(SessionTemplate.valueOf(tpl));
+        sessionTz = SessionTemplate.valueOf(tpl) == SessionTemplate.US_STOCK ? "America/New_York" : "UTC";
       } catch (IllegalArgumentException e) {
         c.add("sessionTemplate", "invalid");
       }
@@ -315,6 +319,7 @@ class MarketAdmin implements MarketAdminApi {
     r.nameZh = nameZh;
     r.nameEn = nameEn;
     r.category = category;
+    r.sessionTz = sessionTz;
     r.digits = x.digits();
     r.contractSize = contract;
     r.unit = unitOf(category);
@@ -350,6 +355,14 @@ class MarketAdmin implements MarketAdminApi {
     mapper.setEnabled(code, enabled);
     reloadAfterCommit();
     return before;
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public java.util.Map<String, String> sessionZones() {
+    java.util.Map<String, String> out = new java.util.HashMap<>();
+    for (var r : mapper.sessionZones()) out.put(String.valueOf(r.get("code")), String.valueOf(r.get("session_tz")));
+    return out;
   }
 
   @Override

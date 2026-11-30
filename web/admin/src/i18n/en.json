@@ -1208,7 +1208,7 @@
     "allSymbols": "All symbols",
     "closure": "Closure",
     "date": "Date",
-    "dateHint": "UTC date, today or later",
+    "dateHint": "Date in the symbol's time zone (UTC for FX, metals and crypto), today or later",
     "deleteConfirm": "Delete this holiday?",
     "full": "Closed all day",
     "fullOnlyHint": "Version 1 only supports full-day closures, no early close.",
@@ -1216,7 +1216,7 @@
     "holidays": "Holidays",
     "holidaysSub": "Per symbol, closed all day",
     "noHolidays": "No holidays",
-    "ranges": "Trading hours (UTC)",
+    "ranges": "Trading hours (in the symbol's time zone, DST-aware)",
     "readOnlyHint": "Trading hours are read-only in v1: they affect opening and swaps. Ask engineering to change them.",
     "reasonPh": "e.g. Christmas Day",
     "sub": "Trading hours per symbol (read-only); orders outside them are rejected",
@@ -1227,7 +1227,7 @@
   "sessionTemplate": {
     "crypto": "Crypto: 24/7",
     "fx": "FX / metals / indices / energy: Sun 22:00 – Fri 21:00 (UTC)",
-    "us_stock": "US stocks: Mon–Fri 13:30–20:00 (UTC)"
+    "us_stock": "US stocks: Mon–Fri 09:30–16:00 New York time (DST-aware)"
   },
   "side": {
     "buy": "Buy",
