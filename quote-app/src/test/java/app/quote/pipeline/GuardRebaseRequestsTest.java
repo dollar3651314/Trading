@@ -31,9 +31,16 @@ class GuardRebaseRequestsTest {
   @Autowired JdbcTemplate jdbc;
   @Autowired Clock clock;
 
+  @org.junit.jupiter.api.BeforeEach
+  void noSavedPrice() {
+    // 12/02 起重启后用最后保存的 K 线当基准：清掉以前跑测试留下的 USDCHF K 线，第一条报价当基准
+    jdbc.update("DELETE FROM market_kline WHERE symbol = 'USDCHF'");
+  }
+
   @AfterEach
   void clean() {
     jdbc.update("DELETE FROM quote_guard_rebase_request");
+    jdbc.update("DELETE FROM market_kline WHERE symbol IN ('USDCHF', 'USDCAD')");
     ((MutableClock) clock).reset();
   }
 
@@ -96,5 +103,18 @@ class GuardRebaseRequestsTest {
     ((MutableClock) clock).advance(Duration.ofMinutes(61));
     assertThat(item("quote.guard-rebase").ok()).isTrue();
     assertThat(item("quote.guard-confirm-mismatch").ok()).isTrue();
+  }
+
+  @Test
+  void 重启后_第一次见到的品种用库里最后一根1分钟K线的收盘价当基准_第一条超出阈值的报价是异常() {
+    jdbc.update("DELETE FROM market_kline WHERE symbol = 'USDCAD'");
+    long open = clock.instant().getEpochSecond() / 60 * 60 - 120;
+    jdbc.update("INSERT INTO market_kline (symbol, timeframe, open_time, open, high, low, close, ticks) VALUES ('USDCAD', '1m', ?, 1.40000, 1.40100, 1.39900, 1.40050, 5)",
+        open);
+    BigDecimal far = new BigDecimal("1.45000");
+    assertThat(processor.process(new RawQuote("USDCAD", far, far.add(new BigDecimal("0.00002")), clock.instant())))
+        .as("比保存的 1.4005 高 3.5%，不再不经检查就接受").isEqualTo(QuoteStatus.ABNORMAL);
+    BigDecimal near = new BigDecimal("1.40100");
+    assertThat(processor.process(new RawQuote("USDCAD", near, near.add(new BigDecimal("0.00002")), clock.instant()))).isEqualTo(QuoteStatus.FRESH);
   }
 }

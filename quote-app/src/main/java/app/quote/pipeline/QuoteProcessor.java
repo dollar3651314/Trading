@@ -12,6 +12,7 @@ import jakarta.annotation.PreDestroy;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -58,7 +59,8 @@ public class QuoteProcessor {
     this.klines = klines;
     this.catalog = catalog;
     this.props = props;
-    this.guard = new QualityGuard(props, sym -> catalog.get(sym).map(app.quote.catalog.QuoteSymbol::category).orElse(null), catalog::isOpen);
+    this.guard = new QualityGuard(props, sym -> catalog.get(sym).map(app.quote.catalog.QuoteSymbol::category).orElse(null), catalog::isOpen,
+        sym -> lastSaved(klines, sym));
     this.clock = clock;
     this.metrics = metrics;
     this.stream = stream;
@@ -162,6 +164,14 @@ public class QuoteProcessor {
   public Set<String> openPausedReasons(String symbol) {
     Set<String> s = openPaused.get(symbol);
     return s == null ? Set.of() : Set.copyOf(s);
+  }
+
+  /** 重启后质量守卫的基准：最后一根已保存的 1 分钟 K 线的收盘价，时间取这根 K 线结束的时刻 */
+  static Optional<QualityGuard.Seed> lastSaved(KlineService klines, String symbol) {
+    List<app.quote.kline.Bar> bars = klines.history(symbol, app.quote.protocol.Timeframe.M1, 1);
+    if (bars.isEmpty()) return Optional.empty();
+    app.quote.kline.Bar b = bars.getLast();
+    return Optional.of(new QualityGuard.Seed(b.close(), Instant.ofEpochSecond(b.time() + app.quote.protocol.Timeframe.M1.seconds)));
   }
 
   /** 质量守卫：备源 / 参考价是否认同某个价位（{@code feed.QuoteRouter} 设置，情况 (b) 自动重新起算基准用） */
