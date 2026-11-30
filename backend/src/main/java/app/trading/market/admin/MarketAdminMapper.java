@@ -16,6 +16,8 @@ interface MarketAdminMapper {
     String nameZh;
     String nameEn;
     String category;
+    /** 11/30（V48）：交易时段的时区 */
+    String sessionTz;
     int digits;
     BigDecimal contractSize;
     String unit;
@@ -71,6 +73,9 @@ interface MarketAdminMapper {
   void setEnabled(@Param("code") String code, @Param("enabled") boolean enabled);
 
   List<SessionRow> sessions();
+
+  /** 11/30（V48）：品种 → 交易时段的时区 */
+  List<java.util.Map<String, Object>> sessionZones();
 
   List<HolidayRow> holidays(@Param("from") LocalDate from);
 

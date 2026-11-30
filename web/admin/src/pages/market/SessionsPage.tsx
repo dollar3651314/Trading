@@ -82,7 +82,18 @@ export function SessionsPage() {
         onRetry={sessions.reload}
         dataSource={rows}
         columns={[
-          { title: t('sessions.symbol'), dataIndex: 'symbol', render: (v: string) => <b className="num">{v}</b> },
+          {
+            title: t('sessions.symbol'),
+            dataIndex: 'symbol',
+            // 11/30：时段按品种的时区写（美股、指数、原油按当地时间，跟着夏令时走）
+            render: (v: string, r: TradingSession) => (
+              <>
+                <b className="num">{v}</b>
+                <br />
+                <small className="muted">{r.timeZone}</small>
+              </>
+            ),
+          },
           {
             title: t('sessions.ranges'),
             key: 'r',

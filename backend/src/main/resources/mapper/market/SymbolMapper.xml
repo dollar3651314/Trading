@@ -13,6 +13,10 @@
     SELECT symbol, day_of_week, open_minute, close_minute FROM market_session
   </select>
 
+  <select id="sessionZones" resultType="app.trading.market.config.SymbolMapper$ZoneRow">
+    SELECT code, session_tz FROM market_symbol
+  </select>
+
   <select id="holidays" resultType="app.trading.market.config.SymbolMapper$HolidayRow">
     SELECT symbol, trade_date FROM market_holiday WHERE trade_date &gt;= #{since}
   </select>

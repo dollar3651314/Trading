@@ -31,6 +31,7 @@ public class SymbolCatalog implements SimulatedQuoteSource.SimStartPrices {
   private volatile Map<String, QuoteSymbol> symbols = Map.of();
   private volatile Map<String, List<int[]>[]> sessions = Map.of();
   private volatile Set<String> holidays = Set.of();
+  private volatile Map<String, java.time.ZoneId> zones = Map.of();
 
   SymbolCatalog(CatalogRepository repo, Clock clock) {
     this.repo = repo;
@@ -50,9 +51,23 @@ public class SymbolCatalog implements SimulatedQuoteSource.SimStartPrices {
     }
     Set<String> h = new HashSet<>();
     for (HolidayRow r : repo.holidays(LocalDate.now(clock).minusDays(1))) h.add(r.symbol() + "|" + r.tradeDate());
+    Map<String, java.time.ZoneId> z = new HashMap<>();
+    repo.zones().forEach((code, tz) -> {
+      try {
+        z.put(code, java.time.ZoneId.of(tz == null || tz.isBlank() ? "UTC" : tz.strip()));
+      } catch (java.time.DateTimeException e) {
+        z.put(code, ZoneOffset.UTC);
+      }
+    });
     symbols = s;
     sessions = sess;
     holidays = h;
+    zones = z;
+  }
+
+  /** 11/30：这个品种的交易时段、休市日按哪个时区解释（没配置时 UTC） */
+  public java.time.ZoneId zone(String code) {
+    return zones.getOrDefault(code, ZoneOffset.UTC);
   }
 
   /** 填了模拟起始价的品种（模拟源启动和同步后从这里读） */
@@ -71,7 +86,7 @@ public class SymbolCatalog implements SimulatedQuoteSource.SimStartPrices {
   }
 
   /**
-   * 这个品种的每周交易时段（UTC，第 3 批对外品种列表用）：周几（1=周一 … 7=周日）→ [开始分钟, 结束分钟) 的列表；没有配置为空。
+   * 这个品种的每周交易时段（按 {@link #zone} 的当地时间；对外品种列表只给外部 Key 看加密货币，都是 UTC。第 3 批对外品种列表用）：周几（1=周一 … 7=周日）→ [开始分钟, 结束分钟) 的列表；没有配置为空。
    */
   public Map<Integer, List<int[]>> sessions(String code) {
     List<int[]>[] week = sessions.get(code);
@@ -81,8 +96,9 @@ public class SymbolCatalog implements SimulatedQuoteSource.SimStartPrices {
     return out;
   }
 
+  /** 按品种的时区（{@link #zone}）换算后再看星期几、几点、是不是休市日（11/30 起，美股、指数、原油按当地时间，跟着夏令时走） */
   public boolean isOpen(String code, Instant at) {
-    ZonedDateTime t = at.atZone(ZoneOffset.UTC);
+    ZonedDateTime t = at.atZone(zone(code));
     LocalDate d = t.toLocalDate();
     if (holidays.contains("*|" + d) || holidays.contains(code + "|" + d)) return false;
     List<int[]>[] week = sessions.get(code);

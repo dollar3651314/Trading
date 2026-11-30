@@ -23,7 +23,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class CatalogSync {
 
-  record Symbol(String code, String category, Integer digits, BigDecimal simStartPrice, String nameZh, String nameEn) {}
+  /** sessionTz：11/30（交易端 V48）交易时段按哪个时区解释；老版本 trading-app 不带时按 UTC */
+  record Symbol(String code, String category, Integer digits, BigDecimal simStartPrice, String nameZh, String nameEn, String sessionTz) {}
 
   record Session(String symbol, Integer dayOfWeek, Integer openMinute, Integer closeMinute) {}
 
@@ -47,12 +48,20 @@ class CatalogSync {
   ResponseEntity<Map<String, Object>> sync(@RequestBody Body b) {
     if (b == null || b.symbols() == null || b.symbols().isEmpty()) return bad("symbols 不能为空");
     List<QuoteSymbol> symbols = new ArrayList<>();
+    Map<String, String> zones = new java.util.HashMap<>();
     for (Symbol s : b.symbols()) {
       if (s == null || s.code() == null || !CODE.matcher(s.code()).matches() || s.category() == null || s.category().isBlank() || s.digits() == null
           || s.digits() < 0 || s.digits() > 10 || (s.simStartPrice() != null && s.simStartPrice().signum() <= 0)) {
         return bad("品种格式不对：" + (s == null ? null : s.code()));
       }
       symbols.add(new QuoteSymbol(s.code(), s.category(), s.digits(), s.simStartPrice(), cut(s.nameZh()), cut(s.nameEn())));
+      if (s.sessionTz() != null && !s.sessionTz().isBlank()) {
+        try {
+          zones.put(s.code(), java.time.ZoneId.of(s.sessionTz().strip()).getId());
+        } catch (java.time.DateTimeException e) {
+          return bad("时区不认识：" + s.code() + " " + s.sessionTz());
+        }
+      }
     }
     List<SessionRow> sessions = new ArrayList<>();
     for (Session s : b.sessions() == null ? List.<Session>of() : b.sessions()) {
@@ -67,7 +76,7 @@ class CatalogSync {
       if (h == null || h.symbol() == null || h.date() == null) return bad("休市日格式不对");
       holidays.add(new HolidayRow(h.symbol(), h.date()));
     }
-    repo.replace(symbols, sessions, holidays);
+    repo.replace(symbols, sessions, holidays, zones);
     catalog.reload();
     SimulatedQuoteSource sim = simulated.getIfAvailable();
     List<String> seeded = sim == null ? List.of() : sim.seedFromDatabase();

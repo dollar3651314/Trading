@@ -40,7 +40,7 @@ class GuardRebaseRequestsTest {
   @AfterEach
   void clean() {
     jdbc.update("DELETE FROM quote_guard_rebase_request");
-    jdbc.update("DELETE FROM market_kline WHERE symbol IN ('USDCHF', 'USDCAD')");
+    jdbc.update("DELETE FROM market_kline WHERE symbol IN ('USDCHF', 'USDCAD', 'US30')");
     ((MutableClock) clock).reset();
   }
 
@@ -116,5 +116,15 @@ class GuardRebaseRequestsTest {
         .as("比保存的 1.4005 高 3.5%，不再不经检查就接受").isEqualTo(QuoteStatus.ABNORMAL);
     BigDecimal near = new BigDecimal("1.40100");
     assertThat(processor.process(new RawQuote("USDCAD", near, near.add(new BigDecimal("0.00002")), clock.instant()))).isEqualTo(QuoteStatus.FRESH);
+  }
+
+  @Test
+  void 美股在交易时段以外的报价直接丢掉_MARKET_CLOSED_不进质量守卫() {
+    // 测试时钟是 2026-10-14（周三）10:00 UTC：美股（13:30–20:00）没开盘；biquote 的美股是 7×24 有价，这时来的报价不用
+    BigDecimal b = new BigDecimal("359.46");
+    assertThat(processor.process(new RawQuote("AAPL", b, b.add(new BigDecimal("0.01")), clock.instant()))).isEqualTo(QuoteStatus.MARKET_CLOSED);
+    // 指数、原油（周日 22:00 到周五 21:00）这时开市
+    BigDecimal i = new BigDecimal("50995.5");
+    assertThat(processor.process(new RawQuote("US30", i, i.add(new BigDecimal("0.9")), clock.instant()))).isNotEqualTo(QuoteStatus.MARKET_CLOSED);
   }
 }

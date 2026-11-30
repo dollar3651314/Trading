@@ -766,7 +766,7 @@ export type SymbolPatch = Partial<
   >
 > & { simStartPrice?: string };
 
-/** 新增品种的交易时段模板（UTC）：fx 周日 22:00–周五 21:00；crypto 全天候；us_stock 周一至周五 13:30–20:00 */
+/** 新增品种的交易时段模板：fx 周日 22:00–周五 21:00（UTC）；crypto 全天候（UTC）；us_stock 纽约时间周一至周五 09:30–16:00 */
 export type SessionTemplate = 'fx' | 'crypto' | 'us_stock';
 
 /**
@@ -802,9 +802,10 @@ export interface SymbolQuery extends PageQuery {
   missingSwap?: boolean;
 }
 
-/** 一个品种一周的交易时段（UTC，只读，后台方案第 9 节）；day 1 = 周一 … 7 = 周日 */
+/** 一个品种一周的交易时段（只读，后台方案第 9 节）；day 1 = 周一 … 7 = 周日。11/30 起按 timeZone 的当地时间（跟着夏令时走） */
 export interface TradingSession {
   symbol: string;
+  timeZone: string;
   ranges: { day: number; open: string; close: string }[];
 }
 

@@ -59,7 +59,8 @@ class MarketOps {
   record Range(int day, String open, String close) {}
 
   /** 一个品种一周的交易时段（UTC）；day 1=周一 … 7=周日 */
-  record SessionView(String symbol, List<Range> ranges) {}
+  /** timeZone：11/30 起时段按这个时区的当地时间写（UTC / America/New_York / Asia/Hong_Kong / Australia/Sydney） */
+  record SessionView(String symbol, String timeZone, List<Range> ranges) {}
 
   record HolidayView(String id, String date, String symbol, String reason) {}
 
@@ -208,7 +209,8 @@ class MarketOps {
     for (MarketAdminApi.Session s : market.sessions()) {
       by.computeIfAbsent(s.symbol(), k -> new ArrayList<>()).add(new Range(s.dayOfWeek(), hhmm(s.openMinute()), hhmm(s.closeMinute())));
     }
-    return by.entrySet().stream().map(e -> new SessionView(e.getKey(), e.getValue())).toList();
+    Map<String, String> zones = market.sessionZones();
+    return by.entrySet().stream().map(e -> new SessionView(e.getKey(), zones.getOrDefault(e.getKey(), "UTC"), e.getValue())).toList();
   }
 
   static String hhmm(int minutes) {
