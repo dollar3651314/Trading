@@ -119,11 +119,12 @@ const sessionRanges: Record<SymbolCategory, Range[]> = {
   energy: fxWeek('23:00', '21:58'),
   index: fxWeek('23:00', '21:15'),
   crypto: [1, 2, 3, 4, 5, 6, 7].map((day) => ({ day, open: '00:00', close: '24:00' })),
-  stock: weekdays('13:30', '20:00'),
+  stock: weekdays('09:30', '16:00'),
 };
 
-export function buildSessions(): { symbol: string; ranges: Range[] }[] {
-  return seeds.map((s) => ({ symbol: s.code, ranges: sessionRanges[s.cat] }));
+export function buildSessions(): { symbol: string; timeZone: string; ranges: Range[] }[] {
+  // 11/30（V48）：美股按纽约时间
+  return seeds.map((s) => ({ symbol: s.code, timeZone: s.cat === 'stock' ? 'America/New_York' : 'UTC', ranges: sessionRanges[s.cat] }));
 }
 
 /** 已录入隔夜费率的品种（示意） */

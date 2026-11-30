@@ -14,6 +14,11 @@ interface SymbolMapper {
 
   List<SessionRow> sessions();
 
+  /** 11/30（V48）：每个品种的交易时段按哪个时区解释 */
+  List<ZoneRow> sessionZones();
+
+  record ZoneRow(String code, String sessionTz) {}
+
   List<HolidayRow> holidays(@Param("since") java.time.LocalDate since);
 
   /** 启用的、填了模拟起始价的品种（同步给报价服务） */

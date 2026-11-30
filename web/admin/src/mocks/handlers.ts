@@ -1183,7 +1183,7 @@ export function createSymbol(input: SymbolCreateInput, reason: string): Promise<
       : input.sessionTemplate === 'crypto'
         ? [1, 2, 3, 4, 5, 6, 7].map((day) => ({ day, open: '00:00', close: '24:00' }))
         : input.sessionTemplate === 'us_stock'
-          ? [1, 2, 3, 4, 5].map((day) => ({ day, open: '13:30', close: '20:00' }))
+          ? [1, 2, 3, 4, 5].map((day) => ({ day, open: '09:30', close: '16:00' }))
           : [{ day: 7, open: '22:00', close: '24:00' }, ...[1, 2, 3, 4].map((day) => ({ day, open: '00:00', close: '24:00' })), { day: 5, open: '00:00', close: '21:00' }];
     const s: TradingSymbol = {
       code,
@@ -1213,7 +1213,8 @@ export function createSymbol(input: SymbolCreateInput, reason: string): Promise<
     db.symbols.push(s);
     // 有起始价：模拟报价源立即开始给它报价（原型里就是"有最后报价时间"）
     if (sim) quotedSymbols.add(code);
-    db.sessions.push({ symbol: code, ranges });
+    const timeZone = copy ? (db.sessions.find((x) => x.symbol === copy)?.timeZone ?? 'UTC') : input.sessionTemplate === 'us_stock' ? 'America/New_York' : 'UTC';
+    db.sessions.push({ symbol: code, timeZone, ranges });
     const after: Record<string, AuditValue> = { ...(s as unknown as Record<string, AuditValue>), sessions: copy ? `copy:${copy}` : `template:${input.sessionTemplate}` };
     audit('symbol.create', code, true, r, null, after);
     return withQuoteTime(s);

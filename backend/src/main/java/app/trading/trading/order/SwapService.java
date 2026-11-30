@@ -71,7 +71,10 @@ class SwapService {
       LocalDate day = today.minusDays(back);
       LocalDateTime at = day.atTime(props.rolloverTime());
       if (at.toInstant(ZoneOffset.UTC).isAfter(now)) continue;
-      List<String> symbols = market.symbols().stream().map(SymbolSpec::code).filter(c -> market.isTradingDay(c, day)).toList();
+      // 11/30（V48）：结算时刻（UTC 22:00）落在品种当地的哪一天，按那一天看是不是交易日（外汇、加密货币仍是 UTC，和以前一样）
+      Instant rollover = at.toInstant(ZoneOffset.UTC);
+      List<String> symbols = market.symbols().stream().map(SymbolSpec::code)
+          .filter(c -> market.isTradingDay(c, rollover.atZone(market.sessionZone(c)).toLocalDate())).toList();
       if (symbols.isEmpty()) continue;
       for (PositionRow p : mapper.swapDue(day, at, symbols)) {
         try {

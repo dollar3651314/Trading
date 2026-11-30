@@ -45,7 +45,7 @@ public interface MarketAdminApi {
     FX,
     /** 加密货币：全天候 */
     CRYPTO,
-    /** 美股：周一到周五 13:30–20:00 */
+    /** 美股：纽约时间周一到周五 09:30–16:00（11/30 起按 America/New_York，跟着夏令时走） */
     US_STOCK
   }
 
@@ -91,6 +91,9 @@ public interface MarketAdminApi {
   Symbol setEnabled(String code, boolean enabled);
 
   List<Session> sessions();
+
+  /** 11/30（V48）：品种 → 交易时段的时区（IANA 名；没配置的是 UTC） */
+  java.util.Map<String, String> sessionZones();
 
   List<Holiday> holidays(LocalDate from);
 

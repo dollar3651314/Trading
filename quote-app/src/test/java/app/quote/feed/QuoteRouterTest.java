@@ -438,16 +438,37 @@ class QuoteRouterTest {
     assertThat(routes.get("BTCUSD").get(1).code()).isEqualTo("BTCUSD");
     List<String> biquote = routes.entrySet().stream().filter(e -> e.getValue().stream().anyMatch(x -> x.feed().equals("biquote"))).map(Map.Entry::getKey)
         .sorted().toList();
-    assertThat(biquote).as("biquote 给 21 个外汇、黄金白银、10 个加密货币").hasSize(33).containsAll(binance);
+    assertThat(biquote).as("biquote 给 21 个外汇、黄金白银、10 个加密货币；11/30 起加 9 个指数、2 个原油、5 只美股（US2000 没有）").hasSize(49)
+        .containsAll(binance).contains("US30", "NAS100", "GER40", "XTIUSD", "XBRUSD", "AAPL", "AMZN").doesNotContain("US2000");
     List<String> biquoteFirst = routes.entrySet().stream().filter(e -> e.getValue().getFirst().feed().equals("biquote")).map(Map.Entry::getKey).sorted().toList();
-    assertThat(biquoteFirst).as("biquote 当主源的：21 个外汇和黄金、白银").hasSize(23).contains("EURUSD", "USDCNH", "XAUUSD", "XAGUSD").doesNotContain("BTCUSD");
-    routes.forEach((sym, l) -> l.stream().filter(x -> x.feed().equals("biquote")).forEach(x -> assertThat(x.code()).isEqualTo(sym)));
+    assertThat(biquoteFirst).as("biquote 当主源的：21 个外汇、黄金白银、9 个指数、2 个原油、5 只美股").hasSize(39)
+        .contains("EURUSD", "USDCNH", "XAUUSD", "XAGUSD", "US30", "HK50", "XTIUSD", "TSLA").doesNotContain("BTCUSD", "US2000");
+    // biquote 的代码：和品种代码一样，除了下面这些（11/30 协调员在 biquote 上核对过，都在报价）
+    Map<String, String> different = Map.ofEntries(Map.entry("NAS100", "USTEC"), Map.entry("GER40", "DE30"), Map.entry("FRA40", "FR40"),
+        Map.entry("JPN225", "JP225"), Map.entry("XTIUSD", "USOIL"), Map.entry("XBRUSD", "UKOIL"), Map.entry("AAPL", "AAPLUSDT"), Map.entry("MSFT", "MSFTUSDT"),
+        Map.entry("NVDA", "NVDAUSDT"), Map.entry("TSLA", "TSLAUSDT"), Map.entry("AMZN", "AMZNUSDT"));
+    routes.forEach((sym, l) -> l.stream().filter(x -> x.feed().equals("biquote"))
+        .forEach(x -> assertThat(x.code()).as(sym).isEqualTo(different.getOrDefault(sym, sym))));
+    // 指数、原油、美股原来的 AllTick / iTick 留在后面当候补
+    assertThat(routes.get("NAS100")).extracting(QuoteFeedsProperties.Route::feed).containsExactly("biquote", "alltick", "itick");
+    assertThat(routes.get("AAPL")).extracting(QuoteFeedsProperties.Route::feed).containsExactly("biquote", "alltick", "itick");
+    assertThat(routes.get("US2000")).extracting(QuoteFeedsProperties.Route::feed).containsExactly("alltick");
+    assertThat(p.policy("US30", "index").stalePauseAfter()).isEqualTo(Duration.ofSeconds(15));
+    assertThat(p.policy("US30", "index").frozenPauseAfter()).isEqualTo(Duration.ofSeconds(60));
+    assertThat(p.policy("XTIUSD", "energy").stalePauseAfter()).isEqualTo(Duration.ofSeconds(10));
+    assertThat(p.policy("AAPL", "stock").frozenPauseAfter()).isEqualTo(Duration.ofSeconds(30));
     assertThat(p.biquote().enabled()).as("代码默认关闭（部署配置默认打开）").isFalse();
     assertThat(p.biquote().hubUrl()).isEqualTo("https://biquote.io/hubs/tick");
-    assertThat(p.policy("EURUSD", "fx").stalePauseAfter()).isEqualTo(Duration.ofSeconds(5));
+    // 11/30 Amos 批准（按 biquote 实测的报价间隔）：外汇 20 秒 / 冻结 60 秒；USDCNH、AUS200 45 秒 / 120 秒；贵金属过期、切备源 10 秒
+    assertThat(p.policy("EURUSD", "fx").stalePauseAfter()).isEqualTo(Duration.ofSeconds(20));
+    assertThat(p.policy("EURUSD", "fx").frozenPauseAfter()).isEqualTo(Duration.ofSeconds(60));
+    assertThat(p.policy("USDCNH", "fx").stalePauseAfter()).isEqualTo(Duration.ofSeconds(45));
+    assertThat(p.policy("USDCNH", "fx").frozenPauseAfter()).isEqualTo(Duration.ofSeconds(120));
+    assertThat(p.policy("AUS200", "index").stalePauseAfter()).isEqualTo(Duration.ofSeconds(45));
+    assertThat(p.policy("AUS200", "index").frozenPauseAfter()).isEqualTo(Duration.ofSeconds(120));
     assertThat(p.policy("EURUSD", "fx").switchOnDeviation()).isFalse();
-    assertThat(p.policy("XAUUSD", "metal").stalePauseAfter()).isEqualTo(Duration.ofSeconds(5));
-    assertThat(p.policy("XAUUSD", "metal").failoverAfter()).isEqualTo(Duration.ofSeconds(5));
+    assertThat(p.policy("XAUUSD", "metal").stalePauseAfter()).isEqualTo(Duration.ofSeconds(10));
+    assertThat(p.policy("XAUUSD", "metal").failoverAfter()).isEqualTo(Duration.ofSeconds(10));
     assertThat(p.policy("XAUUSD", "metal").maxDeviation()).isEqualByComparingTo("0.004");
     assertThat(p.policy("XAUUSD", "metal").switchOnDeviation()).isTrue();
     assertThat(p.policy("BTCUSD", "crypto").stalePauseAfter()).isEqualTo(Duration.ZERO);
