@@ -98,15 +98,35 @@ export function maxNotional(side: Side, s: AmountSymbol, m: AmountMarket): numbe
   return Math.floor(Number(s.maxLots) * Number(s.contractSize) * price(side, m) * m.usdRate * 100) / 100;
 }
 
-/** 金额 → 手数：按步长就近取整；正好在上限附近时向下取，保证实际金额不超过上限 */
-export function quoteFor(side: Side, s: AmountSymbol, m: AmountMarket, n: number): AmountQuote {
+/** 按步长取整后的手数 → 报价（实际金额按分四舍五入，手续费按实际金额） */
+function quoteOf(side: Side, s: AmountSymbol, m: AmountMarket, q: number): AmountQuote {
   const p = price(side, m);
-  const step = Number(s.lotStep);
-  const unit = Number(s.contractSize) * p * m.usdRate * step;
-  const q = Math.min(Math.round(n / unit), Math.floor(maxNotional(side, s, m) / unit + 1e-9));
-  const lotsNum = q * step;
+  const lotsNum = q * Number(s.lotStep);
   const notional = r2(lotsNum * Number(s.contractSize) * p * m.usdRate);
   return { price: p, lots: lotsNum.toFixed(stepDecimals(s.lotStep)), lotsNum, notional, fee: r2(notional * Number(s.feeRate)) };
+}
+
+/** 最大手数换成步数（按手数算，不按取到分的最大金额算：非 USD 报价时按分取整会少一步，PR #87 审查） */
+function maxSteps(s: AmountSymbol): number {
+  return Math.floor(Number(s.maxLots) / Number(s.lotStep) + 1e-9);
+}
+
+/** 金额 → 手数：按步长就近取整，不超过最大手数 */
+export function quoteFor(side: Side, s: AmountSymbol, m: AmountMarket, n: number): AmountQuote {
+  const unit = Number(s.contractSize) * price(side, m) * m.usdRate * Number(s.lotStep);
+  return quoteOf(side, s, m, Math.min(Math.round(n / unit), maxSteps(s)));
+}
+
+/**
+ * 取整后实际金额（不按分取整，和服务端一样按 价格 × 手数 × 合约 × 汇率 比）不能少于本金：少了就往上加到第一个够本金的步数（不超过最大手数）；
+ * 加不上去返回 null（显示"不能少于本金"）。服务端规则相同：名义 < 本金 → AMOUNT_BELOW_MARGIN（按成交价，行情变动时仍可能被拒）
+ */
+export function quoteNotBelow(side: Side, s: AmountSymbol, m: AmountMarket, q: AmountQuote, margin: number): AmountQuote | null {
+  const perLot = Number(s.contractSize) * q.price * m.usdRate;
+  if (q.lotsNum * perLot >= margin - 1e-9) return q;
+  const steps = Math.ceil(margin / (perLot * Number(s.lotStep)) - 1e-9);
+  if (steps > maxSteps(s)) return null;
+  return quoteOf(side, s, m, steps);
 }
 
 export function marginOf(st: AmountState): number | null {
@@ -155,8 +175,10 @@ export function evaluate(st: AmountState, s: AmountSymbol, m: AmountMarket): Amo
     return { ok: false, error: M > minN ? { field: 'value', key: 'notBelowMargin', min: M } : { field: 'value', key: 'min', min: minN } };
   }
   const maxN = maxNotional(st.side, s, m);
-  if (N > maxN + 1e-9) return { ok: false, error: { field: 'value', key: 'maxLots', max: maxN, lots: s.maxLots } };
-  const q = quoteFor(st.side, s, m, N);
+  // 最大金额按分向下取整；正好填最大金额（差 1 分以内）也算没超（PR #87 审查）
+  if (N > maxN + 0.01 + 1e-9) return { ok: false, error: { field: 'value', key: 'maxLots', max: maxN, lots: s.maxLots } };
+  const q = quoteNotBelow(st.side, s, m, quoteFor(st.side, s, m, N), M);
+  if (q === null) return { ok: false, error: { field: 'value', key: 'notBelowMargin', min: M } };
   if (M + q.fee > m.available + 1e-9) return { ok: false, error: { field: 'margin', key: 'balanceMax', max: maxMargin(st, s, m) } };
   const d = M / (q.lotsNum * Number(s.contractSize) * m.usdRate);
   const liq = st.side === 'buy' ? q.price - d : q.price + d;
@@ -195,4 +217,17 @@ export function fmt(x: number, d = 2): string {
 /** 整数金额不带小数，否则 2 位 */
 export function fmtAmt(x: number): string {
   return Number.isInteger(r2(x)) ? fmt(x, 0) : fmt(x, 2);
+}
+
+/**
+ * 滑杆的键盘操作：→ / ↑ / PageUp 到下一档，← / ↓ / PageDown 到上一档，Home / End 到 ×10 / ×1000。
+ * 自己填的金额（不在档位上）按当前倍数找相邻的档。返回 undefined = 不是这些键；null = 已经到头。
+ */
+export function keySnap(key: string, k: number | null): number | null | undefined {
+  const cur = k ?? SNAPS[0];
+  if (key === 'Home') return SNAPS[0];
+  if (key === 'End') return SNAPS[SNAPS.length - 1];
+  if (key === 'ArrowRight' || key === 'ArrowUp' || key === 'PageUp') return SNAPS.find((x) => x > cur + 1e-9) ?? null;
+  if (key === 'ArrowLeft' || key === 'ArrowDown' || key === 'PageDown') return [...SNAPS].reverse().find((x) => x < cur - 1e-9) ?? null;
+  return undefined;
 }

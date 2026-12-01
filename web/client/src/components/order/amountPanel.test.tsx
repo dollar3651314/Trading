@@ -7,14 +7,21 @@ import { vi } from 'vitest';
 import { SYMBOL_SEEDS } from '../../mocks/data/symbols';
 import { renderPage } from '../../test/renderApp';
 import { OrderPanel } from '../OrderPanel';
+import { ApiError } from '../../api/errors';
 
 const placed = vi.hoisted(() => [] as unknown[]);
+const failNext = vi.hoisted(() => ({ err: null as unknown }));
 vi.mock('../../api/trading', async (orig) => {
   const m = await orig<typeof import('../../api/trading')>();
   return {
     ...m,
     placeOrder: (req: unknown) => {
       placed.push(req);
+      if (failNext.err) {
+        const e = failNext.err;
+        failNext.err = null;
+        return Promise.reject(e);
+      }
       return m.placeOrder(req as Parameters<typeof m.placeOrder>[0]);
     },
   };
@@ -106,5 +113,33 @@ describe('按金额下单（原型 B）', () => {
     expect(req).toMatchObject({ symbol: 'XAUUSD', type: 'market', side: 'buy', mode: 'amount', margin: '100.00' });
     expect(req.lots).toMatch(/^\d+\.\d{3}$/);
     expect(req).not.toHaveProperty('leverage');
+  });
+});
+
+describe('PR #87 审查', () => {
+  it('滑杆可以用键盘：→ 到下一档、← 到上一档、End 到 ×1000', async () => {
+    renderPage(<OrderPanel symbol={xau} inline />, '/trade/XAUUSD');
+    const range = await screen.findByTestId('am-range');
+    expect(screen.getByTestId('am-snap-100')).toHaveClass('on');
+    fireEvent.keyDown(range, { key: 'ArrowRight' });
+    expect(screen.getByTestId('am-snap-200')).toHaveClass('on');
+    expect(screen.getByTestId('am-value')).toHaveValue('20,000');
+    fireEvent.keyDown(range, { key: 'ArrowLeft' });
+    fireEvent.keyDown(range, { key: 'ArrowLeft' });
+    expect(screen.getByTestId('am-snap-50')).toHaveClass('on');
+    fireEvent.keyDown(range, { key: 'End' });
+    expect(screen.getByTestId('am-snap-1000')).toHaveClass('on');
+  });
+
+  it('服务端拒单"超过持仓上限"：显示成金额框下面一条红字（客户端不知道单客户上限），不弹横幅；改金额后消失', async () => {
+    renderPage(<OrderPanel symbol={xau} inline />, '/trade/XAUUSD');
+    failNext.err = new ApiError('positionLimit', undefined, 400);
+    fireEvent.click(await screen.findByTestId('am-submit'));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认买入' }));
+    expect(await screen.findByTestId('am-value-err')).toHaveTextContent('超过单个账户的持仓上限');
+    expect(screen.queryByText('下单被拒绝')).toBeNull();
+    fireEvent.click(screen.getByTestId('am-snap-50'));
+    expect(screen.queryByTestId('am-value-err')).toBeNull();
   });
 });

@@ -6,7 +6,7 @@ import { ApiError } from '../api/errors';
 import type { Account, CloseResult, HistoryItem, HistoryKind, Page, PendingOrder, PlaceOrderRequest, PlaceOrderResult, Position, Quote, Side } from '../api/types';
 import { add, cmp, dec, div, mul, neg, sub, toFixed, ZERO, type Dec } from '../lib/decimal';
 import { validateCloseLots } from '../lib/validators';
-import { formatAmount, formatLots, formatPrice } from '../lib/format';
+import { formatAmount, formatLots, formatPrice, lotDecimals } from '../lib/format';
 import { availableFunds, closePrice, estimateOrder, execPrice, liquidationAfterAddMargin, notionalUsd, pnlAt, positionPnl } from '../lib/trading';
 import { emit } from './bus';
 import { db } from './db';
@@ -238,13 +238,15 @@ export function closePosition(id: string, lots?: string): Promise<CloseResult> {
       const total = dec(p.lots);
       const part = dec(lots);
       const partMargin = div(mul(dec(p.margin), part), total);
-      const closedPart: Position = { ...p, id: snowflakeId(), lots: toFixed(part, 2), margin: toFixed(partMargin, 2) };
-      p.lots = toFixed(sub(total, part), 2);
+      // 手数按品种步长的小数位（黄金 0.001），和后端 lotsText 一致
+      const ld = lotDecimals(info);
+      const closedPart: Position = { ...p, id: snowflakeId(), lots: toFixed(part, ld), margin: toFixed(partMargin, 2) };
+      p.lots = toFixed(sub(total, part), ld);
       p.margin = toFixed(sub(dec(p.margin), dec(closedPart.margin)), 2);
       const pnl = closeInternal(closedPart, exit, 'closed', p.id);
       return { pnl: toFixed(pnl, 2), price: toFixed(exit, info.digits), closedLots: closedPart.lots, remainingLots: p.lots };
     }
-    const closedLots = toFixed(dec(p.lots), 2);
+    const closedLots = toFixed(dec(p.lots), lotDecimals(info));
     const pnl = closeInternal(p, exit, 'closed');
     return { pnl: toFixed(pnl, 2), price: toFixed(exit, info.digits), closedLots, remainingLots: '0.00' };
   });

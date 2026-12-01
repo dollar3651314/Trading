@@ -9,7 +9,7 @@ import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Side, SymbolInfo } from '../../api/types';
 import { useAmountForm, type AmountFormState } from '../../hooks/useAmountForm';
-import { fmt, fmtAmt, marginOf, multLabel, parseAmount, positionOf, SNAPS, type AmountError } from '../../lib/amountMode';
+import { fmt, fmtAmt, keySnap, marginOf, multLabel, parseAmount, positionOf, SNAPS, type AmountError } from '../../lib/amountMode';
 import { formatAmount, formatLots, formatPrice } from '../../lib/format';
 import { symbolName } from '../../lib/symbol';
 import { Icon } from '../Icon';
@@ -51,7 +51,7 @@ function AmountForm({ f, symbol }: { f: AmountFormState; symbol: SymbolInfo }) {
   const lastPos = useRef(2 / 5);
   const err = result.ok ? null : result.error;
   const mErr = err && err.field === 'margin' ? errorText(t, err) : null;
-  const vErr = err && err.field === 'value' ? errorText(t, err) : null;
+  const vErr = (err && err.field === 'value' ? errorText(t, err) : null) ?? f.valueReject;
 
   // 倍数和滑杆位置
   let k: number | null = null;
@@ -161,6 +161,13 @@ function AmountForm({ f, symbol }: { f: AmountFormState; symbol: SymbolInfo }) {
             value={Math.round(pos * RMAX)}
             aria-label={t('amount.multAria')}
             onChange={(e) => f.toSnap(SNAPS[Math.round(Number(e.target.value) / SEG)])}
+            onKeyDown={(e) => {
+              // 键盘：方向键跳到上一档 / 下一档（step 是 1，浏览器自己走一步会被吸回原档，键盘用户动不了），Home / End 到两头
+              const next = keySnap(e.key, k);
+              if (next === undefined) return;
+              e.preventDefault();
+              if (next !== null) f.toSnap(next);
+            }}
             data-testid="am-range"
           />
         </div>

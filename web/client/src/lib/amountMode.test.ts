@@ -3,7 +3,7 @@
  * （原型：黄金 bid 4,199.80 / ask 4,200.21，合约 100，步长 0.001，最大 20 手，手续费率 0.005%，可用 1,000）。
  */
 import { describe, expect, it } from 'vitest';
-import { evaluate, maxMargin, multLabel, positionOf, quoteFor, sanitizeAmount, snapOfTyped, type AmountState } from './amountMode';
+import { evaluate, keySnap, maxMargin, maxNotional, multLabel, positionOf, quoteFor, sanitizeAmount, snapOfTyped, type AmountState } from './amountMode';
 
 const S = { contractSize: '100', minLots: '0.001', maxLots: '20', lotStep: '0.001', feeRate: '0.00005' };
 const M = { bid: 4199.8, ask: 4200.21, usdRate: 1, available: 1000 };
@@ -90,5 +90,52 @@ describe('按金额：滑杆和输入', () => {
   it('输入：只留数字和一个小数点，最多 2 位小数，去千分位', () => {
     expect(sanitizeAmount('1,234.567')).toBe('1234.56');
     expect(sanitizeAmount('12a.3.4')).toBe('12.34');
+  });
+});
+
+describe('PR #87 审查：取整后不少于本金、最大手数、键盘', () => {
+  const big = { ...M, available: 100000 };
+  it('黄金：本金 1,700、金额 1,700 → 0.004 手只有 1,680.08（少于本金），往上加到 0.005 手（2,100.11）', () => {
+    const r = evaluate(st({ margin: '1700', mode: 'typed', value: '1700' }), S, big);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.quote.lots).toBe('0.005');
+    expect(r.quote.notional).toBe(2100.11);
+    expect(r.leverage).toBeGreaterThanOrEqual(1);
+  });
+
+  it('EURUSD：本金 1,500、金额 1,500 → 0.01 手只有 1,080.10，往上加到 0.02 手', () => {
+    const fx = { contractSize: '100000', minLots: '0.01', maxLots: '100', lotStep: '0.01', feeRate: '0.00007' };
+    const r = evaluate(st({ margin: '1500', mode: 'typed', value: '1500' }), fx, { bid: 1.08, ask: 1.0801, usdRate: 1, available: 100000 });
+    expect(r.ok && r.quote.lots).toBe('0.02');
+    expect(r.ok && r.quote.notional).toBe(2160.2);
+  });
+
+  it('加上去会超过最大手数：只给一条"不能少于本金"', () => {
+    const r = evaluate(st({ margin: '1680.09', mode: 'typed', value: '1680.09' }), { ...S, maxLots: '0.004' }, big);
+    expect(r).toEqual({ ok: false, error: { field: 'value', key: 'notBelowMargin', min: 1680.09 } });
+  });
+
+  it('非 USD 报价：正好填最大金额（按分向下取整过）还是最大手数 50，不是 49.99', () => {
+    const jpy = { contractSize: '100000', minLots: '0.01', maxLots: '50', lotStep: '0.01', feeRate: '0' };
+    const m = { bid: 150.12, ask: 150.123, usdRate: 1 / 150.123, available: 1e9 };
+    const max = maxNotional('buy', jpy, m);
+    const r = evaluate(st({ margin: '10000', mode: 'typed', value: String(max) }), jpy, m);
+    expect(r.ok && r.quote.lots).toBe('50.00');
+    const over = evaluate(st({ margin: '10000', mode: 'typed', value: String(max + 0.02) }), jpy, m);
+    expect(over.ok ? null : over.error?.key).toBe('maxLots');
+  });
+
+  it('滑杆键盘：方向键到相邻档，Home / End 到两头，到头不动；自己填的按当前倍数找相邻档', () => {
+    expect(keySnap('ArrowRight', 100)).toBe(200);
+    expect(keySnap('ArrowUp', 100)).toBe(200);
+    expect(keySnap('ArrowLeft', 100)).toBe(50);
+    expect(keySnap('PageDown', 10)).toBeNull();
+    expect(keySnap('ArrowRight', 1000)).toBeNull();
+    expect(keySnap('Home', 500)).toBe(10);
+    expect(keySnap('End', 50)).toBe(1000);
+    expect(keySnap('ArrowRight', 83.3)).toBe(100);
+    expect(keySnap('ArrowLeft', 83.3)).toBe(50);
+    expect(keySnap('Tab', 100)).toBeUndefined();
   });
 });

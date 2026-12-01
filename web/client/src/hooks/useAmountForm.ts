@@ -14,6 +14,8 @@ import { usdRate } from '../lib/trading';
 import { useTradeGate } from './useOrderForm';
 import { useQuote } from './useQuotes';
 
+const VALUE_REJECTS = new Set(['errors.positionLimit', 'errors.amountBelowMargin']);
+
 export function useAmountForm(symbol: SymbolInfo, initialSide: Side, onDone?: () => void) {
   const { t } = useTranslation();
   const quote = useQuote(symbol.code);
@@ -23,6 +25,8 @@ export function useAmountForm(symbol: SymbolInfo, initialSide: Side, onDone?: ()
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reject, setReject] = useState<string | null>(null);
+  /** 服务端拒单里和金额有关的（超过持仓上限、少于本金）：像原型一样显示成金额框下面的一条红字，不弹横幅（客户端不知道单客户上限、外汇限额） */
+  const [valueReject, setValueReject] = useState<string | null>(null);
   const clientOrderId = useRef(crypto.randomUUID?.() ?? String(Date.now()));
 
   const rate = usdRate(quote);
@@ -33,6 +37,7 @@ export function useAmountForm(symbol: SymbolInfo, initialSide: Side, onDone?: ()
   const update = (patch: Partial<AmountState>) => {
     setSt((s) => ({ ...s, ...patch }));
     setReject(null);
+    setValueReject(null);
   };
 
   const setSide = (side: Side) => update({ side });
@@ -49,6 +54,7 @@ export function useAmountForm(symbol: SymbolInfo, initialSide: Side, onDone?: ()
   const submit = () => {
     if (gate.blocked || !result.ok) return false;
     setReject(null);
+    setValueReject(null);
     setConfirm(true);
     return true;
   };
@@ -71,13 +77,15 @@ export function useAmountForm(symbol: SymbolInfo, initialSide: Side, onDone?: ()
       onDone?.();
     } catch (e) {
       setConfirm(false);
-      setReject(t(errorKey(e)));
+      const key = errorKey(e);
+      if (VALUE_REJECTS.has(key)) setValueReject(t(key));
+      else setReject(t(key));
     } finally {
       setBusy(false);
     }
   };
 
-  return { st, setSide, setMargin, setValue, toSnap, result, available, quote, ...gate, reject, confirm, setConfirm, busy, submit, place };
+  return { st, setSide, setMargin, setValue, toSnap, result, available, quote, ...gate, reject, valueReject, confirm, setConfirm, busy, submit, place };
 }
 
 export type AmountFormState = ReturnType<typeof useAmountForm>;
