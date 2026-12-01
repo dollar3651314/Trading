@@ -52,6 +52,16 @@ class AdminTelegramLinkTest extends AdminTestSupport {
     return jdbc.queryForObject("SELECT MAX(id) FROM account_session WHERE user_id = ?", Long.class, uid);
   }
 
+  /** 12/01：记一台已知设备（新设备提醒，V50） */
+  void knownDevice(long uid) {
+    jdbc.update("INSERT IGNORE INTO account_known_device (user_id, device_hash, label, first_seen_at, last_seen_at) VALUES (?, REPEAT('a', 64), 'iPhone · Safari', NOW(3), NOW(3))", uid);
+    assertThat(knownDevices(uid)).isOne();
+  }
+
+  int knownDevices(long uid) {
+    return jdbc.queryForObject("SELECT COUNT(*) FROM account_known_device WHERE user_id = ?", Integer.class, uid);
+  }
+
   @Test
   void 更换建已批准的换绑申请24小时后执行_解除马上生效_只有超管_要后台密码_冻结提现_审计_告警() throws Exception {
     long oldTg = newTg();
@@ -86,6 +96,8 @@ class AdminTelegramLinkTest extends AdminTestSupport {
     assertThat(link(uid, s, "{\"telegramId\":\"" + newTg() + "\",\"reason\":\"再换\",\"password\":\"" + PASSWORD + "\"}")).as("已经有进行中的申请").contains("RECOVERY_OPEN");
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_withdraw_pin WHERE user_id = ?", Integer.class, uid)).as("执行前还有提现密码").isOne();
     // 4c 复审 🟡：24 小时后执行，换成新 TG，清空提现密码和白名单（执行由定时任务调，这里直接调执行方法）
+    // 12/01 PR #75 跟进：换绑执行（找回完成）是安全事件，已知设备清空（之后每台设备再进网页都提醒一次）
+    knownDevice(uid);
     ((app.trading.support.MutableClock) clock).advance(java.time.Duration.ofHours(24).plusSeconds(1));
     try {
       org.springframework.test.util.ReflectionTestUtils.invokeMethod(recoveries, "execute", ((Number) rec.get("id")).longValue());
@@ -97,7 +109,10 @@ class AdminTelegramLinkTest extends AdminTestSupport {
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_withdraw_pin WHERE user_id = ? AND pin_hash IS NOT NULL", Integer.class, uid)).as("提现密码清空").isZero();
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM wallet_whitelist WHERE user_id = ?", Integer.class, uid)).as("白名单清空").isZero();
     assertThat(jdbc.queryForObject("SELECT revoked_at IS NOT NULL FROM account_session WHERE id = ?", Boolean.class, sess)).as("执行时的安全事件作废全部会话").isTrue();
+    assertThat(knownDevices(uid)).as("换绑执行：已知设备清空").isZero();
+    assertThat(jdbc.queryForObject("SELECT reason FROM account_known_device_reset WHERE user_id = ?", String.class, uid)).isEqualTo("SECURITY");
     sess = session(uid);
+    knownDevice(uid);
 
     // 解除：马上生效（不给任何人新的访问权），安全事件作废全部会话、冻结提现
     JsonNode u = body(call(post("/api/admin/customers/" + uid + "/telegram"), s.cookie(), "{\"reason\":\"客户要求解除\",\"password\":\"" + PASSWORD + "\"}"));
@@ -105,6 +120,7 @@ class AdminTelegramLinkTest extends AdminTestSupport {
     assertThat(telegram.byUserId(uid)).isEmpty();
     assertThat(jdbc.queryForObject("SELECT revoked_at IS NOT NULL FROM account_session WHERE id = ?", Boolean.class, sess)).as("安全事件作废全部会话").isTrue();
     assertThat(jdbc.queryForList("SELECT type FROM account_security_event WHERE user_id = ?", String.class, uid)).contains("REBIND");
+    assertThat(knownDevices(uid)).as("解除关联（TELEGRAM_LINK_CHANGED）：已知设备清空").isZero();
     assertThat(jdbc.queryForList("SELECT source FROM account_withdraw_freeze WHERE user_id = ?", String.class, uid)).containsExactly("ADMIN");
     assertThat(audits("customer.telegram_unlink")).anyMatch(l -> l.contains("客户要求解除"));
     assertThat(link(uid, s, "{\"reason\":\"再来\",\"password\":\"" + PASSWORD + "\"}")).contains("NOT_TG_ACCOUNT");

@@ -37,9 +37,20 @@ class TelegramWorkerTest {
   final List<Sent> sent = new ArrayList<>();
   final List<String> mails = new ArrayList<>();
   final MailHealth mailHealth = new MailHealth(AlertProperties.defaults(), true);
-  final TelegramSender sender = (userId, text, priority, viewPath, actions, done) -> {
-    sent.add(new Sent(userId, text, priority, viewPath, actions, done));
-    return TelegramSender.Result.QUEUED;
+  /** 12/01：每次发送的 Delivery（新设备提醒静默、记消息编号） */
+  final List<TelegramSender.Delivery> deliveries = new ArrayList<>();
+  final TelegramSender sender = new TelegramSender() {
+    @Override
+    public Result send(long userId, String text, Priority priority, String viewPath, List<Action> actions, Consumer<String> done) {
+      sent.add(new Sent(userId, text, priority, viewPath, actions, done));
+      return TelegramSender.Result.QUEUED;
+    }
+
+    @Override
+    public Result send(long userId, String text, Priority priority, String viewPath, List<Action> actions, Delivery delivery, Consumer<String> done) {
+      deliveries.add(delivery);
+      return send(userId, text, priority, viewPath, actions, done);
+    }
   };
 
   TelegramWorkerTest() {
@@ -69,6 +80,8 @@ class TelegramWorkerTest {
     assertThat(s.priority()).isEqualTo(TelegramSender.Priority.HIGH);
     assertThat(s.actions()).containsExactly(new TelegramSender.Action("不是我，冻结提现", TelegramSender.ACTION_FREEZE),
         new TelegramSender.Action("退出所有网页会话", TelegramSender.ACTION_LOGOUT_ALL));
+    // 12/01 Amos "A+B"：静默发送、记下消息编号（下次发主菜单时删掉）
+    assertThat(deliveries).containsExactly(TelegramSender.Delivery.DEVICE_NOTICE);
   }
 
   NotifyWorker worker() {

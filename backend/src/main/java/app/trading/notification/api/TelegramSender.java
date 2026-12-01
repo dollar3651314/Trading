@@ -57,4 +57,19 @@ public interface TelegramSender {
 
   /** 同上，另外加几个回调按钮 */
   Result send(long userId, String text, Priority priority, String viewPath, java.util.List<Action> actions, java.util.function.Consumer<String> done);
+
+  /**
+   * 12/01（Amos "A+B"）怎么发：silent = 静默（Bot API sendMessage 的 disable_notification）；deviceNotice = 这是新设备提醒，
+   * 发出后记下消息编号，下次机器人发主菜单时删掉（deleteMessage）
+   */
+  record Delivery(boolean silent, boolean deviceNotice) {
+    public static final Delivery NORMAL = new Delivery(false, false);
+    public static final Delivery DEVICE_NOTICE = new Delivery(true, true);
+  }
+
+  /** 同上，指定怎么发。默认实现（测试替身）忽略 delivery */
+  default Result send(long userId, String text, Priority priority, String viewPath, java.util.List<Action> actions, Delivery delivery,
+      java.util.function.Consumer<String> done) {
+    return send(userId, text, priority, viewPath, actions, done);
+  }
 }

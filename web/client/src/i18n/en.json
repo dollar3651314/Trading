@@ -921,6 +921,7 @@
     "txHash": "Tx hash {{hash}}"
   },
   "tg": {
+    "optionsFailed": "Cannot reach the server right now. Trading can only be opened from the Telegram bot; use the entry below, or tap",
     "title": "Please open in Telegram",
     "subtitle": "Trading can only be opened from the Telegram bot @{{bot}} for now",
     "subtitleNoBot": "Trading can only be opened from the Telegram bot for now",

@@ -56,6 +56,18 @@ public interface TelegramAccountApi {
   void logoutAllWeb(long userId);
 
   /**
+   * 12/01（Amos "A+B"）：记下最近一条新设备提醒的消息编号（发主菜单时删掉）。返回被替换掉的上一条（也要删），没有为空。默认实现（测试替身）不记
+   */
+  default Optional<Long> rememberDeviceNotice(long userId, long messageId) {
+    return Optional.empty();
+  }
+
+  /** 取出并清空要删的新设备提醒消息编号（发主菜单前调用；并发时只有一个拿到）。默认实现没有 */
+  default Optional<Long> takeDeviceNotice(long userId) {
+    return Optional.empty();
+  }
+
+  /**
    * 一个还有效的网页会话（验收反馈：不再每次登录都发提醒，机器人菜单里改成可以随时查看）。
    *
    * @param device 设备大致信息（系统 · 浏览器，从 User-Agent 粗略判断）

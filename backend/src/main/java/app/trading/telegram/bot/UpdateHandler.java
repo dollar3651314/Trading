@@ -514,6 +514,12 @@ public class UpdateHandler {
 
   /** 主菜单；fresh 时（一次性链接模式）每个进网页的按钮都带自己的 60 秒一次性令牌，target 那一页放第一个「进入… ›」 */
   private void sendMenu(long chat, TgAccount a, boolean fresh, Page target) {
+    // 12/01 Amos "A+B"：发主菜单前删掉上一条新设备提醒（免得把按钮顶上去）；「冻结提现」「退出所有网页会话」都在主菜单里
+    try {
+      accounts.takeDeviceNotice(a.userId()).ifPresent(id -> TelegramSenderImpl.deleteQuietly(outbox, chat, id));
+    } catch (RuntimeException e) {
+      log.debug("取新设备提醒的消息编号失败：{}", e.toString());
+    }
     InlineKeyboardMarkup kb = menuKeyboard(a.userId(), fresh, target);
     // 11/30 Amos 生产反馈：不再解释 60 秒、只能用一次、7 天这些（客户用不上），按钮本身说明了去哪
     // 12/01 加固 D：主菜单一律不能转发、不能保存（按钮里带 60 秒令牌，转发出去别人先点就进了这个客户的网页）

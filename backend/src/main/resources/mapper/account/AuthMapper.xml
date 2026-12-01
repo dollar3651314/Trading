@@ -251,6 +251,32 @@
     VALUES (#{userId}, #{deviceHash}, #{label}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
   </insert>
 
+  <delete id="deleteKnownDevices">
+    DELETE FROM account_known_device WHERE user_id = #{userId}
+  </delete>
+
+  <insert id="upsertKnownDeviceReset">
+    INSERT INTO account_known_device_reset (user_id, reset_at, reason) VALUES (#{userId}, UTC_TIMESTAMP(3), #{reason})
+    ON DUPLICATE KEY UPDATE reset_at = VALUES(reset_at), reason = VALUES(reason)
+  </insert>
+
+  <!-- 12/01 新设备提醒的消息编号（发主菜单时删掉） -->
+  <update id="setDeviceNoticeMsg">
+    UPDATE account_telegram SET device_notice_msg_id = #{msgId} WHERE user_id = #{userId}
+  </update>
+
+  <select id="deviceNoticeMsg" resultType="long">
+    SELECT device_notice_msg_id FROM account_telegram WHERE user_id = #{userId}
+  </select>
+
+  <update id="clearDeviceNoticeMsg">
+    UPDATE account_telegram SET device_notice_msg_id = NULL WHERE user_id = #{userId} AND device_notice_msg_id = #{msgId}
+  </update>
+
+  <select id="knownDevicesReset" resultType="boolean">
+    SELECT EXISTS (SELECT 1 FROM account_known_device_reset WHERE user_id = #{userId})
+  </select>
+
   <update id="revokeUserSessions">
     UPDATE account_session SET revoked_at = UTC_TIMESTAMP(3)
     WHERE user_id = #{userId} AND revoked_at IS NULL
@@ -262,7 +288,7 @@
   <delete id="deletePin">DELETE FROM account_withdraw_pin WHERE user_id = #{userId}</delete>
 
   <update id="rebindTelegram">
-    UPDATE account_telegram SET telegram_id = #{telegramId}, username = #{username}, authorized_at = #{at} WHERE user_id = #{userId}
+    UPDATE account_telegram SET telegram_id = #{telegramId}, username = #{username}, authorized_at = #{at}, device_notice_msg_id = NULL WHERE user_id = #{userId}
   </update>
   <!-- 第 4 批 4c：机器人里自己冻结的自助解冻、后台解除 Telegram 关联 -->
   <update id="setFreezeRelease">

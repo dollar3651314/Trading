@@ -176,6 +176,8 @@ class AuthService {
     mapper.updateStatus(userId, UserStatus.FROZEN.name());
     securityEvent(userId, SecurityEvent.FREEZE);
     sessions.revokeAll(userId, null);
+    // 12/01 PR #76：冻结是怀疑信号，已知设备一起清空（解冻后每台设备再进网页都提醒一次）
+    sessions.forgetDevices(userId, "FREEZE");
     // 安全提醒（TG 机器人第 1 批）：模板 ACCOUNT_FROZEN 只发 Telegram（只发给有 TG 账户的客户；网页客户冻结后本来就登录不了），不能关
     notify.toUser(userId, "ACCOUNT_FROZEN", Map.of());
     // 第 4 批审查 🔴4a-1：在途的提现（冷静期、待审核、大额延迟中、已审核待放款）不能继续走

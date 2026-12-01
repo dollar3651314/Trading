@@ -43,13 +43,16 @@ public class TelegramOutbox {
     final Priority priority;
     final BotApiMethod<? extends Serializable> method;
     final Consumer<String> done;
+    /** 12/01：发成功后拿到 Telegram 的返回（sendMessage 返回 Message，用来记消息编号）；可以为空 */
+    final Consumer<Serializable> result;
     int attempts;
 
-    Job(long chatId, Priority priority, BotApiMethod<? extends Serializable> method, Consumer<String> done) {
+    Job(long chatId, Priority priority, BotApiMethod<? extends Serializable> method, Consumer<String> done, Consumer<Serializable> result) {
       this.chatId = chatId;
       this.priority = priority;
       this.method = method;
       this.done = done;
+      this.result = result;
     }
   }
 
@@ -87,7 +90,12 @@ public class TelegramOutbox {
    * @return 排上了；拒收返回 false（并已回调失败）
    */
   public boolean offer(long chatId, Priority priority, BotApiMethod<? extends Serializable> method, Consumer<String> done) {
-    Job job = new Job(chatId, priority, method, done);
+    return offer(chatId, priority, method, done, null);
+  }
+
+  /** 同上；result 在发成功后拿到 Telegram 的返回（例如 sendMessage 的 Message），出错只记日志 */
+  public boolean offer(long chatId, Priority priority, BotApiMethod<? extends Serializable> method, Consumer<String> done, Consumer<Serializable> result) {
+    Job job = new Job(chatId, priority, method, done, result);
     Job evicted = null;
     boolean accepted = true;
     synchronized (lock) {
@@ -203,7 +211,14 @@ public class TelegramOutbox {
   private void send(Job j) {
     j.attempts++;
     try {
-      api.execute(j.method);
+      Serializable res = api.execute(j.method);
+      if (j.result != null) {
+        try {
+          j.result.accept(res);
+        } catch (RuntimeException e) {
+          log.warn("Telegram 发送结果回调出错：{}", e.toString());
+        }
+      }
       complete(j, null);
     } catch (TelegramApiRequestException e) {
       Integer code = e.getErrorCode();

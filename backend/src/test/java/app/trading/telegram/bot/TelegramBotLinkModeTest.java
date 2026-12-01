@@ -52,6 +52,7 @@ import app.trading.common.config.SystemConfig;
 @ActiveProfiles("test")
 @Import(FixedClockConfig.class)
 @DirtiesContext
+@org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
 class TelegramBotLinkModeTest {
 
   static final String TOKEN = "556000:LINKMODE-test-token-not-real";
@@ -418,7 +419,8 @@ class TelegramBotLinkModeTest {
 
   /**
    * 12/01 加固 A：新设备第一次打开网页时机器人提醒一次；同一台设备（设备 Cookie）不再提醒；开户后第一次、带着自己以前会话 Cookie 的浏览器不提醒。
-   * 同是 iPhone · Safari 的另一台手机（没有设备 Cookie）照样提醒——这就是不用 User-Agent 分设备的原因
+   * 同是 iPhone · Safari 的另一台手机（没有设备 Cookie）照样提醒——这就是不用 User-Agent 分设备的原因。
+   * （每次都不带会话 Cookie 打开，所以每次都新建会话；带着有效会话 Cookie 时沿用旧会话、不算新建）
    */
   @Test
   void 新设备提醒_每台设备只提醒一次_第一次进网页和自己用过的浏览器不提醒() throws Exception {
@@ -433,8 +435,7 @@ class TelegramBotLinkModeTest {
     assertThat(java.util.Arrays.stream(first.getHeaders("Set-Cookie").toArray(String[]::new)).filter(h -> h.startsWith("fx_device=")).findFirst().orElseThrow())
         .contains("HttpOnly").contains("SameSite=Lax").contains("Path=/api/tg").contains("Max-Age=34560000");
     assertThat(newDeviceNotices(a.userId())).isZero();
-    // ② 同一台设备、会话已经作废（退出所有网页会话）：带着设备 Cookie，不提醒
-    accounts.logoutAllWeb(a.userId());
+    // ② 同一台设备再进（带着设备 Cookie）：不提醒
     assertThat(redeemWith(freshToken(id, 2), SAFARI, d1).getStatus()).isEqualTo(200);
     assertThat(newDeviceNotices(a.userId())).isZero();
     // ③ 另一台 iPhone · Safari（没有设备 Cookie、没有会话 Cookie）：提醒一次
@@ -446,11 +447,10 @@ class TelegramBotLinkModeTest {
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_known_device WHERE user_id = ? AND device_hash = ?", Integer.class, a.userId(), d2.getValue()))
         .as("库里只存哈希").isZero();
     // ④ 这台再进：不再提醒
-    accounts.logoutAllWeb(a.userId());
     assertThat(redeemWith(freshToken(id, 4), SAFARI, d2).getStatus()).isEqualTo(200);
     assertThat(newDeviceNotices(a.userId())).isEqualTo(1);
-    // ⑤ 清了设备 Cookie、但还带着自己以前的会话 Cookie（已作废）的浏览器：是自己用过的浏览器，不提醒
-    accounts.logoutAllWeb(a.userId());
+    // ⑤ 清了设备 Cookie、但还带着自己以前的会话 Cookie（已作废）的浏览器：已知设备从没清空过时算自己用过的浏览器，不提醒
+    jdbc.update("UPDATE account_session SET revoked_at = UTC_TIMESTAMP(3) WHERE user_id = ?", a.userId());
     assertThat(redeemWith(freshToken(id, 5), CHROME, s1).getStatus()).isEqualTo(200);
     assertThat(newDeviceNotices(a.userId())).isEqualTo(1);
     // 提醒走通知模块（只发 Telegram，高优先级；文案、按钮「不是我，冻结提现」「退出所有网页会话」见 TelegramWorkerTest）。
@@ -464,5 +464,120 @@ class TelegramBotLinkModeTest {
     tg.push(tg.callback(id, null, id, "private", "wdfreeze"));
     assertThat(tg.await("sendMessage", c -> c.body().path("chat_id").asString("").equals(String.valueOf(id))
         && c.body().path("text").asString("").startsWith("冻结提现："), 1, Duration.ofSeconds(15))).isNotEmpty();
+  }
+
+
+  /**
+   * 12/01 PR #75 跟进：「退出所有网页会话」、安全事件、冻结账户清空已知设备——之后以前见过的设备再进也提醒一次；
+   * 清空过以后，"带着自己以前的会话 Cookie 不提醒"不再适用（攻击者以前登录过的浏览器也带着这个客户的旧会话 Cookie）
+   */
+  @Test
+  void 退出所有网页会话和安全事件清空已知设备_之后每台设备再进都提醒一次() throws Exception {
+    long id = newId();
+    TgAccount a = accounts.openAccount(id, null);
+    MockHttpServletResponse first = redeemWith(freshToken(id, 1), SAFARI);
+    jakarta.servlet.http.Cookie s1 = first.getCookie("fx_session");
+    jakarta.servlet.http.Cookie d1 = first.getCookie("fx_device");
+    assertThat(redeemWith(freshToken(id, 2), SAFARI, d1).getStatus()).isEqualTo(200);
+    assertThat(newDeviceNotices(a.userId())).as("见过的设备").isZero();
+    // 「退出所有网页会话」（机器人按钮，和提醒里的同一个）：已知设备清空
+    tg.push(tg.callback(id, null, id, "private", "logoutall"));
+    tg.await("sendMessage", c -> c.body().path("chat_id").asString("").equals(String.valueOf(id)) && c.body().path("text").asString("").contains("退出"), 1,
+        Duration.ofSeconds(15));
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_known_device WHERE user_id = ?", Integer.class, a.userId())).isZero();
+    assertThat(jdbc.queryForObject("SELECT reason FROM account_known_device_reset WHERE user_id = ?", String.class, a.userId())).isEqualTo("LOGOUT_ALL");
+    // 12/01：会话的作废原因也记 LOGOUT_ALL（以前是空的）
+    assertThat(jdbc.queryForList("SELECT DISTINCT revoke_reason FROM account_session WHERE user_id = ? AND revoked_at IS NOT NULL", String.class, a.userId()))
+        .containsExactly("LOGOUT_ALL");
+    // 以前见过的设备再进：提醒
+    jakarta.servlet.http.Cookie d1b = redeemWith(freshToken(id, 3), SAFARI, d1).getCookie("fx_device");
+    assertThat(newDeviceNotices(a.userId())).isEqualTo(1);
+    // 只带着旧会话 Cookie（已作废）、没有设备 Cookie 的浏览器：清空过以后不再当成自己用过的浏览器，提醒
+    assertThat(redeemWith(freshToken(id, 4), CHROME, s1).getStatus()).isEqualTo(200);
+    assertThat(newDeviceNotices(a.userId())).isEqualTo(2);
+    // 安全事件（换绑、找回完成等都走这里，见 AdminTelegramLinkTest）：已知设备清空，原因 SECURITY；重新授权后同一台设备再进也提醒
+    authAccess.securityEvent(a.userId(), app.trading.account.api.SecurityEvent.PIN_CHANGE);
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_known_device WHERE user_id = ?", Integer.class, a.userId())).isZero();
+    assertThat(jdbc.queryForObject("SELECT reason FROM account_known_device_reset WHERE user_id = ?", String.class, a.userId())).isEqualTo("SECURITY");
+    accounts.reauthorize(a.userId());
+    assertThat(redeemWith(freshToken(id, 5), SAFARI, d1b).getStatus()).isEqualTo(200);
+    assertThat(newDeviceNotices(a.userId())).isEqualTo(3);
+    // 冻结账户（怀疑信号，PR #76 复审）：已知设备清空，原因 FREEZE；解冻后同一台设备再进也提醒
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_known_device WHERE user_id = ?", Integer.class, a.userId())).isOne();
+    account.freeze(a.userId());
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_known_device WHERE user_id = ?", Integer.class, a.userId())).isZero();
+    assertThat(jdbc.queryForObject("SELECT reason FROM account_known_device_reset WHERE user_id = ?", String.class, a.userId())).isEqualTo("FREEZE");
+    account.unfreeze(a.userId());
+    accounts.reauthorize(a.userId());
+    assertThat(redeemWith(freshToken(id, 6), SAFARI, d1b).getStatus()).isEqualTo(200);
+    assertThat(newDeviceNotices(a.userId())).isEqualTo(4);
+  }
+
+  /** 12/01 诊断：每次新设备判断写一行日志（设备 Cookie、会话 Cookie 的有无和归属、结果），不写 Cookie 的值 */
+  @Test
+  void 新设备判断写日志_不写Cookie的值(org.springframework.boot.test.system.CapturedOutput out) throws Exception {
+    long id = newId();
+    TgAccount a = accounts.openAccount(id, null);
+    MockHttpServletResponse first = redeemWith(freshToken(id, 1), SAFARI);
+    jakarta.servlet.http.Cookie d1 = first.getCookie("fx_device");
+    jakarta.servlet.http.Cookie s1 = first.getCookie("fx_session");
+    redeemWith(freshToken(id, 2), SAFARI, d1);
+    redeemWith(freshToken(id, 3), CHROME);
+    String log = out.getAll();
+    assertThat(log).contains("新设备判断 客户 " + a.userId() + "：设备 Cookie 无，会话 Cookie 无，不提醒：开户后第一次（iPhone · Safari）")
+        .contains("新设备判断 客户 " + a.userId() + "：设备 Cookie 认出，不提醒（iPhone · Safari）")
+        .contains("新设备判断 客户 " + a.userId() + "：设备 Cookie 无，会话 Cookie 无，提醒（iPhone · Safari）")
+        .doesNotContain(d1.getValue()).doesNotContain(s1.getValue());
+  }
+
+  /**
+   * 12/01 Amos "A+B"：新设备提醒静默发送（sendMessage 的 disable_notification）；记下消息编号，下次发主菜单前删掉（deleteMessage）；
+   * 连着两条提醒时第二条发出就删第一条；删不掉（超过 48 小时、已删除，Telegram 回 400）不管，主菜单照发。
+   * 主菜单里「冻结提现」「当前网页会话」「退出所有网页会话」都在（assertFreshMenu 里检查）
+   */
+  @Test
+  void 新设备提醒静默发送_下次发主菜单前删掉_删不掉也不影响() throws Exception {
+    long id = newId();
+    TgAccount a = accounts.openAccount(id, null);
+    java.util.function.Predicate<FakeTelegram.Call> mine = c -> c.body().path("chat_id").asString("").equals(String.valueOf(id));
+    var noticeOf = (java.util.function.Function<String, FakeTelegram.Call>) t -> {
+      try {
+        return tg.await("sendMessage", c -> mine.test(c) && c.body().path("text").asString("").equals(t), 1, Duration.ofSeconds(15)).getFirst();
+      } catch (InterruptedException e) {
+        throw new IllegalStateException(e);
+      }
+    };
+    sender.send(a.userId(), "新设备打开了网页 1", app.trading.notification.api.TelegramSender.Priority.HIGH, null,
+        List.of(new app.trading.notification.api.TelegramSender.Action("不是我，冻结提现", "wdfreeze")), app.trading.notification.api.TelegramSender.Delivery.DEVICE_NOTICE, null);
+    FakeTelegram.Call n1 = noticeOf.apply("新设备打开了网页 1");
+    assertThat(n1.body().path("disable_notification").asBoolean(false)).as("静默").isTrue();
+    // 普通提醒不静默
+    sender.send(a.userId(), "成交提醒", app.trading.notification.api.TelegramSender.Priority.NORMAL, null, null);
+    assertThat(noticeOf.apply("成交提醒").body().has("disable_notification")).isFalse();
+    // 等记下消息编号
+    long end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+    while (jdbc.queryForObject("SELECT device_notice_msg_id FROM account_telegram WHERE user_id = ?", Long.class, a.userId()) == null && System.nanoTime() < end) Thread.sleep(20);
+    Long m1 = jdbc.queryForObject("SELECT device_notice_msg_id FROM account_telegram WHERE user_id = ?", Long.class, a.userId());
+    assertThat(m1).isNotNull();
+    // 第二条提醒：发出后删掉第一条
+    sender.send(a.userId(), "新设备打开了网页 2", app.trading.notification.api.TelegramSender.Priority.HIGH, null, List.of(),
+        app.trading.notification.api.TelegramSender.Delivery.DEVICE_NOTICE, null);
+    noticeOf.apply("新设备打开了网页 2");
+    assertThat(tg.await("deleteMessage", c -> mine.test(c) && c.body().path("message_id").asLong() == m1, 1, Duration.ofSeconds(15))).hasSize(1);
+    end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+    while (m1.equals(jdbc.queryForObject("SELECT device_notice_msg_id FROM account_telegram WHERE user_id = ?", Long.class, a.userId())) && System.nanoTime() < end) Thread.sleep(20);
+    Long m2 = jdbc.queryForObject("SELECT device_notice_msg_id FROM account_telegram WHERE user_id = ?", Long.class, a.userId());
+    assertThat(m2).isNotNull().isNotEqualTo(m1);
+    // 发主菜单：先删第二条提醒（Telegram 回 400 删不掉——超过 48 小时或已删除——也不管），主菜单照发，冻结和退出入口都在
+    tg.failNext("deleteMessage", 400, 1);
+    tg.push(tg.text(id, null, "/start"));
+    assertThat(tg.await("deleteMessage", c -> mine.test(c) && c.body().path("message_id").asLong() == m2, 1, Duration.ofSeconds(15))).hasSize(1);
+    FakeTelegram.Call menu = tg.await("sendMessage", c -> mine.test(c) && c.body().path("text").asString("").startsWith("客户号"), 1, Duration.ofSeconds(15)).getFirst();
+    assertFreshMenu(layout(menu.body()), UpdateHandler.TEXT_ENTER);
+    assertThat(jdbc.queryForObject("SELECT device_notice_msg_id FROM account_telegram WHERE user_id = ?", Long.class, a.userId())).as("取出后清空").isNull();
+    // 再发主菜单：没有要删的
+    tg.push(tg.text(id, null, "/start"));
+    tg.await("sendMessage", c -> mine.test(c) && c.body().path("text").asString("").startsWith("客户号"), 2, Duration.ofSeconds(15));
+    assertThat(tg.calls("deleteMessage").stream().filter(mine).count()).isEqualTo(2);
   }
 }

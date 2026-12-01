@@ -184,6 +184,23 @@ interface AuthMapper {
   /** 记下新设备（INSERT IGNORE：同时两个请求只有一个成功） */
   int insertKnownDevice(@Param("userId") long userId, @Param("deviceHash") String deviceHash, @Param("label") String label);
 
+  /** 清空这个客户的已知设备（安全事件、退出所有网页会话） */
+  int deleteKnownDevices(@Param("userId") long userId);
+
+  /** 记下最后一次清空（V51） */
+  int upsertKnownDeviceReset(@Param("userId") long userId, @Param("reason") String reason);
+
+  /** 12/01 新设备提醒的消息编号：记下（返回替换前的值用 deviceNoticeMsg 先读） */
+  int setDeviceNoticeMsg(@Param("userId") long userId, @Param("msgId") Long msgId);
+
+  Long deviceNoticeMsg(@Param("userId") long userId);
+
+  /** 只在还是这个编号时清空（并发时只有一个拿到），影响 1 行 = 拿到了 */
+  int clearDeviceNoticeMsg(@Param("userId") long userId, @Param("msgId") long msgId);
+
+  /** 这个客户的已知设备清空过 */
+  boolean knownDevicesReset(@Param("userId") long userId);
+
   /** 这个客户还有效的会话（条件和 findActiveSession 一样），新的在前 */
   java.util.List<Rows.ActiveSession> activeSessions(@Param("userId") long userId, @Param("limit") int limit);
 
