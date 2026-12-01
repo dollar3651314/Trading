@@ -921,6 +921,7 @@
     "txHash": "交易哈希 {{hash}}"
   },
   "tg": {
+    "optionsFailed": "暂时连不上服务器。Trading 只能从 Telegram 机器人进入，请用下面的入口，或点",
     "title": "请在 Telegram 里打开",
     "subtitle": "Trading 现在只能从 Telegram 机器人 @{{bot}} 进入",
     "subtitleNoBot": "Trading 现在只能从 Telegram 机器人进入",
