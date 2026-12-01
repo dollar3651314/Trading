@@ -2,7 +2,6 @@ package app.quote.license;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.when;
 
 import app.quote.feed.QuoteRouter;
 import app.quote.feed.QuoteSource;
@@ -54,13 +53,22 @@ class LicenseRegistryTest {
   @Autowired Clock clock;
   @MockitoBean QuoteRouter router;
 
+  /**
+   * 每个品种现在在用的源（测试里改这里，不在测试中途重新 when(router.current(...))）。12/01：后台线程（报价推送、对外 WebSocket）
+   * 同时在调 router.current 时，测试中途的 when(...).thenReturn(...) 可能把返回值绑到别的线程那次调用上（LicenseOffLiveTest 在 CI 上偶发失败过，推断的原因）。
+   * 只在 @BeforeEach 打一次桩，返回值从这个线程安全的表里取
+   */
+  final java.util.Map<String, QuoteSource> current = new java.util.concurrent.ConcurrentHashMap<>();
+
   static final LocalDate TODAY = LocalDate.of(2026, 10, 14);
 
   @BeforeEach
   void route() {
-    when(router.current(anyString())).thenReturn(Optional.empty());
-    when(router.current("EURUSD")).thenReturn(Optional.of(new QuoteSource("alltick", "primary")));
-    when(router.current("GBPUSD")).thenReturn(Optional.of(new QuoteSource("itick", "backup")));
+    current.clear();
+    current.put("EURUSD", new QuoteSource("alltick", "primary"));
+    current.put("GBPUSD", new QuoteSource("itick", "backup"));
+    // 其他品种没有在用的源（Optional.empty）
+    org.mockito.Mockito.doAnswer(inv -> Optional.ofNullable(current.get(inv.<String>getArgument(0)))).when(router).current(anyString());
   }
 
   @AfterEach

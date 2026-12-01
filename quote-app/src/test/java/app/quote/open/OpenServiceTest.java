@@ -3,7 +3,6 @@ package app.quote.open;
 import static app.quote.open.OpenClient.await;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.when;
 
 import app.quote.feed.QuoteRouter;
 import app.quote.feed.QuoteSource;
@@ -65,6 +64,13 @@ class OpenServiceTest {
   @Autowired org.springframework.data.redis.core.StringRedisTemplate redis;
   @MockitoBean QuoteRouter router;
 
+  /**
+   * 每个品种现在在用的源（测试里改这里，不在测试中途重新 when(router.current(...))）。12/01：后台线程（报价推送、对外 WebSocket）
+   * 同时在调 router.current 时，测试中途的 when(...).thenReturn(...) 可能把返回值绑到别的线程那次调用上（LicenseOffLiveTest 在 CI 上偶发失败过，推断的原因）。
+   * 只在 @BeforeEach 打一次桩，返回值从这个线程安全的表里取
+   */
+  final java.util.Map<String, QuoteSource> current = new java.util.concurrent.ConcurrentHashMap<>();
+
   OpenClient c;
   int pips;
 
@@ -75,7 +81,9 @@ class OpenServiceTest {
     // 11/30 起报价服务第一次见到某个品种时用最后保存的 K 线当质量守卫的基准：清掉别的测试类留下的 K 线，这里的第一条报价照旧当基准
     jdbc.update("DELETE FROM market_kline");
     c = new OpenClient(port, clock);
-    when(router.current(anyString())).thenReturn(Optional.of(new QuoteSource("alltick", "primary")));
+    current.clear();
+    org.mockito.Mockito.doAnswer(inv -> Optional.of(current.getOrDefault(inv.<String>getArgument(0), new QuoteSource("alltick", "primary")))).when(router)
+        .current(anyString());
   }
 
   @AfterEach
@@ -213,7 +221,7 @@ class OpenServiceTest {
       await("快照", () -> !ws.quotes("BTCUSD").isEmpty());
       assertThat(ws.quotes("BTCUSD").getFirst().path("status").asString()).isEqualTo("OPEN");
       assertThat(ws.quotes("BTCUSD").getFirst().has("bid")).isTrue();
-      when(router.current("BTCUSD")).thenReturn(Optional.of(new QuoteSource("itick", "backup")));
+      current.put("BTCUSD", new QuoteSource("itick", "backup"));
       push("BTCUSD");
       await("切到备源后的一条", () -> ws.quotes("BTCUSD").size() >= 2);
       JsonNode last = ws.quotes("BTCUSD").getLast();
@@ -568,9 +576,9 @@ class OpenServiceTest {
   @Test
   void P11_报价源状态_在用哪家_最后报价时间_24小时切换和偏差次数() throws Exception {
     push("USDCHF");
-    when(router.current("USDCHF")).thenReturn(Optional.of(new QuoteSource("itick", "backup")));
+    current.put("USDCHF", new QuoteSource("itick", "backup"));
     push("USDCHF");
-    when(router.current("USDCHF")).thenReturn(Optional.of(new QuoteSource("itick", "deviation")));
+    current.put("USDCHF", new QuoteSource("itick", "deviation"));
     push("USDCHF");
     JsonNode body = c.internal("GET", "/internal/open/sources", null).body();
     JsonNode row = null;
