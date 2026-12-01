@@ -81,6 +81,7 @@ server { listen 8090; default_type text/plain; location / { return 200 "quote-ap
 STUB
 mkdir -p "$tmp/www/client" "$tmp/www/site" "$tmp/www/admin"
 for d in client site admin; do echo "<!doctype html><title>$d</title>" > "$tmp/www/$d/index.html"; done
+echo '{"build":"check"}' > "$tmp/www/client/version.json"; echo "// sw" > "$tmp/www/client/sw.js"; mkdir -p "$tmp/www/client/assets"; echo "x" > "$tmp/www/client/assets/a-1.js"
 docker network create "$net" > /dev/null
 docker run -d --name "$net-quote" --network "$net" --network-alias quote-internal -v "$tmp/stub.conf:/etc/nginx/conf.d/default.conf:ro" "$NGINX_IMAGE" > /dev/null
 web() {
@@ -114,6 +115,8 @@ if web; then
   done
   check "报价子域名 /docs/ 仍带 HSTS、X-Frame-Options" secure quote /docs/
   check "报价子域名 /v1/** 仍带 HSTS、X-Frame-Options" secure quote /v1/symbols
+  # 12/01 旧版网页保护：入口页、/tg-link、sw.js、version.json 不缓存（Cache-Control: no-cache），带哈希的静态资源长期缓存
+  check "客户端 /、/tg-link、/sw.js、/version.json 都是 Cache-Control: no-cache；/assets/带哈希的文件 30 天" bash -c 'for p in / "/tg-link?p=markets" /sw.js /version.json; do docker exec "$1" curl -sk -D - -o /dev/null --resolve app.check.invalid:443:127.0.0.1 "https://app.check.invalid$p" | grep -qi "^cache-control: no-cache" || { echo "$p"; exit 1; }; done; docker exec "$1" curl -sk -D - -o /dev/null --resolve app.check.invalid:443:127.0.0.1 https://app.check.invalid/assets/a-1.js | grep -qi "^cache-control: max-age=2592000"' _ "$net-web"
 else
   check "Nginx 能起来（FX_NGINX_NOINDEX=true）" false
 fi
