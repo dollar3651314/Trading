@@ -208,7 +208,7 @@ class MatchingEngine {
       positions.openLocked(o, spec.get(), price, rate.get());
       String filled = price.setScale(spec.get().digits()).toPlainString();
       // 挂单成交通知（X-04），和成交同一事务
-      notify.toUser(userId, "ORDER_FILLED", Map.of("symbol", o.symbol, "side", o.side, "lots", o.lots.stripTrailingZeros().toPlainString(), "price", filled));
+      notify.toUser(userId, "ORDER_FILLED", Map.of("symbol", o.symbol, "side", o.side, "lots", PositionService.lotsText(o.lots), "price", filled));
       return new Outcome("fill", o.symbol, filled);
     });
     if (out == null) return;

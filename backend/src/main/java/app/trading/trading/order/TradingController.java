@@ -261,8 +261,9 @@ class TradingController {
     return v.stripTrailingZeros().toPlainString();
   }
 
+  /** 手数：按实际精度（黄金步长 0.001），至少两位小数，见 {@link PositionService#lotsText} */
   static String lots(BigDecimal v) {
-    return v.setScale(2, RoundingMode.HALF_UP).toPlainString();
+    return PositionService.lotsText(v);
   }
 
   static String price(BigDecimal v, int digits) {
