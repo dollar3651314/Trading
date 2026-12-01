@@ -107,6 +107,20 @@ class TelegramAccounts implements TelegramAccountApi {
   }
 
   @Override
+  @org.springframework.transaction.annotation.Transactional
+  public Optional<Long> rememberDeviceNotice(long userId, long messageId) {
+    Long old = mapper.deviceNoticeMsg(userId);
+    mapper.setDeviceNoticeMsg(userId, messageId);
+    return old == null || old == messageId ? Optional.empty() : Optional.of(old);
+  }
+
+  @Override
+  public Optional<Long> takeDeviceNotice(long userId) {
+    Long id = mapper.deviceNoticeMsg(userId);
+    return id != null && mapper.clearDeviceNoticeMsg(userId, id) == 1 ? Optional.of(id) : Optional.empty();
+  }
+
+  @Override
   public void logoutAllWeb(long userId) {
     // 12/01：作废原因记 LOGOUT_ALL（以前是空的，查库时分不清是退出还是别的）；网页再拿这些会话来照旧回 UNAUTHORIZED
     sessions.revokeAllWithReason(userId, "LOGOUT_ALL");

@@ -529,4 +529,55 @@ class TelegramBotLinkModeTest {
         .contains("新设备判断 客户 " + a.userId() + "：设备 Cookie 无，会话 Cookie 无，提醒（iPhone · Safari）")
         .doesNotContain(d1.getValue()).doesNotContain(s1.getValue());
   }
+
+  /**
+   * 12/01 Amos "A+B"：新设备提醒静默发送（sendMessage 的 disable_notification）；记下消息编号，下次发主菜单前删掉（deleteMessage）；
+   * 连着两条提醒时第二条发出就删第一条；删不掉（超过 48 小时、已删除，Telegram 回 400）不管，主菜单照发。
+   * 主菜单里「冻结提现」「当前网页会话」「退出所有网页会话」都在（assertFreshMenu 里检查）
+   */
+  @Test
+  void 新设备提醒静默发送_下次发主菜单前删掉_删不掉也不影响() throws Exception {
+    long id = newId();
+    TgAccount a = accounts.openAccount(id, null);
+    java.util.function.Predicate<FakeTelegram.Call> mine = c -> c.body().path("chat_id").asString("").equals(String.valueOf(id));
+    var noticeOf = (java.util.function.Function<String, FakeTelegram.Call>) t -> {
+      try {
+        return tg.await("sendMessage", c -> mine.test(c) && c.body().path("text").asString("").equals(t), 1, Duration.ofSeconds(15)).getFirst();
+      } catch (InterruptedException e) {
+        throw new IllegalStateException(e);
+      }
+    };
+    sender.send(a.userId(), "新设备打开了网页 1", app.trading.notification.api.TelegramSender.Priority.HIGH, null,
+        List.of(new app.trading.notification.api.TelegramSender.Action("不是我，冻结提现", "wdfreeze")), app.trading.notification.api.TelegramSender.Delivery.DEVICE_NOTICE, null);
+    FakeTelegram.Call n1 = noticeOf.apply("新设备打开了网页 1");
+    assertThat(n1.body().path("disable_notification").asBoolean(false)).as("静默").isTrue();
+    // 普通提醒不静默
+    sender.send(a.userId(), "成交提醒", app.trading.notification.api.TelegramSender.Priority.NORMAL, null, null);
+    assertThat(noticeOf.apply("成交提醒").body().has("disable_notification")).isFalse();
+    // 等记下消息编号
+    long end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+    while (jdbc.queryForObject("SELECT device_notice_msg_id FROM account_telegram WHERE user_id = ?", Long.class, a.userId()) == null && System.nanoTime() < end) Thread.sleep(20);
+    Long m1 = jdbc.queryForObject("SELECT device_notice_msg_id FROM account_telegram WHERE user_id = ?", Long.class, a.userId());
+    assertThat(m1).isNotNull();
+    // 第二条提醒：发出后删掉第一条
+    sender.send(a.userId(), "新设备打开了网页 2", app.trading.notification.api.TelegramSender.Priority.HIGH, null, List.of(),
+        app.trading.notification.api.TelegramSender.Delivery.DEVICE_NOTICE, null);
+    noticeOf.apply("新设备打开了网页 2");
+    assertThat(tg.await("deleteMessage", c -> mine.test(c) && c.body().path("message_id").asLong() == m1, 1, Duration.ofSeconds(15))).hasSize(1);
+    end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+    while (m1.equals(jdbc.queryForObject("SELECT device_notice_msg_id FROM account_telegram WHERE user_id = ?", Long.class, a.userId())) && System.nanoTime() < end) Thread.sleep(20);
+    Long m2 = jdbc.queryForObject("SELECT device_notice_msg_id FROM account_telegram WHERE user_id = ?", Long.class, a.userId());
+    assertThat(m2).isNotNull().isNotEqualTo(m1);
+    // 发主菜单：先删第二条提醒（Telegram 回 400 删不掉——超过 48 小时或已删除——也不管），主菜单照发，冻结和退出入口都在
+    tg.failNext("deleteMessage", 400, 1);
+    tg.push(tg.text(id, null, "/start"));
+    assertThat(tg.await("deleteMessage", c -> mine.test(c) && c.body().path("message_id").asLong() == m2, 1, Duration.ofSeconds(15))).hasSize(1);
+    FakeTelegram.Call menu = tg.await("sendMessage", c -> mine.test(c) && c.body().path("text").asString("").startsWith("客户号"), 1, Duration.ofSeconds(15)).getFirst();
+    assertFreshMenu(layout(menu.body()), UpdateHandler.TEXT_ENTER);
+    assertThat(jdbc.queryForObject("SELECT device_notice_msg_id FROM account_telegram WHERE user_id = ?", Long.class, a.userId())).as("取出后清空").isNull();
+    // 再发主菜单：没有要删的
+    tg.push(tg.text(id, null, "/start"));
+    tg.await("sendMessage", c -> mine.test(c) && c.body().path("text").asString("").startsWith("客户号"), 2, Duration.ofSeconds(15));
+    assertThat(tg.calls("deleteMessage").stream().filter(mine).count()).isEqualTo(2);
+  }
 }
