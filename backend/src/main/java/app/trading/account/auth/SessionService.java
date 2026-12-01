@@ -103,6 +103,12 @@ class SessionService {
     mapper.upsertKnownDeviceReset(userId, reason);
   }
 
+  /** 作废这个客户的全部会话并记原因（12/01：「退出所有网页会话」记 LOGOUT_ALL） */
+  @Transactional
+  void revokeAllWithReason(long userId, String reason) {
+    mapper.revokeUserSessionsWithReason(userId, reason);
+  }
+
   /** 这个令牌的会话是因为什么作废的（没作废、不存在为 null） */
   String revokeReason(String token) {
     if (token == null || token.isBlank()) return null;

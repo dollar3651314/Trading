@@ -62,20 +62,28 @@ class KnownDevices {
    */
   @Transactional
   Seen sessionCreated(long userId, boolean newSession, String deviceCookie, String priorSession, String ip, String userAgent) {
-    String token = deviceCookie != null && TOKEN.matcher(deviceCookie).matches() ? deviceCookie : Secrets.newToken();
+    boolean cookieOk = deviceCookie != null && TOKEN.matcher(deviceCookie).matches();
+    String token = cookieOk ? deviceCookie : Secrets.newToken();
     String hash = Secrets.sha256(token);
-    if (mapper.touchKnownDevice(userId, hash) == 1) return new Seen(token, false);
     String label = TelegramWebLogin.device(userAgent);
+    // 12/01 诊断：每次判断写一行（设备 Cookie、会话 Cookie 的有无和归属、结果），不写任何 Cookie 的值
+    String cookieState = deviceCookie == null ? "无" : cookieOk ? "有" : "格式不对";
+    if (mapper.touchKnownDevice(userId, hash) == 1) {
+      log.info("新设备判断 客户 {}：设备 Cookie 认出，不提醒（{}）", userId, label);
+      return new Seen(token, false);
+    }
     if (mapper.insertKnownDevice(userId, hash, label) != 1) return new Seen(token, false); // 同时两个请求：另一个已经记下（也由它决定提不提醒）
-    if (!newSession) return new Seen(token, false);
+    Long prior = priorSession == null || priorSession.isBlank() ? null : mapper.sessionUserId(Secrets.sha256(priorSession));
+    String priorState = priorSession == null || priorSession.isBlank() ? "无" : prior == null ? "库里没有" : prior == userId ? "本人" : "别人";
+    String why = !newSession ? "沿用旧会话" : null;
     // 带着自己以前的会话 Cookie 不提醒——只在已知设备从没清空过时（上线时的过渡）。清空过（安全事件、退出所有网页会话）以后，
     // 攻击者以前登录过的浏览器也带着这个客户的旧会话 Cookie，只认设备 Cookie（V51）
-    Long prior = priorSession == null || priorSession.isBlank() ? null : mapper.sessionUserId(Secrets.sha256(priorSession));
-    if (prior != null && prior == userId && !mapper.knownDevicesReset(userId)) return new Seen(token, false);
-    if (mapper.countUserSessions(userId) <= 1) return new Seen(token, false);
+    if (why == null && prior != null && prior == userId && !mapper.knownDevicesReset(userId)) why = "带着本人以前的会话 Cookie";
+    if (why == null && mapper.countUserSessions(userId) <= 1) why = "开户后第一次";
+    log.info("新设备判断 客户 {}：设备 Cookie {}，会话 Cookie {}，{}（{}）", userId, cookieState, priorState, why == null ? "提醒" : "不提醒：" + why, label);
+    if (why != null) return new Seen(token, false);
     notify.toUser(userId, TEMPLATE, Map.of("device", label, "ip", TelegramWebLogin.maskIp(ip),
         "at", LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).format(TIME)));
-    log.info("客户 {} 第一次在这台设备上打开网页（{}），已在机器人里提醒", userId, label);
     return new Seen(token, true);
   }
 

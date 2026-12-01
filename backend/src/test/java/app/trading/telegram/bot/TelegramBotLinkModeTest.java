@@ -52,6 +52,7 @@ import app.trading.common.config.SystemConfig;
 @ActiveProfiles("test")
 @Import(FixedClockConfig.class)
 @DirtiesContext
+@org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
 class TelegramBotLinkModeTest {
 
   static final String TOKEN = "556000:LINKMODE-test-token-not-real";
@@ -485,6 +486,9 @@ class TelegramBotLinkModeTest {
         Duration.ofSeconds(15));
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_known_device WHERE user_id = ?", Integer.class, a.userId())).isZero();
     assertThat(jdbc.queryForObject("SELECT reason FROM account_known_device_reset WHERE user_id = ?", String.class, a.userId())).isEqualTo("LOGOUT_ALL");
+    // 12/01：会话的作废原因也记 LOGOUT_ALL（以前是空的）
+    assertThat(jdbc.queryForList("SELECT DISTINCT revoke_reason FROM account_session WHERE user_id = ? AND revoked_at IS NOT NULL", String.class, a.userId()))
+        .containsExactly("LOGOUT_ALL");
     // 以前见过的设备再进：提醒
     jakarta.servlet.http.Cookie d1b = redeemWith(freshToken(id, 3), SAFARI, d1).getCookie("fx_device");
     assertThat(newDeviceNotices(a.userId())).isEqualTo(1);
@@ -507,5 +511,22 @@ class TelegramBotLinkModeTest {
     accounts.reauthorize(a.userId());
     assertThat(redeemWith(freshToken(id, 6), SAFARI, d1b).getStatus()).isEqualTo(200);
     assertThat(newDeviceNotices(a.userId())).isEqualTo(4);
+  }
+
+  /** 12/01 诊断：每次新设备判断写一行日志（设备 Cookie、会话 Cookie 的有无和归属、结果），不写 Cookie 的值 */
+  @Test
+  void 新设备判断写日志_不写Cookie的值(org.springframework.boot.test.system.CapturedOutput out) throws Exception {
+    long id = newId();
+    TgAccount a = accounts.openAccount(id, null);
+    MockHttpServletResponse first = redeemWith(freshToken(id, 1), SAFARI);
+    jakarta.servlet.http.Cookie d1 = first.getCookie("fx_device");
+    jakarta.servlet.http.Cookie s1 = first.getCookie("fx_session");
+    redeemWith(freshToken(id, 2), SAFARI, d1);
+    redeemWith(freshToken(id, 3), CHROME);
+    String log = out.getAll();
+    assertThat(log).contains("新设备判断 客户 " + a.userId() + "：设备 Cookie 无，会话 Cookie 无，不提醒：开户后第一次（iPhone · Safari）")
+        .contains("新设备判断 客户 " + a.userId() + "：设备 Cookie 认出，不提醒（iPhone · Safari）")
+        .contains("新设备判断 客户 " + a.userId() + "：设备 Cookie 无，会话 Cookie 无，提醒（iPhone · Safari）")
+        .doesNotContain(d1.getValue()).doesNotContain(s1.getValue());
   }
 }
