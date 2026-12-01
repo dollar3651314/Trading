@@ -24,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
  * Cookie 只存随机值（库里存 SHA-256），HttpOnly、SameSite=Lax、只发给 /api/tg（建会话的两个接口），400 天。
  * <p>不提醒的两种情况（避免上线时、开户时每个人都收到一条）：①这个浏览器里带着这个客户以前的会话 Cookie（有效、过期、作废的都算）——就是他自己用过的浏览器；
  * ②这是这个客户的第一个会话（刚开户第一次进网页）。两种都照样记下设备。
+ * 安全事件和「退出所有网页会话」时清空这个客户的已知设备（{@link SessionService#forgetDevices}，V51），之后每台设备再进都提醒一次，
+ * 并且第 ① 条不再适用。
  * 应急登录（EmergencyLogin）另有安全提醒，不走这里；浏览器里已有同一客户的有效会话时一次性链接沿用旧会话，不算新建。
  */
 @Service
@@ -66,8 +68,10 @@ class KnownDevices {
     String label = TelegramWebLogin.device(userAgent);
     if (mapper.insertKnownDevice(userId, hash, label) != 1) return new Seen(token, false); // 同时两个请求：另一个已经记下（也由它决定提不提醒）
     if (!newSession) return new Seen(token, false);
+    // 带着自己以前的会话 Cookie 不提醒——只在已知设备从没清空过时（上线时的过渡）。清空过（安全事件、退出所有网页会话）以后，
+    // 攻击者以前登录过的浏览器也带着这个客户的旧会话 Cookie，只认设备 Cookie（V51）
     Long prior = priorSession == null || priorSession.isBlank() ? null : mapper.sessionUserId(Secrets.sha256(priorSession));
-    if (prior != null && prior == userId) return new Seen(token, false);
+    if (prior != null && prior == userId && !mapper.knownDevicesReset(userId)) return new Seen(token, false);
     if (mapper.countUserSessions(userId) <= 1) return new Seen(token, false);
     notify.toUser(userId, TEMPLATE, Map.of("device", label, "ip", TelegramWebLogin.maskIp(ip),
         "at", LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).format(TIME)));
