@@ -2,7 +2,6 @@ package app.quote.open;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.when;
 
 import app.quote.feed.QuoteRouter;
 import app.quote.license.LicenseRegistry;
@@ -54,10 +53,19 @@ class LicenseOffLiveTest {
 
   OpenClient c;
 
+  /**
+   * 每个品种现在在用的源（测试里改这里，不在测试中途重新 when(router.current(...))）。12/01 CI 偶发失败：后台线程（报价推送、对外 WebSocket）
+   * 同时在调 router.current，Mockito 的 when(...).thenReturn(...) 会把新的返回值绑到别的线程那次调用上（推断：Mockito 的"待打桩调用"是整个替身共用的），
+   * 切回币安以后 BTCUSD 还是 biquote。只在 @BeforeEach 打一次桩，返回值从这个线程安全的表里取
+   */
+  final java.util.Map<String, QuoteSource> current = new java.util.concurrent.ConcurrentHashMap<>();
+
   @BeforeEach
   void setUp() {
     c = new OpenClient(port, clock);
-    when(router.current(anyString())).thenReturn(Optional.of(new QuoteSource("alltick", "primary")));
+    current.clear();
+    org.mockito.Mockito.doAnswer(inv -> Optional.of(current.getOrDefault(inv.<String>getArgument(0), new QuoteSource("alltick", "primary")))).when(router)
+        .current(anyString());
   }
 
   @AfterEach
@@ -152,7 +160,7 @@ class LicenseOffLiveTest {
 
   @Test
   void biquote条款不允许转发_加密货币正在用备源biquote时外部Key拿不到_授权检查关着也一样_切回后恢复() throws Exception {
-    when(router.current("BTCUSD")).thenReturn(Optional.of(new QuoteSource("biquote", "backup")));
+    current.put("BTCUSD", new QuoteSource("biquote", "backup"));
     push("BTCUSD");
     push("ETHUSD");
     assertThat(stream.latest("BTCUSD").orElseThrow().tradable()).as("交易照常（条款允许商用、给自己的用户看）").isTrue();
@@ -165,7 +173,7 @@ class LicenseOffLiveTest {
     assertThat(c.call(k.id, k.secret, "GET", "/v1/klines?symbol=BTCUSD&tf=1m").body().toString()).contains("SYMBOL_NOT_AVAILABLE");
 
     // 切回币安：自动恢复
-    when(router.current("BTCUSD")).thenReturn(Optional.of(new QuoteSource("binance", "primary")));
+    current.put("BTCUSD", new QuoteSource("binance", "primary"));
     assertThat(symbols(k)).contains("BTCUSD");
   }
 
