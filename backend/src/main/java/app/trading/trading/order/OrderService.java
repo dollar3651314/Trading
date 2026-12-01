@@ -301,6 +301,8 @@ class OrderService {
     Checks.lots(errs, spec, lots);
 
     boolean amount = r.amount();
+    // mode 只认 lots / amount（大小写不限，不传 = 按手数）；别的值报字段错误，不当成按手数（PR #86 审查）
+    if (r.mode() != null && !amount && !"lots".equalsIgnoreCase(r.mode().strip())) errs.add("mode", "invalid");
     BigDecimal margin = null;
     if (amount) {
       // 12/01 按金额：只做市价单（第一版）；本金必填、正数、最多 2 位小数；leverage 不看（服务端按成交价算）

@@ -92,7 +92,7 @@
   </update>
 
   <update id="updateMargin">
-    UPDATE trading_position SET margin = #{margin}, liquidation_price = #{liquidationPrice} WHERE id = #{id} AND status = 'OPEN'
+    UPDATE trading_position SET margin = #{margin}, liquidation_price = #{liquidationPrice}, leverage = #{leverage} WHERE id = #{id} AND status = 'OPEN'
   </update>
 
   <sql id="historyUnion">

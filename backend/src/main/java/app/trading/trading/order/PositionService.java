@@ -177,9 +177,11 @@ class PositionService {
         p.openPrice.setScale(spec.digits(), RoundingMode.HALF_UP).toPlainString()));
   }
 
-  /** 通知里的手数：至少两位小数，和客户端显示一致（0.10 而不是 0.1） */
+  /**
+   * 手数的文字（客户接口、通知共用）：按实际精度（最多 8 位小数）去掉末尾的 0，至少两位小数，和客户端显示一致（0.10 而不是 0.1；黄金 0.242 不会变成 0.24）
+   */
   static String lotsText(BigDecimal lots) {
-    BigDecimal v = lots.stripTrailingZeros();
+    BigDecimal v = lots.setScale(8, RoundingMode.HALF_UP).stripTrailingZeros();
     return (v.scale() < 2 ? v.setScale(2) : v).toPlainString();
   }
 
@@ -290,9 +292,11 @@ class PositionService {
       if (a.compareTo(funds.available(acc, mapper.openPositions(userId))) > 0) throw new BizException("MARGIN_INSUFFICIENT", "可用余额不足");
       int digits = market.symbol(p.symbol).map(SymbolSpec::digits).orElse(p.liquidationPrice.scale());
       p.margin = p.margin.add(a);
+      // 12/01 按金额：倍数 = 名义 ÷ 保证金，追加后跟着变（两位小数）；按手数的倍数是客户选的，不变
+      if (MarketApi.AMOUNT.equals(p.orderMode)) p.leverage = OrderCalc.leverageOf(p.notionalUsd, p.margin);
       p.liquidationPrice = OrderCalc.liquidationPrice(Side.valueOf(p.side), p.openPrice, p.lots, p.contractSize, p.openUsdRate, p.margin,
           p.maintenanceMarginRate, digits);
-      mapper.updateMargin(p.id, p.margin, p.liquidationPrice);
+      mapper.updateMargin(p.id, p.margin, p.liquidationPrice, p.leverage);
       return p;
     });
     events.changed(userId, "positions", "account");

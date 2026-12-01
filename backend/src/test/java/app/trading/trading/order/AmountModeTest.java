@@ -147,6 +147,54 @@ class AmountModeTest extends TradingTestSupport {
   }
 
   @Test
+  void 接口_手数按实际精度返回_0点242不会变成0点24_部分平仓的平掉和剩下也一样() throws Exception {
+    Cookie c = login();
+    mvc.perform(post("/api/trading/orders").cookie(c).contentType(MediaType.APPLICATION_JSON)
+        .content("{\"symbol\":\"XAUUSD\",\"type\":\"market\",\"side\":\"buy\",\"lots\":\"0.242\",\"mode\":\"amount\",\"margin\":\"100\",\"clientOrderId\":\"lot-1\"}"));
+    String pos = mvc.perform(get("/api/trading/positions").cookie(c)).andReturn().getResponse().getContentAsString();
+    assertThat(pos).contains("\"lots\":\"0.242\"");
+    String id = pos.replaceAll("(?s).*?\"id\":\"(\\d+)\".*", "$1");
+    String closed = mvc.perform(post("/api/trading/positions/" + id + "/close").cookie(c).contentType(MediaType.APPLICATION_JSON).content("{\"lots\":\"0.121\"}"))
+        .andReturn().getResponse().getContentAsString();
+    assertThat(closed).contains("\"closedLots\":\"0.121\"").contains("\"remainingLots\":\"0.121\"");
+    String history = mvc.perform(get("/api/trading/history").cookie(c)).andReturn().getResponse().getContentAsString();
+    assertThat(history).contains("\"lots\":\"0.121\"");
+    // 按手数的两位小数照旧（0.10 不是 0.1）
+    assertThat(PositionService.lotsText(new BigDecimal("0.1"))).isEqualTo("0.10");
+    assertThat(PositionService.lotsText(new BigDecimal("0.00100000"))).isEqualTo("0.001");
+    assertThat(PositionService.lotsText(new BigDecimal("2"))).isEqualTo("2.00");
+  }
+
+  @Test
+  void 追加保证金_按金额的倍数跟着重算_按手数不变() {
+    long uid = newUser("1000");
+    orders.place(uid, amount("buy", "0.242", "100", null));
+    orders.place(uid, market("XAUUSD", "buy", "0.010", 100));
+    var ps = orders.positions(uid);
+    PositionRow am = ps.stream().filter(p -> "AMOUNT".equals(p.orderMode)).findFirst().orElseThrow();
+    PositionRow lt = ps.stream().filter(p -> "LOTS".equals(p.orderMode)).findFirst().orElseThrow();
+    positions.addMargin(uid, am.id, "100");
+    positions.addMargin(uid, lt.id, "10");
+    var after = orders.positions(uid);
+    // 名义 99,869.77 ÷ 200 = 499.35
+    assertThat(after.stream().filter(p -> p.id == am.id).findFirst().orElseThrow().leverage).isEqualByComparingTo("499.35");
+    assertThat(jdbc.queryForObject("SELECT leverage FROM trading_position WHERE id = ?", BigDecimal.class, am.id)).isEqualByComparingTo("499.35");
+    assertThat(after.stream().filter(p -> p.id == lt.id).findFirst().orElseThrow().leverage).isEqualByComparingTo("100");
+  }
+
+  @Test
+  void mode只认lots和amount_别的值报字段错误_不当成按手数() {
+    long uid = newUser("1000");
+    for (String bad : new String[] {"amt", "AMOUNTS", ""}) {
+      assertThatThrownBy(() -> orders.place(uid, new PlaceOrder("XAUUSD", "market", "buy", "0.010", 100, null, null, null, UUID.randomUUID().toString(), bad, null)))
+          .as(bad).isInstanceOfSatisfying(ValidationException.class, e -> assertThat(e.fields()).contains(new ValidationException.Field("mode", "invalid")));
+    }
+    assertThat(orders.place(uid, new PlaceOrder("XAUUSD", "market", "buy", "0.010", 100, null, null, null, UUID.randomUUID().toString(), "LOTS", null)).kind())
+        .isEqualTo("filled");
+    assertThat(orders.positions(uid)).hasSize(1);
+  }
+
+  @Test
   void 接口_按金额下单_持仓返回小数倍数和下单方式_品种返回默认下单方式() throws Exception {
     Cookie c = login();
     String filled = mvc.perform(post("/api/trading/orders").cookie(c).contentType(MediaType.APPLICATION_JSON)
