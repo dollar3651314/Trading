@@ -53,10 +53,11 @@ public interface TradingAdminApi {
   /**
    * 一笔已平仓记录（V32 起后台可查）。reason：CLOSED（客户平仓）/ TP / SL / LIQUIDATED。
    * parentNo：部分平仓拆出来的记录指向原持仓的对外编号（不为空 = 部分平仓），整笔平仓为空。
+   * shortfall：穿仓金额（V54，亏损超过保证金被封顶、平台承担的部分），没有穿仓为空。
    */
   record ClosedPosition(long id, long no, Long parentNo, long userId, String symbol, String side, BigDecimal lots, BigDecimal openPrice, BigDecimal closePrice,
       BigDecimal leverage, BigDecimal margin, BigDecimal fee, BigDecimal swap, BigDecimal pnl, String reason, LocalDateTime openedAt, LocalDateTime closedAt,
-      String orderMode) {}
+      String orderMode, BigDecimal shortfall) {}
 
   /** 后台强平的结果 */
   record Liquidated(long positionId, long userId, String symbol, BigDecimal price, BigDecimal pnl) {}
@@ -99,4 +100,29 @@ public interface TradingAdminApi {
    * 平台从 since 起已实现的盈亏（对赌模式下客户亏就是平台赚）：手续费 + 隔夜费收入 − 客户已实现盈亏。不含浮动盈亏。
    */
   BigDecimal platformRealizedSince(LocalDateTime since);
+
+  // ---------- 12/01 按金额的风控（V54，后台风控页、提现审核页；客户看不到） ----------
+
+  /** 穿仓合计的一组：key 是日期（yyyy-MM-dd，UTC）、品种代码或客户号 */
+  record ShortfallGroup(String key, BigDecimal amount, long count) {}
+
+  /**
+   * today：当日（UTC）全部持仓的穿仓合计（告警按这个）；todayAmount：其中按金额持仓的（自动暂停按品种算这个）；
+   * byDay：从 since 起按天（新的在前）；bySymbol、byUser：从 since 起按品种、按客户（金额从大到小，各最多 limit 组）。都是全部持仓
+   */
+  record ShortfallSummary(BigDecimal today, BigDecimal todayAmount, List<ShortfallGroup> byDay, List<ShortfallGroup> bySymbol, List<ShortfallGroup> byUser) {}
+
+  ShortfallSummary shortfall(LocalDateTime since, int limit);
+
+  /** 一笔按金额开仓（配对用）；clientIp 是下单 IP（V54 以前的订单为空） */
+  record AmountOpen(long positionNo, long userId, String symbol, String side, BigDecimal notional, BigDecimal margin, LocalDateTime openedAt, String clientIp) {}
+
+  /** 一对候选：a 先开、b 后开 */
+  record AmountPair(AmountOpen a, AmountOpen b) {}
+
+  /**
+   * 对敲配对的候选（在库里先筛好，PR #88 审查）：两笔按金额开仓（部分平仓拆出来的不算）同品种、反方向、不同客户、相隔不超过 window，
+   * 先开的那笔在 from 以后；userId 不为空时至少一边是这个客户。后开的新的在前，最多 limit 对。关联（IP、设备、KYC）由调用方判断
+   */
+  List<AmountPair> amountPairs(LocalDateTime from, java.time.Duration window, Long userId, int limit);
 }

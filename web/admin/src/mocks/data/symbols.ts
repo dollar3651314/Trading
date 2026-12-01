@@ -169,6 +169,8 @@ export function buildSymbols(): TradingSymbol[] {
       openPaused: false,
       sortOrder: (i + 1) * 10,
       updatedAt: `2026-10-${String(10 + (i % 4)).padStart(2, '0')} ${String(9 + (i % 8)).padStart(2, '0')}:${String((i * 7) % 60).padStart(2, '0')}:00`,
+      // 12/01 和后端 V53 一致：黄金单独设成按金额，其他跟全局
+      defaultOrderMode: s.code === 'XAUUSD' ? 'amount' : null,
     };
   });
 }

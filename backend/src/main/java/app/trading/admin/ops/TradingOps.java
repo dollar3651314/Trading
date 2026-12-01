@@ -30,7 +30,7 @@ class TradingOps {
    */
   record ClosedView(String id, String parentId, boolean partial, long customerId, String customerName, String symbol, String side, String lots,
       String openPrice, String closePrice, Number leverage, String margin, String fee, String swap, String pnl, String reason, String openedAt, String closedAt,
-      String orderMode) {}
+      String orderMode, String shortfall) {}
 
   private final TradingAdminApi trading;
   private final CustomerAdminApi customers;
@@ -111,7 +111,8 @@ class TradingOps {
     return new ClosedView(String.valueOf(p.no()), p.parentNo() == null ? null : String.valueOf(p.parentNo()), p.parentNo() != null, p.userId(),
         c == null ? null : c.name(), p.symbol(), p.side().toLowerCase(), Ops.money(p.lots()), Ops.money(p.openPrice()), Ops.money(p.closePrice()),
         app.trading.common.web.Leverage.json(p.leverage()), Ops.money(p.margin()), Ops.money(p.fee()), Ops.money(p.swap()), Ops.money(p.pnl()),
-        p.reason() == null ? null : p.reason().toLowerCase(), Ops.time(p.openedAt()), Ops.time(p.closedAt()), mode(p.orderMode()));
+        p.reason() == null ? null : p.reason().toLowerCase(), Ops.time(p.openedAt()), Ops.time(p.closedAt()), mode(p.orderMode()),
+        Ops.money(p.shortfall()));
   }
 
   @Transactional(readOnly = true)

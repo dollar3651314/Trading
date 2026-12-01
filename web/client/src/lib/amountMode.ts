@@ -1,0 +1,233 @@
+/**
+ * "按金额"下单的计算和校验（12/01 Amos 批的原型 B：amount-mode/directions/b.html 的脚本移植过来，规则一致）。
+ * 客户填本金 M，再用滑杆（×10 / 50 / 100 / 200 / 500 / 1000）或直接填下单金额 N；系统按价格换成手数（按品种步长就近取整，正好超上限时向下取），
+ * 显示实际下单金额、手数、倍数、强平价（亏光本金的价格）、手续费、涨（跌）1% 赚多少。
+ * 一次只给一条错误（先本金后金额，挑最严的一条，并写"最多 / 最少填 X"）。这里只是显示和提交前的检查：服务端按成交价重算，客户端的倍数不提交。
+ * 金额用 number 计算（显示用，保留 2 位）；提交的手数是按步长取整后的字符串。
+ */
+import type { Side } from '../api/types';
+
+export const SNAPS = [10, 50, 100, 200, 500, 1000] as const;
+
+export interface AmountSymbol {
+  contractSize: string;
+  minLots: string;
+  maxLots: string;
+  lotStep: string;
+  feeRate: string;
+}
+
+export interface AmountMarket {
+  /** 买入用 ask、卖出用 bid */
+  bid: number;
+  ask: number;
+  /** 报价币种对 USD 的汇率（USD 报价是 1） */
+  usdRate: number;
+  /** 可用余额（USDT） */
+  available: number;
+}
+
+export interface AmountState {
+  side: Side;
+  /** 本金输入框的原文 */
+  margin: string;
+  /** snap：金额 = 本金 × 档位；typed：客户自己填的金额 */
+  mode: 'snap' | 'typed';
+  /** 档位（snap 时有效） */
+  k: number;
+  /** 金额输入框的原文（typed 时有效） */
+  value: string;
+}
+
+export type AmountError =
+  | { field: 'margin'; key: 'positive' }
+  | { field: 'margin'; key: 'marginMax'; max: number }
+  | { field: 'margin'; key: 'balanceMax'; max: number }
+  | { field: 'value'; key: 'positive' }
+  | { field: 'value'; key: 'minSnap'; min: number }
+  | { field: 'value'; key: 'notBelowMargin'; min: number }
+  | { field: 'value'; key: 'min'; min: number }
+  | { field: 'value'; key: 'maxLots'; max: number; lots: string };
+
+export interface AmountQuote {
+  price: number;
+  /** 按步长取整后的手数（字符串，按步长的小数位） */
+  lots: string;
+  lotsNum: number;
+  /** 实际下单金额 = 手数 × 价格 × 合约 × 汇率（USD） */
+  notional: number;
+  fee: number;
+}
+
+export type AmountResult =
+  | { ok: true; margin: number; quote: AmountQuote; leverage: number; liq: number | null; pct: number; profit: number }
+  | { ok: false; error: AmountError | null };
+
+export const r2 = (x: number) => Math.round(x * 100) / 100;
+
+export function stepDecimals(step: string): number {
+  const s = String(step).replace(/0+$/, '');
+  return s.includes('.') ? s.split('.')[1].length : 0;
+}
+
+/** 金额框、本金框的输入：只留数字和一个小数点，最多 2 位小数、12 个字符（去掉千分位） */
+export function sanitizeAmount(v: string): string {
+  let s = v.replace(/[^\d.,]/g, '').replace(/,/g, '');
+  const i = s.indexOf('.');
+  if (i >= 0) s = s.slice(0, i + 1) + s.slice(i + 1).replace(/\./g, '').slice(0, 2);
+  return s.slice(0, 12);
+}
+
+/** 解析输入：空 → null；格式不对 → NaN */
+export function parseAmount(s: string | null | undefined): number | null {
+  const v = String(s ?? '').replace(/,/g, '').trim();
+  if (v === '') return null;
+  if (!/^\d*\.?\d*$/.test(v) || v === '.') return NaN;
+  return Number(v);
+}
+
+const price = (side: Side, m: AmountMarket) => (side === 'buy' ? m.ask : m.bid);
+
+/** 最小下单金额（最小手数），按分向上取整 */
+export function minNotional(side: Side, s: AmountSymbol, m: AmountMarket): number {
+  return Math.ceil(Number(s.minLots) * Number(s.contractSize) * price(side, m) * m.usdRate * 100 - 1e-9) / 100;
+}
+
+/** 最大下单金额（最大手数），按分向下取整。单客户持仓上限、外汇限额客户端不知道，由服务端拒单 */
+export function maxNotional(side: Side, s: AmountSymbol, m: AmountMarket): number {
+  return Math.floor(Number(s.maxLots) * Number(s.contractSize) * price(side, m) * m.usdRate * 100) / 100;
+}
+
+/** 按步长取整后的手数 → 报价（实际金额按分四舍五入，手续费按实际金额） */
+function quoteOf(side: Side, s: AmountSymbol, m: AmountMarket, q: number): AmountQuote {
+  const p = price(side, m);
+  const lotsNum = q * Number(s.lotStep);
+  const notional = r2(lotsNum * Number(s.contractSize) * p * m.usdRate);
+  return { price: p, lots: lotsNum.toFixed(stepDecimals(s.lotStep)), lotsNum, notional, fee: r2(notional * Number(s.feeRate)) };
+}
+
+/** 最大手数换成步数（按手数算，不按取到分的最大金额算：非 USD 报价时按分取整会少一步，PR #87 审查） */
+function maxSteps(s: AmountSymbol): number {
+  return Math.floor(Number(s.maxLots) / Number(s.lotStep) + 1e-9);
+}
+
+/** 金额 → 手数：按步长就近取整，不超过最大手数 */
+export function quoteFor(side: Side, s: AmountSymbol, m: AmountMarket, n: number): AmountQuote {
+  const unit = Number(s.contractSize) * price(side, m) * m.usdRate * Number(s.lotStep);
+  return quoteOf(side, s, m, Math.min(Math.round(n / unit), maxSteps(s)));
+}
+
+/**
+ * 取整后实际金额（不按分取整，和服务端一样按 价格 × 手数 × 合约 × 汇率 比）不能少于本金：少了就往上加到第一个够本金的步数（不超过最大手数）；
+ * 加不上去返回 null（显示"不能少于本金"）。服务端规则相同：名义 < 本金 → AMOUNT_BELOW_MARGIN（按成交价，行情变动时仍可能被拒）
+ */
+export function quoteNotBelow(side: Side, s: AmountSymbol, m: AmountMarket, q: AmountQuote, margin: number): AmountQuote | null {
+  const perLot = Number(s.contractSize) * q.price * m.usdRate;
+  if (q.lotsNum * perLot >= margin - 1e-9) return q;
+  const steps = Math.ceil(margin / (perLot * Number(s.lotStep)) - 1e-9);
+  if (steps > maxSteps(s)) return null;
+  return quoteOf(side, s, m, steps);
+}
+
+export function marginOf(st: AmountState): number | null {
+  const v = parseAmount(st.margin);
+  return v !== null && !Number.isNaN(v) && v > 0 ? v : null;
+}
+
+/** 下单金额：档位 = 本金 × 倍数；自己填 = 填的数 */
+export function amountFor(st: AmountState, margin: number | null): number | null {
+  if (st.mode === 'snap') return margin === null ? null : r2(margin * st.k);
+  return parseAmount(st.value);
+}
+
+/** 本金最多填多少（本金 + 手续费 ≤ 可用），按分二分查找 */
+export function maxMargin(st: AmountState, s: AmountSymbol, m: AmountMarket): number {
+  let lo = 0;
+  let hi = Math.round(m.available * 100);
+  const ok = (c: number) => {
+    const n = amountFor(st, c / 100);
+    const fee = n && n > 0 ? quoteFor(st.side, s, m, n).fee : 0;
+    return c / 100 + fee <= m.available + 1e-9;
+  };
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ok(mid)) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo / 100;
+}
+
+/** 校验和计算（原型 evaluate 的移植）。本金、金额都没填时没有错误也不能提交 */
+export function evaluate(st: AmountState, s: AmountSymbol, m: AmountMarket): AmountResult {
+  const M = parseAmount(st.margin);
+  if (M === null) return { ok: false, error: null };
+  if (Number.isNaN(M) || M <= 0) return { ok: false, error: { field: 'margin', key: 'positive' } };
+  if (M > m.available) {
+    const mx = maxMargin(st, s, m);
+    if (mx > 0) return { ok: false, error: { field: 'margin', key: 'marginMax', max: mx } };
+  }
+  const N = amountFor(st, M);
+  if (N === null) return { ok: false, error: null };
+  if (Number.isNaN(N) || N <= 0) return { ok: false, error: { field: 'value', key: 'positive' } };
+  const minN = minNotional(st.side, s, m);
+  if (N < Math.max(minN, M)) {
+    if (st.mode === 'snap') return { ok: false, error: { field: 'value', key: 'minSnap', min: minN } };
+    return { ok: false, error: M > minN ? { field: 'value', key: 'notBelowMargin', min: M } : { field: 'value', key: 'min', min: minN } };
+  }
+  const maxN = maxNotional(st.side, s, m);
+  // 最大金额按分向下取整；正好填最大金额（差 1 分以内）也算没超（PR #87 审查）
+  if (N > maxN + 0.01 + 1e-9) return { ok: false, error: { field: 'value', key: 'maxLots', max: maxN, lots: s.maxLots } };
+  const q = quoteNotBelow(st.side, s, m, quoteFor(st.side, s, m, N), M);
+  if (q === null) return { ok: false, error: { field: 'value', key: 'notBelowMargin', min: M } };
+  if (M + q.fee > m.available + 1e-9) return { ok: false, error: { field: 'margin', key: 'balanceMax', max: maxMargin(st, s, m) } };
+  const d = M / (q.lotsNum * Number(s.contractSize) * m.usdRate);
+  const liq = st.side === 'buy' ? q.price - d : q.price + d;
+  return { ok: true, margin: M, quote: q, leverage: q.notional / M, liq: liq <= 0 ? null : liq, pct: (d / q.price) * 100, profit: r2(q.notional * 0.01) };
+}
+
+/** 倍数 → 滑杆位置 0～1（档位之间按对数插值） */
+export function positionOf(k: number): number {
+  const n = SNAPS.length - 1;
+  if (k <= SNAPS[0]) return 0;
+  if (k >= SNAPS[n]) return 1;
+  for (let i = 0; i < n; i++) {
+    if (k < SNAPS[i + 1]) return (i + Math.log(k / SNAPS[i]) / Math.log(SNAPS[i + 1] / SNAPS[i])) / n;
+  }
+  return 1;
+}
+
+/** 自定义金额的倍数显示："×80"、"约 ×83.3" 的数字部分和是否"约" */
+export function multLabel(k: number): { n: number; approx: boolean } {
+  const n = k >= 10 ? Math.round(k) : Math.round(k * 10) / 10;
+  return { n, approx: Math.abs(k - n) >= 0.005 };
+}
+
+/** 填的金额正好等于某一档 → 回到档位（刻度高亮） */
+export function snapOfTyped(margin: number | null, value: string): number | null {
+  const n = parseAmount(value);
+  if (margin === null || n === null || Number.isNaN(n)) return null;
+  for (const k of SNAPS) if (Math.abs(margin * k - n) < 0.005) return k;
+  return null;
+}
+
+export function fmt(x: number, d = 2): string {
+  return Number(x).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+
+/** 整数金额不带小数，否则 2 位 */
+export function fmtAmt(x: number): string {
+  return Number.isInteger(r2(x)) ? fmt(x, 0) : fmt(x, 2);
+}
+
+/**
+ * 滑杆的键盘操作：→ / ↑ / PageUp 到下一档，← / ↓ / PageDown 到上一档，Home / End 到 ×10 / ×1000。
+ * 自己填的金额（不在档位上）按当前倍数找相邻的档。返回 undefined = 不是这些键；null = 已经到头。
+ */
+export function keySnap(key: string, k: number | null): number | null | undefined {
+  const cur = k ?? SNAPS[0];
+  if (key === 'Home') return SNAPS[0];
+  if (key === 'End') return SNAPS[SNAPS.length - 1];
+  if (key === 'ArrowRight' || key === 'ArrowUp' || key === 'PageUp') return SNAPS.find((x) => x > cur + 1e-9) ?? null;
+  if (key === 'ArrowLeft' || key === 'ArrowDown' || key === 'PageDown') return [...SNAPS].reverse().find((x) => x < cur - 1e-9) ?? null;
+  return undefined;
+}

@@ -744,7 +744,8 @@
     "captchaInvalid": "验证码不对或已过期，请换一张再试",
     "notSelfFrozen": "没有在机器人里自己冻结的提现；别的冻结要人工解冻",
     "recoveryPaused": "人工申请暂停受理中（审核员暂时不在）。如果担心账户安全，请先「申请冻结提现」止损，之后再来申请。",
-    "securityLogout": "账户刚有安全变更，网页已退出。请回到 Telegram 机器人，点「重新授权」，再点「打开交易」。"
+    "securityLogout": "账户刚有安全变更，网页已退出。请回到 Telegram 机器人，点「重新授权」，再点「打开交易」。",
+    "amountBelowMargin": "下单金额不能少于本金"
   },
   "validation": {
     "fixAll": "请修改以上标红的内容后再提交",
@@ -766,7 +767,7 @@
     "positiveNumber": "请输入大于 0 的数字",
     "lotsMin": "数量不能小于最小手数",
     "lotsMax": "数量超过单笔最大手数",
-    "lotsStep": "数量最多 2 位小数（最小变动 0.01 手）",
+    "lotsStep": "数量要按品种的最小变动填写",
     "leverageInteger": "杠杆需为 ≥1 的整数",
     "leverageMax": "杠杆不能超过该品种上限",
     "priceDigits": "价格小数位超过该品种精度",
@@ -803,7 +804,8 @@
     "pinLength": "请输入 6 位数字",
     "pinMismatch": "两次输入的提现密码不一样",
     "pinTooSimple": "太简单了：不能 6 位相同或连续（例如 111111、123456）",
-    "withdrawTgDaily": "超过今天的提现额度（网页和机器人合并计算）"
+    "withdrawTgDaily": "超过今天的提现额度（网页和机器人合并计算）",
+    "amountMarketOnly": "按金额只支持市价单"
   },
   "countries": {
     "CN": "中国大陆",
@@ -1085,5 +1087,48 @@
       "admin": "客服操作（Telegram 关联变更）"
     },
     "customerNoHint": "8 位字母和数字：在机器人主菜单最上面；网页「我的」页也能看到（浏览器里还登录着的话）。都看不到时请联系客服核对。"
+  },
+  "amount": {
+    "tabLots": "按手数",
+    "tabAmount": "按金额",
+    "modeAria": "下单方式",
+    "margin": "本金",
+    "available": "可用 {{v}} USDT",
+    "use": "用",
+    "marginPlaceholder": "输入本金",
+    "buyAmount": "买入金额",
+    "sellAmount": "卖出金额",
+    "valuePlaceholder": "输入金额",
+    "multAria": "倍数",
+    "approx": "约 ",
+    "custom": "自定义",
+    "gainUp": "涨 1% 赚",
+    "gainDown": "跌 1% 赚",
+    "uncapped": "盈利不封顶",
+    "notional": "实际下单金额",
+    "lotsLev": "{{lots}} 手 · {{lev}} 倍",
+    "liq": "强平价",
+    "liqNone": "不会强平",
+    "liqDown": "再跌 {{pct}}% 就亏光",
+    "liqUp": "再涨 {{pct}}% 就亏光",
+    "fee": "手续费",
+    "submitBuy": "买入 {{symbol}}",
+    "submitSell": "卖出 {{symbol}}",
+    "confirmBuy": "用 {{margin}} USDT 买入 {{notional}} USDT 的{{name}}（{{lots}} 手）。",
+    "confirmSell": "用 {{margin}} USDT 卖出 {{notional}} USDT 的{{name}}（{{lots}} 手）。",
+    "confirmLiqDown": "价格再跌 {{pct}}%（到 {{price}}）就会亏光这 {{margin}} USDT 并自动平仓，不会再多亏；",
+    "confirmLiqUp": "价格再涨 {{pct}}%（到 {{price}}）就会亏光这 {{margin}} USDT 并自动平仓，不会再多亏；",
+    "confirmNoLiq": "最多亏掉这 {{margin}} USDT；",
+    "confirmFee": "手续费 {{fee}} USDT 另扣。",
+    "err": {
+      "positive": "请填大于 0 的金额",
+      "max": "最多填 {{v}}",
+      "balanceMax": "余额不够，最多填 {{v}}",
+      "minSnap": "最少下单 {{v}} USDT，调高倍数或多填本金",
+      "notBelowMargin": "不能少于本金，最少填 {{v}}",
+      "min": "最少填 {{v}}",
+      "maxLots": "最多填 {{v}}（单笔最多 {{lots}} 手）"
+    },
+    "tag": "按金额"
   }
 }

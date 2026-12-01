@@ -3,11 +3,12 @@
  */
 import { useTranslation } from 'react-i18next';
 import { listOrders } from '../../api';
-import type { Order } from '../../api/types';
+import type { Order, OrderMode } from '../../api/types';
 import { usePagedList } from '../../hooks/usePagedList';
 import { PageHeader } from '../../components/PageHeader';
 import { DataTable } from '../../components/DataTable';
 import { Pill } from '../../components/Pill';
+import { OrderModeTag } from '../../components/OrderModeTag';
 import { Amount, Num } from '../../components/Num';
 import { orderTone } from '../../utils/status';
 import { shortTime } from '../../utils/display';
@@ -35,6 +36,7 @@ export function OrdersPage() {
           { title: t('funds.user'), key: 'u', render: (_, r) => <div className="user-cell"><b title={r.customerName}>{r.customerName}</b><small>ID {r.customerId}</small></div> },
           { title: t('trading.symbol'), dataIndex: 'symbol', render: (v: string) => <b>{v}</b> },
           { title: t('trading.side'), dataIndex: 'side', render: (v: string) => <span className={v === 'buy' ? 'up' : 'down'}>{t(`side.${v}`)}</span> },
+          { title: t('orderMode.title'), dataIndex: 'orderMode', render: (v?: OrderMode) => <OrderModeTag mode={v} /> },
           { title: t('orders.type'), dataIndex: 'type', render: (v: string) => t(`orderType.${v}`) },
           { title: t('trading.lots'), dataIndex: 'lots', align: 'right', render: (v: string) => <Num>{v}</Num> },
           { title: t('orders.price'), dataIndex: 'price', align: 'right', render: (v: string) => <Num>{v}</Num> },

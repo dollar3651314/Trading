@@ -124,6 +124,9 @@ trading:
     monitor-enabled: true
     # 自动禁开时通知的风控人员邮箱，逗号分隔（负责人 提供，H7）
     alert-emails: ${FX_RISK_ALERT_EMAILS:}
+    # Nginx 有没有把真实客户端 IP 传给应用（和部署的 TR_REAL_IP_HEADER 一致）：off = 没开，应用看到的是网关地址，按金额的对敲配对不按 IP 算（PR #88 审查）。
+    # 不在网关后面的环境（开发、测试、CI）默认 direct
+    real-ip-header: ${FX_REAL_IP_HEADER:direct}
   # 钱包（第 0 批过渡）：只留充值入账、提现、自动审批、对账的业务规则；地址派生、扫链、归集、热钱包已去掉，
   # 第 1 批换成支付接口层（TopUP）。仓库里只有变量名，值只由负责人填进服务器
   # 支付接口层（第 1 批）：充值地址、到账回调、提现付款都交给钱包提供方，第一版只有 TopUP（Trading 是 TopUP 的内部商户）。

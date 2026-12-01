@@ -27,6 +27,7 @@ import { contact, fullTime, shortHash, shortTime } from '../../utils/display';
 import { errorText } from '../../utils/errors';
 import { AUTO_RULE_CODES } from '../../config/autoApprove';
 import { AUTO_RULES_PATH, AutoReviewCard, AutoReviewCell } from './AutoReview';
+import { AmountPairBox } from '../risk/AmountRisk';
 
 type Filters = Omit<WithdrawalQuery, 'page' | 'pageSize'>;
 const INITIAL: Filters = { status: 'open' };
@@ -459,6 +460,7 @@ function WithdrawalDetailPanel({ id, onChanged }: { id: string | null; onChanged
           </div>
         </div>
       ) : null}
+      <AmountPairBox pairs={w.amountPairs} flag={w.amountPairFlag} customerId={w.customerId} />
       <AutoReviewCard detail={w.autoReviewDetail} />
       {w.payoutNo ? (
         <div className={`addr-box${w.payoutStatus === 'unknown' ? '' : ' ok'}`} role="group" aria-label={t('withdrawals.payoutTitle')}>

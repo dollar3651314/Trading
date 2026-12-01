@@ -140,6 +140,10 @@ export const setSymbolThreshold: typeof real.setSymbolThreshold = IS_MOCK ? mock
 export const setPlatformThreshold: typeof real.setPlatformThreshold = IS_MOCK ? mock.setPlatformThreshold : real.setPlatformThreshold;
 /** PUT /api/admin/risk/per-user-limit（高危） */
 export const setPerUserLimit: typeof real.setPerUserLimit = IS_MOCK ? mock.setPerUserLimit : real.setPerUserLimit;
+/** GET /api/admin/risk/amount（12/01 按金额：穿仓金额、对敲配对、设置） */
+export const getAmountRisk: typeof real.getAmountRisk = IS_MOCK ? mock.getAmountRisk : real.getAmountRisk;
+/** PUT /api/admin/risk/amount-settings（高危） */
+export const updateAmountRiskSettings: typeof real.updateAmountRiskSettings = IS_MOCK ? mock.updateAmountRiskSettings : real.updateAmountRiskSettings;
 
 // ---- 品种与行情（交易时段只读、休市日按品种，后台方案第 9 节） ----
 /** GET /api/admin/symbols */

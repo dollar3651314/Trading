@@ -36,6 +36,16 @@ public enum ConfigKey {
   /** 单个客户的持仓上限（USD 名义价值，含挂单）：在风控页改（权限 risk:user_limit），不在系统配置页 */
   RISK_PER_USER_LIMIT("risk.perUserLimitUsd", Unit.USDT, "risk", BigDecimal.ONE, false),
   /**
+   * 12/01 按金额的风控（迁移 V54，客户看不到）：在风控页改（权限 risk:threshold），不在系统配置页。
+   * 当日穿仓合计告警线（0 = 不发，初始 1,000）；按品种自动暂停按金额开仓的开关（<b>默认关</b>）和阈值（0 = 不暂停，初始 5,000）；对敲配对的时间窗口（分钟，初始 10）
+   */
+  RISK_SHORTFALL_ALERT_USD("risk.shortfallAlertUsd", Unit.USDT, "risk", BigDecimal.ZERO, false),
+  RISK_AMOUNT_AUTO_PAUSE("risk.amountAutoPause", Unit.BOOL, "risk", null, false),
+  RISK_AMOUNT_PAUSE_SHORTFALL_USD("risk.amountPauseShortfallUsd", Unit.USDT, "risk", BigDecimal.ZERO, false),
+  RISK_PAIR_WINDOW_MINUTES("risk.pairWindowMinutes", Unit.MINUTES, "risk", BigDecimal.ONE, false, BigDecimal.valueOf(60)),
+  /** 已经发过穿仓告警的日期（UTC，yyyy-MM-dd；系统自己写，不在任何页面） */
+  RISK_SHORTFALL_ALERTED_DAY("risk.shortfallAlertedDay", Unit.TEXT, "risk", null, false),
+  /**
    * 11/30 外汇初始限额（Amos 批准外汇接 biquote 时的安全措施，迁移 V47）：外汇品种（类别 fx）单笔名义价值上限、一个客户外汇持仓 + 挂单合计上限（USD）。
    * 在系统配置页改（分组 fxLimit）；默认 2,000 / 10,000
    */

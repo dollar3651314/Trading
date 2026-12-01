@@ -38,6 +38,8 @@ class PositionRow {
   LocalDateTime closedAt;
   BigDecimal closePrice;
   BigDecimal realizedPnl;
+  /** 穿仓金额（V54）：亏损超过保证金被封顶的部分，正数；没有穿仓为空 */
+  BigDecimal shortfall;
   String closeReason;
   /** 只在后台的已平仓查询里有：原持仓的对外编号（拆出来的行才有） */
   Long parentNo;

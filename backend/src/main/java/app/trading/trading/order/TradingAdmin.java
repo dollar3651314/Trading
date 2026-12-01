@@ -119,7 +119,7 @@ class TradingAdmin implements TradingAdminApi {
     Collection<Long> us = users(userIds);
     List<ClosedPosition> items = mapper.adminClosedPositions(symbol, side, us, no, offset, limit).stream()
         .map(p -> new ClosedPosition(p.id, p.publicNo, p.parentNo, p.userId, p.symbol, p.side, p.lots, p.openPrice, p.closePrice, p.leverage, p.margin, p.fee,
-            p.swapTotal, p.realizedPnl, p.closeReason, p.openedAt, p.closedAt, p.orderMode))
+            p.swapTotal, p.realizedPnl, p.closeReason, p.openedAt, p.closedAt, p.orderMode, p.shortfall))
         .toList();
     return new Page<>(items, mapper.countAdminClosedPositions(symbol, side, us, no));
   }
@@ -224,5 +224,26 @@ class TradingAdmin implements TradingAdminApi {
     if (userIds == null || userIds.isEmpty()) return out;
     for (OrderMapper.UserAmount r : mapper.openPositionCounts(userIds)) out.put(r.userId, r.amount.intValue());
     return out;
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public ShortfallSummary shortfall(LocalDateTime since, int limit) {
+    LocalDateTime today = java.time.LocalDate.now(clock).atStartOfDay();
+    return new ShortfallSummary(mapper.shortfallSince(today, null, false), mapper.shortfallSince(today, null, true), groups(since, "day", limit),
+        groups(since, "symbol", limit), groups(since, "user", limit));
+  }
+
+  private List<ShortfallGroup> groups(LocalDateTime since, String by, int limit) {
+    return mapper.shortfallGroups(since, by, limit).stream().map(g -> new ShortfallGroup(g.key, g.amount, g.count)).toList();
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public List<AmountPair> amountPairs(LocalDateTime from, java.time.Duration window, Long userId, int limit) {
+    return mapper.amountPairs(from, window.toSeconds(), userId, limit).stream()
+        .map(r -> new AmountPair(new AmountOpen(r.aNo, r.aUser, r.symbol, r.aSide, r.aNotional, r.aMargin, r.aOpenedAt, r.aIp),
+            new AmountOpen(r.bNo, r.bUser, r.symbol, r.bSide, r.bNotional, r.bMargin, r.bOpenedAt, r.bIp)))
+        .toList();
   }
 }

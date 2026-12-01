@@ -43,9 +43,11 @@ class PositionService {
   private final TradingEvents events;
   private final Snowflake ids;
   private final NotifyApi notify;
+  private final Shortfalls shortfalls;
 
   PositionService(OrderMapper mapper, LedgerApi ledger, MarketApi market, Funds funds, TransactionTemplate tx, Clock clock, TradingEvents events, Snowflake ids,
-      NotifyApi notify) {
+      NotifyApi notify, Shortfalls shortfalls) {
+    this.shortfalls = shortfalls;
     this.mapper = mapper;
     this.ledger = ledger;
     this.market = market;
@@ -193,12 +195,16 @@ class PositionService {
     BigDecimal rate = market.toUsdRate(p.quoteCcy).orElse(p.openUsdRate);
     BigDecimal pnl = OrderCalc.pnl(Side.valueOf(p.side), p.openPrice, exit, p.lots, p.contractSize, rate);
     BigDecimal maxLoss = p.margin.negate();
+    // 12/01（V54）：被封顶的部分是穿仓金额，平台承担；记在持仓上，后台风控页看，客户看不到
+    BigDecimal shortfall = Shortfalls.of(pnl, p.margin);
     if (pnl.compareTo(maxLoss) < 0) pnl = maxLoss;
-    if (mapper.closePosition(p.id, exit, pnl, reason.name()) != 1) throw new BizException("NOT_FOUND", "持仓不存在或已平仓");
+    if (mapper.closePosition(p.id, exit, pnl, reason.name(), shortfall) != 1) throw new BizException("NOT_FOUND", "持仓不存在或已平仓");
     if (pnl.signum() != 0) {
+      // 备注第二段是品种（客户的资金流水只显示第二段，见 TradingController.ref），穿仓写在后面，只有后台看得到
       ledger.apply(new LedgerCommand(p.userId, Bucket.BALANCE, pnl, LedgerEntryType.REALIZED_PNL, BIZ_POSITION, String.valueOf(p.id),
-          "平仓盈亏 " + p.symbol + " " + reason.name()));
+          "平仓盈亏 " + p.symbol + " " + reason.name() + (shortfall == null ? "" : " 穿仓 " + Shortfalls.money(shortfall))));
     }
+    if (shortfall != null) shortfalls.recorded(p, shortfall);
     return new Closed(pnl, exit, p.lots, BigDecimal.ZERO);
   }
 

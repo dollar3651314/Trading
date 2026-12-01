@@ -242,6 +242,9 @@ body { overflow-x: hidden; }
 .detail-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 1100px) { .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 480px) { .detail-grid { grid-template-columns: minmax(0, 1fr); } }
+/* 12/01 按金额的风控：穿仓按天 / 品种 / 客户三张小表 */
+.amount-risk-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+@media (max-width: 1100px) { .amount-risk-groups { grid-template-columns: minmax(0, 1fr); } }
 .stat { padding: 10px 14px; }
 .stat .k { font-size: 12px; color: var(--muted); }
 .stat .v { font-size: 18px; font-family: var(--mono); font-weight: 700; margin-top: 2px; overflow-wrap: anywhere; }

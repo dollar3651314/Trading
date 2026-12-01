@@ -213,4 +213,23 @@ class CustomerAdmin implements CustomerAdminApi {
   public long activeSince(java.time.LocalDateTime since) {
     return mapper.activeSince(since);
   }
+
+  @Override
+  @Transactional(readOnly = true)
+  public Map<Long, String> approvedDocs(Collection<Long> userIds) {
+    Map<Long, String> out = new java.util.HashMap<>();
+    if (userIds == null || userIds.isEmpty()) return out;
+    // 按 id 升序，同一客户后通过的覆盖先通过的
+    for (CustomerAdminMapper.UserValue v : mapper.approvedDocs(userIds)) out.put(v.userId, v.value);
+    return out;
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public Map<Long, java.util.Set<String>> deviceHashes(Collection<Long> userIds) {
+    Map<Long, java.util.Set<String>> out = new java.util.HashMap<>();
+    if (userIds == null || userIds.isEmpty()) return out;
+    for (CustomerAdminMapper.UserValue v : mapper.deviceHashes(userIds)) out.computeIfAbsent(v.userId, k -> new java.util.HashSet<>()).add(v.value);
+    return out;
+  }
 }

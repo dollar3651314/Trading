@@ -94,4 +94,16 @@
   <select id="activeSince" resultType="long">
     SELECT COUNT(DISTINCT user_id) FROM account_session WHERE revoked_at IS NULL AND last_seen_at &gt;= #{since}
   </select>
+
+  <!-- 12/01 按金额的对敲配对：只用来比较，不显示 -->
+  <select id="approvedDocs" resultType="app.trading.account.admin.CustomerAdminMapper$UserValue">
+    SELECT user_id, CONCAT(doc_type, ':', UPPER(REPLACE(doc_number, ' ', ''))) AS value FROM account_kyc_application
+    WHERE status = 'APPROVED' AND user_id IN <foreach collection="ids" item="i" open="(" separator="," close=")">#{i}</foreach>
+    ORDER BY id
+  </select>
+
+  <select id="deviceHashes" resultType="app.trading.account.admin.CustomerAdminMapper$UserValue">
+    SELECT user_id, device_hash AS value FROM account_known_device
+    WHERE user_id IN <foreach collection="ids" item="i" open="(" separator="," close=")">#{i}</foreach>
+  </select>
 </mapper>

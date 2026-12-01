@@ -11,6 +11,8 @@ import { formatAmount, formatPrice } from '../lib/format';
 import { contractUnitText } from '../lib/symbol';
 import { Icon } from './Icon';
 import { Modal } from './Modal';
+import { useOrderMode } from '../hooks/useOrderMode';
+import { AmountPanel, OrderModeTabs } from './order/AmountPanel';
 import { LeverageField, LimitPriceField, LotsField, NotTradableNote, Notice, OrderConfirm, RejectAndSummary, SubmitButton, TpSlFields, TypeSwitch } from './order/parts';
 
 const SHEET_LOTS = ['0.01', '0.10', '0.50', '1.00'];
@@ -24,9 +26,21 @@ function SheetBody({ symbol, side, onDone }: { symbol: SymbolInfo; side: Side; o
   const levOpen = open.lev || !!f.shown.leverage;
   const tpslOpen = open.tpsl || !!(f.shown.takeProfit || f.shown.stopLoss);
   const other: Side = f.form.side === 'buy' ? 'sell' : 'buy';
+  const [mode, setMode] = useOrderMode(symbol);
+
+  // 12/01 按金额（原型 B）：抽屉顶部切换；按金额里自己有买入 / 卖出
+  if (mode === 'amount') {
+    return (
+      <div className="order-sheet">
+        <OrderModeTabs mode={mode} onChange={setMode} />
+        <AmountPanel symbol={symbol} initialSide={f.form.side} onDone={onDone} />
+      </div>
+    );
+  }
 
   return (
     <div className="order-sheet">
+      <OrderModeTabs mode={mode} onChange={setMode} />
       <div className="os-top">
         <span className={`os-side ${f.form.side === 'buy' ? 'up' : 'down'}`}>
           {t(`side.${f.form.side}`)} · {t('order.isolated')}

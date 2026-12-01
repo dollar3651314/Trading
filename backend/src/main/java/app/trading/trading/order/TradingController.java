@@ -93,8 +93,9 @@ class TradingController {
 
   @UserWriteLimited
   @PostMapping("/api/trading/orders")
-  PlaceOrder.Result place(@RequestBody PlaceOrder req) {
-    return orders.place(CurrentUser.id(), req);
+  PlaceOrder.Result place(@RequestBody PlaceOrder req, jakarta.servlet.http.HttpServletRequest http) {
+    // 下单 IP 记在订单上（V54，后台风控配对用）：getRemoteAddr 是 Nginx 传来的真实 IP，客户自己带的 X-Forwarded-For 不起作用
+    return orders.place(CurrentUser.id(), req, http.getRemoteAddr());
   }
 
   @GetMapping("/api/trading/positions")

@@ -40,6 +40,7 @@ export type ApiErrorReason =
   | 'walletUnavailable'
   | 'networkClosed'
   | 'notFound'
+  | 'amountBelowMargin'
   | 'marginInsufficient'
   | 'quoteUnavailable'
   | 'validationFailed'
@@ -166,6 +167,8 @@ export const SERVER_CODES: Record<string, ApiErrorReason> = {
   QUOTE_UNAVAILABLE: 'quoteUnavailable',
   LEVERAGE_EXCEEDED: 'leverageExceeded',
   POSITION_LIMIT: 'positionLimit',
+  // 12/01 按金额：下单金额小于本金
+  AMOUNT_BELOW_MARGIN: 'amountBelowMargin',
   INSUFFICIENT_BALANCE: 'insufficientBalance',
   INSUFFICIENT_FUNDS: 'marginInsufficient',
   MARGIN_INSUFFICIENT: 'marginInsufficient',

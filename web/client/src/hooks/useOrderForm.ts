@@ -1,6 +1,6 @@
 /**
  * 下单表单的状态和逻辑，桌面下单面板（OrderPanel）和手机下单抽屉（OrderSheet）共用，计算口径只有一份。
- * 市价 / 限价；买入按 ask、卖出按 bid；数量（手，最小 0.01）、杠杆（不超过品种上限）；
+ * 市价 / 限价；买入按 ask、卖出按 bid；数量（手，按品种最小手数和步长，12/01 起黄金 0.001）、杠杆（不超过品种上限）；
  * 两种订单都可以带止盈止损；提交前二次确认；被拒时显示具体原因。
  */
 import { useMemo, useRef, useState } from 'react';
@@ -10,7 +10,7 @@ import { placeOrder } from '../api/trading';
 import type { Side, SymbolInfo } from '../api/types';
 import { useAccount, useToast } from '../app/contexts';
 import { add, cmp, dec, isDecimalString, mul, sub, toFixed, toPlain, ZERO, type Dec } from '../lib/decimal';
-import { formatLots, formatPrice } from '../lib/format';
+import { formatLots, formatPrice, lotDecimals } from '../lib/format';
 import { estimateOrder, execPrice, pnlAt, usdRate } from '../lib/trading';
 import { hasErrors, sanitizeLots, validateOrder, type FieldErrors, type OrderForm } from '../lib/validators';
 import { useQuote } from './useQuotes';
@@ -72,14 +72,14 @@ export function useOrderForm(symbol: SymbolInfo, initialSide: Side, onDone?: () 
     return pnlAt(form.side, est.price, dec(v), dec(form.lots), symbol.contractSize, rate);
   };
 
-  const setLots = (raw: string) => set('lots', sanitizeLots(form.lots, raw));
+  const setLots = (raw: string) => set('lots', sanitizeLots(form.lots, raw, lotDecimals(symbol)));
 
   const stepLots = (dir: 1 | -1) => {
     const cur = isDecimalString(form.lots) ? dec(form.lots) : dec(symbol.minLots);
     let next = dir > 0 ? add(cur, dec(symbol.lotStep)) : sub(cur, dec(symbol.lotStep));
     if (cmp(next, dec(symbol.minLots)) < 0) next = dec(symbol.minLots);
     if (cmp(next, dec(symbol.maxLots)) > 0) next = dec(symbol.maxLots);
-    set('lots', formatLots(next).replace(/,/g, ''));
+    set('lots', toFixed(next, lotDecimals(symbol)));
   };
 
   const setType = (v: OrderForm['type']) => {
@@ -111,7 +111,7 @@ export function useOrderForm(symbol: SymbolInfo, initialSide: Side, onDone?: () 
         symbol: symbol.code,
         type: form.type,
         side: form.side,
-        lots: toPlain(dec(form.lots), 2),
+        lots: toPlain(dec(form.lots), lotDecimals(symbol)),
         leverage: Number(form.leverage),
         limitPrice: form.type === 'limit' ? form.limitPrice.trim() : undefined,
         takeProfit: form.tpOn ? form.takeProfit.trim() : undefined,
@@ -132,21 +132,7 @@ export function useOrderForm(symbol: SymbolInfo, initialSide: Side, onDone?: () 
     }
   };
 
-  // 第 3 批（原型 P3）：暂无报价（报价服务中断）、该品种暂不开放交易（没有交易用途授权）时下单按钮灰
-  const quoteAvailable = useQuoteAvailable();
-  const notTradable = symbol.tradable === false;
-  // 暂停开仓、休市时也不能下单（C140：按钮写清为什么点不了；TG 机器人第 3 批审查）。平仓走持仓的平仓流程，不受影响
-  const blockedReason: 'paused' | 'closed' | null = !symbol.tradingOpen ? 'closed' : symbol.openPaused ? 'paused' : null;
-  const blocked = notTradable || !quoteAvailable || blockedReason !== null;
-  const notice = !quoteAvailable
-    ? t('order.noticeNoQuote')
-    : notTradable
-      ? t('order.noticeNotTradable')
-      : !symbol.tradingOpen
-        ? t('order.noticeClosed')
-        : symbol.openPaused
-          ? t('order.noticePaused')
-          : null;
+  const { blocked, blockedReason, notTradable, notice } = useTradeGate(symbol);
 
   return {
     form,
@@ -179,6 +165,29 @@ export function useOrderForm(symbol: SymbolInfo, initialSide: Side, onDone?: () 
 }
 
 export type OrderFormState = ReturnType<typeof useOrderForm>;
+
+/**
+ * 能不能下单（按手数、按金额共用）：
+ * 第 3 批（原型 P3）：暂无报价（报价服务中断）、该品种暂不开放交易（没有交易用途授权）时下单按钮灰；
+ * 暂停开仓、休市时也不能下单（C140：按钮写清为什么点不了；TG 机器人第 3 批审查）。平仓走持仓的平仓流程，不受影响
+ */
+export function useTradeGate(symbol: SymbolInfo) {
+  const { t } = useTranslation();
+  const quoteAvailable = useQuoteAvailable();
+  const notTradable = symbol.tradable === false;
+  const blockedReason: 'paused' | 'closed' | null = !symbol.tradingOpen ? 'closed' : symbol.openPaused ? 'paused' : null;
+  const blocked = notTradable || !quoteAvailable || blockedReason !== null;
+  const notice = !quoteAvailable
+    ? t('order.noticeNoQuote')
+    : notTradable
+      ? t('order.noticeNotTradable')
+      : !symbol.tradingOpen
+        ? t('order.noticeClosed')
+        : symbol.openPaused
+          ? t('order.noticePaused')
+          : null;
+  return { blocked, blockedReason, notTradable, notice };
+}
 
 /** 止盈止损的一行摘要："止盈 4,180.00 · 止损 未设置" */
 export function tpSlSummary(f: OrderFormState, symbol: SymbolInfo, t: (k: string) => string): string {

@@ -5,7 +5,7 @@
 
   <sql id="symbolCols">
     code, name_zh, name_en, category, digits, contract_size, unit, base_ccy, quote_ccy, max_leverage, min_lots, max_lots, lot_step, fee_rate,
-    maintenance_margin_rate, markup, sim_start_price, swap_long, swap_short, hot, open_paused, sort_order, enabled, updated_at
+    maintenance_margin_rate, markup, sim_start_price, swap_long, swap_short, hot, open_paused, sort_order, enabled, updated_at, default_order_mode
   </sql>
 
   <select id="symbols" resultType="app.trading.market.admin.MarketAdminMapper$SymbolRow">
@@ -19,7 +19,8 @@
   <update id="updateSymbol">
     UPDATE market_symbol SET name_zh = #{nameZh}, name_en = #{nameEn}, max_leverage = #{maxLeverage}, min_lots = #{minLots}, max_lots = #{maxLots},
       lot_step = #{lotStep}, fee_rate = #{feeRate}, maintenance_margin_rate = #{maintenanceMarginRate}, markup = #{markup}, swap_long = #{swapLong},
-      swap_short = #{swapShort}, hot = #{hot}, sort_order = #{sortOrder}, open_paused = #{openPaused}, sim_start_price = #{simStartPrice}
+      swap_short = #{swapShort}, hot = #{hot}, sort_order = #{sortOrder}, open_paused = #{openPaused}, sim_start_price = #{simStartPrice},
+      default_order_mode = #{defaultOrderMode}
     WHERE code = #{code}
   </update>
 

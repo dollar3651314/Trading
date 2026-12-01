@@ -37,8 +37,10 @@ class MonitorController {
   private final RiskOps risk;
   private final MarketOps market;
   private final MarketApi marketApi;
+  private final AmountRiskOps amountRisk;
 
-  MonitorController(DashboardOps dashboard, TradingOps trading, RiskOps risk, MarketOps market, MarketApi marketApi) {
+  MonitorController(DashboardOps dashboard, TradingOps trading, RiskOps risk, MarketOps market, MarketApi marketApi, AmountRiskOps amountRisk) {
+    this.amountRisk = amountRisk;
     this.dashboard = dashboard;
     this.trading = trading;
     this.risk = risk;
@@ -175,6 +177,21 @@ class MonitorController {
   RiskOps.Overview perUserLimit(@RequestBody ValueBody body) {
     risk.setPerUserLimit(AdminContext.current(), body == null ? null : body.value(), body == null ? null : body.reason());
     return risk.overview();
+  }
+
+  /** 12/01 按金额的风控：穿仓金额（当日、近 7 天按天 / 品种 / 客户）、对敲配对（近 7 天）、设置 */
+  @RequiresPermission(Permission.RISK_VIEW)
+  @GetMapping("/api/admin/risk/amount")
+  AmountRiskOps.Overview amountRisk() {
+    return amountRisk.overview();
+  }
+
+  /** 穿仓告警线、按金额自动暂停开关（默认关）和阈值、配对时间窗口；不传的不改 */
+  @RequiresPermission(Permission.RISK_THRESHOLD)
+  @PutMapping("/api/admin/risk/amount-settings")
+  AmountRiskOps.Overview amountSettings(@RequestBody AmountRiskOps.SettingsBody body) {
+    amountRisk.updateSettings(AdminContext.current(), body);
+    return amountRisk.overview();
   }
 
   // ---------- 品种与行情 ----------
