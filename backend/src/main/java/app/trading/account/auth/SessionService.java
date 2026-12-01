@@ -95,7 +95,7 @@ class SessionService {
 
   /**
    * 12/01 PR #75 跟进：清空客户的已知设备（{@link KnownDevices}），之后任何设备从机器人进网页都会重新提醒一次。
-   * 凡是走 {@link #revokeAllForSecurity} 的安全事件（换绑、解除关联、找回 / 重设提现密码完成、改提现密码、应急登录等）和「退出所有网页会话」时调用
+   * 凡是走 {@link #revokeAllForSecurity} 的安全事件（换绑、解除关联、找回 / 重设提现密码完成、改提现密码、应急登录等）、「退出所有网页会话」和冻结账户（{@link AuthService#freeze}）时调用；改登录密码不清（邮箱登录关着）
    */
   @Transactional
   void forgetDevices(long userId, String reason) {

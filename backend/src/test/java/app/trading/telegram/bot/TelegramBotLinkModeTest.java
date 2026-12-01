@@ -467,7 +467,7 @@ class TelegramBotLinkModeTest {
 
 
   /**
-   * 12/01 PR #75 跟进：「退出所有网页会话」和安全事件清空已知设备——之后以前见过的设备再进也提醒一次；
+   * 12/01 PR #75 跟进：「退出所有网页会话」、安全事件、冻结账户清空已知设备——之后以前见过的设备再进也提醒一次；
    * 清空过以后，"带着自己以前的会话 Cookie 不提醒"不再适用（攻击者以前登录过的浏览器也带着这个客户的旧会话 Cookie）
    */
   @Test
@@ -498,5 +498,14 @@ class TelegramBotLinkModeTest {
     accounts.reauthorize(a.userId());
     assertThat(redeemWith(freshToken(id, 5), SAFARI, d1b).getStatus()).isEqualTo(200);
     assertThat(newDeviceNotices(a.userId())).isEqualTo(3);
+    // 冻结账户（怀疑信号，PR #76 复审）：已知设备清空，原因 FREEZE；解冻后同一台设备再进也提醒
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_known_device WHERE user_id = ?", Integer.class, a.userId())).isOne();
+    account.freeze(a.userId());
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_known_device WHERE user_id = ?", Integer.class, a.userId())).isZero();
+    assertThat(jdbc.queryForObject("SELECT reason FROM account_known_device_reset WHERE user_id = ?", String.class, a.userId())).isEqualTo("FREEZE");
+    account.unfreeze(a.userId());
+    accounts.reauthorize(a.userId());
+    assertThat(redeemWith(freshToken(id, 6), SAFARI, d1b).getStatus()).isEqualTo(200);
+    assertThat(newDeviceNotices(a.userId())).isEqualTo(4);
   }
 }
