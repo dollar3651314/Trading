@@ -43,8 +43,20 @@ export const formatPercent = (v: string | Dec | null | undefined, opts: { sign?:
   return s === PLACEHOLDER ? s : `${s}%`;
 };
 
-/** 手数：固定 2 位 */
-export const formatLots = (v: string | Dec | null | undefined) => formatDecimal(v, 2);
+/**
+ * 手数：至少 2 位小数，多出来的有效小数照样显示（最多 8 位）——12/01 起黄金步长 0.001，0.242 手显示 0.242，0.10 手仍显示 0.10
+ */
+export const formatLots = (v: string | Dec | null | undefined) => {
+  const s = formatDecimal(v, 8);
+  if (s === PLACEHOLDER) return s;
+  return s.replace(/(\.\d{2}\d*?)0+$/, '$1');
+};
+
+/** 这个品种的手数按几位小数提交、取整：步长的小数位，至少 2 位 */
+export function lotDecimals(symbol: { lotStep: string }): number {
+  const s = String(symbol.lotStep).replace(/0+$/, '');
+  return Math.max(2, s.includes('.') ? s.split('.')[1].length : 0);
+}
 
 function pad(n: number): string {
   return n < 10 ? `0${n}` : String(n);

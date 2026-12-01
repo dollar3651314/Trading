@@ -744,7 +744,8 @@
     "captchaInvalid": "Wrong or expired captcha. Try a new one",
     "notSelfFrozen": "No freeze you set in the bot; other freezes are lifted manually",
     "recoveryPaused": "Manual applications are paused for now (the reviewer is away). If you are worried about your account, freeze withdrawals first and apply again later.",
-    "securityLogout": "Your account just had a security change and the web was signed out. Go back to the Telegram bot, tap \"Re-authorize\", then \"Open trading\"."
+    "securityLogout": "Your account just had a security change and the web was signed out. Go back to the Telegram bot, tap \"Re-authorize\", then \"Open trading\".",
+    "amountBelowMargin": "Order amount cannot be less than the margin"
   },
   "validation": {
     "fixAll": "Please fix the highlighted fields",
@@ -766,7 +767,7 @@
     "positiveNumber": "Enter a number greater than 0",
     "lotsMin": "Below minimum volume",
     "lotsMax": "Above maximum volume",
-    "lotsStep": "Up to 2 decimals (step 0.01)",
+    "lotsStep": "Volume must match the symbol's lot step",
     "leverageInteger": "Leverage must be a whole number ≥1",
     "leverageMax": "Leverage exceeds the symbol limit",
     "priceDigits": "Too many decimals for this symbol",
@@ -803,7 +804,8 @@
     "pinLength": "Enter 6 digits",
     "pinMismatch": "The two PINs do not match",
     "pinTooSimple": "Too simple: no 6 identical or consecutive digits (e.g. 111111, 123456)",
-    "withdrawTgDaily": "Over today's withdrawal quota (web and bot combined)"
+    "withdrawTgDaily": "Over today's withdrawal quota (web and bot combined)",
+    "amountMarketOnly": "By-amount orders are market orders only"
   },
   "countries": {
     "CN": "Mainland China",
@@ -1085,5 +1087,48 @@
       "admin": "Support action (Telegram link changed)"
     },
     "customerNoHint": "8 letters and digits: shown at the top of the bot's main menu, and on the web \"Me\" page (if your browser is still signed in). If you can't see either, contact support."
+  },
+  "amount": {
+    "tabLots": "By lots",
+    "tabAmount": "By amount",
+    "modeAria": "Order mode",
+    "margin": "Margin",
+    "available": "Available {{v}} USDT",
+    "use": "Use",
+    "marginPlaceholder": "Enter margin",
+    "buyAmount": "Buy amount",
+    "sellAmount": "Sell amount",
+    "valuePlaceholder": "Enter amount",
+    "multAria": "Multiple",
+    "approx": "~",
+    "custom": "custom",
+    "gainUp": "Earn per 1% rise",
+    "gainDown": "Earn per 1% fall",
+    "uncapped": "Profit uncapped",
+    "notional": "Order amount",
+    "lotsLev": "{{lots}} lots · {{lev}}×",
+    "liq": "Liquidation price",
+    "liqNone": "No liquidation",
+    "liqDown": "lose it all after a {{pct}}% fall",
+    "liqUp": "lose it all after a {{pct}}% rise",
+    "fee": "Fee",
+    "submitBuy": "Buy {{symbol}}",
+    "submitSell": "Sell {{symbol}}",
+    "confirmBuy": "Use {{margin}} USDT to buy {{notional}} USDT of {{name}} ({{lots}} lots).",
+    "confirmSell": "Use {{margin}} USDT to sell {{notional}} USDT of {{name}} ({{lots}} lots).",
+    "confirmLiqDown": "If the price falls another {{pct}}% (to {{price}}), the {{margin}} USDT is lost and the position closes automatically — you cannot lose more;",
+    "confirmLiqUp": "If the price rises another {{pct}}% (to {{price}}), the {{margin}} USDT is lost and the position closes automatically — you cannot lose more;",
+    "confirmNoLiq": "You can lose at most the {{margin}} USDT;",
+    "confirmFee": "the fee of {{fee}} USDT is charged separately.",
+    "err": {
+      "positive": "Enter an amount greater than 0",
+      "max": "At most {{v}}",
+      "balanceMax": "Not enough balance, at most {{v}}",
+      "minSnap": "Minimum order {{v}} USDT — raise the multiple or the margin",
+      "notBelowMargin": "Cannot be less than the margin, at least {{v}}",
+      "min": "At least {{v}}",
+      "maxLots": "At most {{v}} (max {{lots}} lots per order)"
+    },
+    "tag": "By amount"
   }
 }

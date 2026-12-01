@@ -6,7 +6,7 @@ import { ApiError } from '../api/errors';
 import type { Account, CloseResult, HistoryItem, HistoryKind, Page, PendingOrder, PlaceOrderRequest, PlaceOrderResult, Position, Quote, Side } from '../api/types';
 import { add, cmp, dec, div, mul, neg, sub, toFixed, ZERO, type Dec } from '../lib/decimal';
 import { validateCloseLots } from '../lib/validators';
-import { formatAmount, formatLots, formatPrice } from '../lib/format';
+import { formatAmount, formatLots, formatPrice, lotDecimals } from '../lib/format';
 import { availableFunds, closePrice, estimateOrder, execPrice, liquidationAfterAddMargin, notionalUsd, pnlAt, positionPnl } from '../lib/trading';
 import { emit } from './bus';
 import { db } from './db';
@@ -80,10 +80,12 @@ export function placeOrder(req: PlaceOrderRequest): Promise<PlaceOrderResult> {
     if (forced !== 'none') throw new ApiError(forced);
     if (!info.tradingOpen) throw new ApiError('tradingClosed');
     if (info.openPaused) throw new ApiError('symbolPaused');
-    if (req.leverage > info.maxLeverage) throw new ApiError('leverageExceeded');
+    if (req.mode === 'amount') return placeAmount(req, info, q);
+    const leverage = req.leverage ?? 0;
+    if (leverage > info.maxLeverage) throw new ApiError('leverageExceeded');
 
     const price = req.type === 'market' ? dec(execPrice(req.side, q)) : dec(req.limitPrice!);
-    const est = estimateOrder({ symbol: info, price, lots: dec(req.lots), leverage: req.leverage, side: req.side, quoteToUsd: q.quoteToUsd });
+    const est = estimateOrder({ symbol: info, price, lots: dec(req.lots), leverage, side: req.side, quoteToUsd: q.quoteToUsd });
     if (cmp(add(totalNotionalUsd(), est.notional), dec(POSITION_LIMIT_USD)) > 0) throw new ApiError('positionLimit');
     if (cmp(add(est.margin, est.fee), availableNow()) > 0) throw new ApiError('insufficientBalance');
 
@@ -94,7 +96,7 @@ export function placeOrder(req: PlaceOrderRequest): Promise<PlaceOrderResult> {
         symbol: req.symbol,
         side: req.side,
         lots: req.lots,
-        leverage: req.leverage,
+        leverage,
         limitPrice: toFixed(price, info.digits),
         takeProfit: req.takeProfit,
         stopLoss: req.stopLoss,
@@ -107,9 +109,49 @@ export function placeOrder(req: PlaceOrderRequest): Promise<PlaceOrderResult> {
       emit({ type: 'account' });
       return { kind: 'pending', id: order.id };
     }
-    const pos = openPosition(req.symbol, req.side, req.lots, req.leverage, price, req.takeProfit, req.stopLoss);
+    const pos = openPosition(req.symbol, req.side, req.lots, leverage, price, req.takeProfit, req.stopLoss);
     return { kind: 'filled', id: pos.id, price: pos.openPrice };
   });
+}
+
+/**
+ * 12/01 按金额（和后端 OrderService 同一口径）：只有市价；保证金 = 本金，倍数 = 名义 ÷ 本金（两位小数，不设上限），
+ * 维持保证金率 0，强平价 = 亏光本金的价格；名义 < 本金拒单 amountBelowMargin
+ */
+function placeAmount(req: PlaceOrderRequest, info: NonNullable<ReturnType<typeof symbolInfo>>, q: Quote): PlaceOrderResult {
+  if (req.type !== 'market' || !req.margin) throw new ApiError('validationFailed');
+  const price = dec(execPrice(req.side, q));
+  const lots = dec(req.lots);
+  const margin = dec(req.margin);
+  const rate = q.quoteToUsd ?? '1';
+  const notional = notionalUsd(price, lots, info.contractSize, rate);
+  if (cmp(notional, margin) < 0) throw new ApiError('amountBelowMargin');
+  const fee = mul(notional, dec(info.feeRate));
+  if (cmp(add(totalNotionalUsd(), notional), dec(POSITION_LIMIT_USD)) > 0) throw new ApiError('positionLimit');
+  if (cmp(add(margin, fee), availableNow()) > 0) throw new ApiError('insufficientBalance');
+  const dist = div(margin, mul(mul(lots, dec(info.contractSize)), dec(rate)));
+  let liq = req.side === 'buy' ? sub(price, dist) : add(price, dist);
+  if (cmp(liq, ZERO) < 0) liq = ZERO;
+  const pos: Position = {
+    id: snowflakeId(),
+    symbol: req.symbol,
+    side: req.side,
+    lots: req.lots,
+    leverage: Number(toFixed(div(notional, margin), 2)),
+    openPrice: toFixed(price, info.digits),
+    margin: toFixed(margin, 2),
+    maintenanceMarginRate: '0',
+    liquidationPrice: toFixed(liq, info.digits),
+    openedAt: new Date().toISOString(),
+    orderMode: 'amount',
+  };
+  db.positions.unshift(pos);
+  db.account.balance = toFixed(sub(dec(db.account.balance), fee), 2);
+  addLedger('fee', neg(fee), req.symbol);
+  emit({ type: 'trade', kind: 'fill', symbol: req.symbol, price: pos.openPrice });
+  emit({ type: 'positions' });
+  emit({ type: 'account' });
+  return { kind: 'filled', id: pos.id, price: pos.openPrice };
 }
 
 function openPosition(symbol: string, side: Side, lots: string, leverage: number, price: Dec, tp?: string, sl?: string): Position {
@@ -196,13 +238,15 @@ export function closePosition(id: string, lots?: string): Promise<CloseResult> {
       const total = dec(p.lots);
       const part = dec(lots);
       const partMargin = div(mul(dec(p.margin), part), total);
-      const closedPart: Position = { ...p, id: snowflakeId(), lots: toFixed(part, 2), margin: toFixed(partMargin, 2) };
-      p.lots = toFixed(sub(total, part), 2);
+      // 手数按品种步长的小数位（黄金 0.001），和后端 lotsText 一致
+      const ld = lotDecimals(info);
+      const closedPart: Position = { ...p, id: snowflakeId(), lots: toFixed(part, ld), margin: toFixed(partMargin, 2) };
+      p.lots = toFixed(sub(total, part), ld);
       p.margin = toFixed(sub(dec(p.margin), dec(closedPart.margin)), 2);
       const pnl = closeInternal(closedPart, exit, 'closed', p.id);
       return { pnl: toFixed(pnl, 2), price: toFixed(exit, info.digits), closedLots: closedPart.lots, remainingLots: p.lots };
     }
-    const closedLots = toFixed(dec(p.lots), 2);
+    const closedLots = toFixed(dec(p.lots), lotDecimals(info));
     const pnl = closeInternal(p, exit, 'closed');
     return { pnl: toFixed(pnl, 2), price: toFixed(exit, info.digits), closedLots, remainingLots: '0.00' };
   });

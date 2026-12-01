@@ -187,7 +187,9 @@ export function validateOrder(f: OrderForm, symbol: SymbolInfo, refPrice: string
     const l = dec(f.lots);
     if (cmp(l, dec(symbol.minLots)) < 0) push(errs, 'lots', 'validation.lotsMin');
     if (cmp(l, dec(symbol.maxLots)) > 0) push(errs, 'lots', 'validation.lotsMax');
-    if (decimalsOf(f.lots.trim()) > 2) push(errs, 'lots', 'validation.lotsStep');
+    // 12/01：按品种步长（黄金 0.001），不再写死 2 位小数
+    const step = dec(symbol.lotStep ?? '0.01');
+    if (decimalsOf(f.lots.trim()) > 8 || (cmp(step, ZERO) > 0 && l % step !== ZERO)) push(errs, 'lots', 'validation.lotsStep');
   }
   // 杠杆：1 到品种上限的整数
   if (!f.leverage.trim()) push(errs, 'leverage', 'validation.required');
@@ -311,7 +313,8 @@ export function validateKyc(f: { docType: string; docNumber: string; front: File
  * 手数输入过滤：只允许数字和最多 2 位小数（步长 0.01）。
  * 输入不合法时返回上一次的值（阻止输入），保证输入框、预估和确认按钮始终是同一个值。
  */
-export function sanitizeLots(prev: string, next: string): string {
+/** 手数输入：最多 maxDecimals 位小数（按品种步长，见 format.lotDecimals；默认 2） */
+export function sanitizeLots(prev: string, next: string, maxDecimals = 2): string {
   const v = next.replace(/,/g, '').trim();
-  return /^\d*(\.\d{0,2})?$/.test(v) ? v : prev;
+  return new RegExp(`^\\d*(\\.\\d{0,${maxDecimals}})?$`).test(v) ? v : prev;
 }

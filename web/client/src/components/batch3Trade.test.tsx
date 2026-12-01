@@ -19,6 +19,8 @@ const xau = SYMBOL_SEEDS.find((s) => s.info.code === 'XAUUSD')!.info;
 afterEach(() => act(() => setQuoteAvailable(true)));
 
 describe('没有交易用途授权的品种（P3-2）', () => {
+  // 12/01：黄金默认按金额（后台设置）；这里测的是按手数的下单面板
+  beforeEach(() => localStorage.setItem('fx.orderMode.XAUUSD', 'lots'));
   it('列表标"暂不开放交易"', () => {
     render(
       <I18nextProvider i18n={i18n}>
@@ -47,6 +49,8 @@ describe('没有交易用途授权的品种（P3-2）', () => {
 });
 
 describe('报价服务中断（P3-3）', () => {
+  // 12/01：黄金默认按金额（后台设置）；这里测的是按手数的下单面板
+  beforeEach(() => localStorage.setItem('fx.orderMode.XAUUSD', 'lots'));
   it('推 quoteStatus false：下单区"暂无报价"、按钮灰；恢复后自动恢复', async () => {
     renderPage(<OrderPanel symbol={xau} inline />, '/trade/XAUUSD');
     const buy = await screen.findByRole('button', { name: /买入.*XAUUSD|XAUUSD.*买入/ });
