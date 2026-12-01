@@ -12,6 +12,15 @@ public interface MarketApi {
 
   Optional<SymbolSpec> symbol(String code);
 
+  /** 下单方式：按手数 / 按金额（12/01） */
+  String LOTS = "LOTS";
+  String AMOUNT = "AMOUNT";
+
+  /** 12/01：这个品种客户端默认的下单方式（LOTS / AMOUNT）：品种单独设置的优先，没有时用全局 trading.defaultOrderMode，都没有时 LOTS */
+  default String defaultOrderMode(String code) {
+    return LOTS;
+  }
+
   /** 最新报价；从没收到过报价时为空 */
   Optional<MarketQuote> quote(String code);
 

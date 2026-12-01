@@ -17,6 +17,10 @@
     SELECT code, session_tz FROM market_symbol
   </select>
 
+  <select id="orderModes" resultType="app.trading.market.config.SymbolMapper$OrderModeRow">
+    SELECT code, default_order_mode FROM market_symbol WHERE default_order_mode IS NOT NULL
+  </select>
+
   <select id="holidays" resultType="app.trading.market.config.SymbolMapper$HolidayRow">
     SELECT symbol, trade_date FROM market_holiday WHERE trade_date &gt;= #{since}
   </select>

@@ -64,7 +64,11 @@ class PositionService {
   PositionRow openLocked(OrderRow o, SymbolSpec spec, BigDecimal price, BigDecimal rate) {
     Side side = Side.valueOf(o.side);
     BigDecimal notional = OrderCalc.notionalUsd(price, o.lots, spec.contractSize(), rate);
-    BigDecimal margin = OrderCalc.margin(notional, o.leverage);
+    // 12/01 按金额：保证金 = 客户填的本金，倍数按成交价算，维持保证金率 0（强平 = 亏光本金）
+    boolean amount = MarketApi.AMOUNT.equals(o.orderMode);
+    BigDecimal margin = amount ? o.marginAmount : OrderCalc.margin(notional, o.leverage);
+    BigDecimal leverage = amount ? OrderCalc.leverageOf(notional, margin) : o.leverage;
+    BigDecimal mmr = amount ? BigDecimal.ZERO : spec.maintenanceMarginRate();
     BigDecimal fee = OrderCalc.fee(notional, spec.feeRate());
     PositionRow p = new PositionRow();
     p.publicNo = ids.next();
@@ -73,7 +77,8 @@ class PositionService {
     p.symbol = spec.code();
     p.side = side.name();
     p.lots = o.lots;
-    p.leverage = o.leverage;
+    p.leverage = leverage;
+    p.orderMode = amount ? MarketApi.AMOUNT : MarketApi.LOTS;
     p.openPrice = price;
     p.contractSize = spec.contractSize();
     p.quoteCcy = spec.quoteCcy();
@@ -81,8 +86,8 @@ class PositionService {
     p.notionalUsd = notional;
     p.margin = margin;
     p.fee = fee;
-    p.maintenanceMarginRate = spec.maintenanceMarginRate();
-    p.liquidationPrice = OrderCalc.liquidationPrice(side, price, o.lots, spec.contractSize(), rate, margin, spec.maintenanceMarginRate(), spec.digits());
+    p.maintenanceMarginRate = mmr;
+    p.liquidationPrice = OrderCalc.liquidationPrice(side, price, o.lots, spec.contractSize(), rate, margin, mmr, spec.digits());
     p.takeProfit = o.takeProfit;
     p.stopLoss = o.stopLoss;
     mapper.insertPosition(p);
@@ -218,6 +223,7 @@ class PositionService {
     part.side = p.side;
     part.lots = lots;
     part.leverage = p.leverage;
+    part.orderMode = p.orderMode;
     part.openPrice = p.openPrice;
     part.contractSize = p.contractSize;
     part.quoteCcy = p.quoteCcy;

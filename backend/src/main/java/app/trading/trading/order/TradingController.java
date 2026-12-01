@@ -33,10 +33,11 @@ class TradingController {
   record AccountView(String currency, String balance, String withdrawFrozen, String orderFrozen, String floatingPnl, String equity,
       String usedMargin, String available) {}
 
-  record PositionView(String id, String symbol, String side, String lots, int leverage, String openPrice, String margin,
-      String maintenanceMarginRate, String liquidationPrice, String takeProfit, String stopLoss, String openedAt, String swap) {}
+  /** leverage：整数或最多两位小数的数字（12/01 按金额）；orderMode：lots / amount */
+  record PositionView(String id, String symbol, String side, String lots, Number leverage, String openPrice, String margin,
+      String maintenanceMarginRate, String liquidationPrice, String takeProfit, String stopLoss, String openedAt, String swap, String orderMode) {}
 
-  record PendingOrderView(String id, String symbol, String side, String lots, int leverage, String limitPrice, String takeProfit,
+  record PendingOrderView(String id, String symbol, String side, String lots, Number leverage, String limitPrice, String takeProfit,
       String stopLoss, String frozenMargin, String createdAt) {}
 
   /** parentId：部分平仓拆出来的记录（V32）是原持仓的对外编号，其他为空；客户端据此标"部分平仓" */
@@ -103,9 +104,13 @@ class TradingController {
 
   private PositionView view(PositionRow p) {
     int d = digits(p.symbol);
-    return new PositionView(String.valueOf(p.publicNo), p.symbol, p.side.toLowerCase(), lots(p.lots), p.leverage, price(p.openPrice, d), money(p.margin),
-        plain(p.maintenanceMarginRate), price(p.liquidationPrice, d), price(p.takeProfit, d), price(p.stopLoss, d), iso(p.openedAt),
-        money(p.swapTotal == null ? BigDecimal.ZERO : p.swapTotal));
+    return new PositionView(String.valueOf(p.publicNo), p.symbol, p.side.toLowerCase(), lots(p.lots), app.trading.common.web.Leverage.json(p.leverage),
+        price(p.openPrice, d), money(p.margin), plain(p.maintenanceMarginRate), price(p.liquidationPrice, d), price(p.takeProfit, d), price(p.stopLoss, d),
+        iso(p.openedAt), money(p.swapTotal == null ? BigDecimal.ZERO : p.swapTotal), mode(p.orderMode));
+  }
+
+  static String mode(String orderMode) {
+    return orderMode == null ? "lots" : orderMode.toLowerCase(java.util.Locale.ROOT);
   }
 
   /** 持仓的对外编号 → 内部 id；不是这个客户的返回 -1（后面按"持仓不存在"处理） */
@@ -230,7 +235,7 @@ class TradingController {
   List<PendingOrderView> pending() {
     return orders.pendingOrders(CurrentUser.id()).stream().map(o -> {
       int d = digits(o.symbol);
-      return new PendingOrderView(String.valueOf(o.publicNo), o.symbol, o.side.toLowerCase(), lots(o.lots), o.leverage, price(o.limitPrice, d),
+      return new PendingOrderView(String.valueOf(o.publicNo), o.symbol, o.side.toLowerCase(), lots(o.lots), app.trading.common.web.Leverage.json(o.leverage), price(o.limitPrice, d),
           price(o.takeProfit, d), price(o.stopLoss, d), money(o.frozenAmount), iso(o.createdAt));
     }).toList();
   }

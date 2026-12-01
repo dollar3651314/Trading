@@ -17,6 +17,11 @@ interface SymbolMapper {
   /** 11/30（V48）：每个品种的交易时段按哪个时区解释 */
   List<ZoneRow> sessionZones();
 
+  /** 12/01：品种单独设置的默认下单方式（空 = 跟全局） */
+  List<OrderModeRow> orderModes();
+
+  record OrderModeRow(String code, String defaultOrderMode) {}
+
   record ZoneRow(String code, String sessionTz) {}
 
   List<HolidayRow> holidays(@Param("since") java.time.LocalDate since);

@@ -126,7 +126,8 @@ interface OrderMapper {
     String orderType;
     String side;
     java.math.BigDecimal lots;
-    int leverage;
+    java.math.BigDecimal leverage;
+    String orderMode;
     java.math.BigDecimal limitPrice;
     java.math.BigDecimal fillPrice;
     java.math.BigDecimal takeProfit;

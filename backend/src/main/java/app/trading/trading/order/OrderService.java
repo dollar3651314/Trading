@@ -71,8 +71,12 @@ class OrderService {
     this.metrics = metrics;
   }
 
-  /** 校验通过后的请求 */
-  private record Checked(SymbolSpec spec, boolean limit, Side side, BigDecimal lots, int leverage, BigDecimal limitPrice, BigDecimal tp, BigDecimal sl) {}
+  /** 校验通过后的请求；amount = 按金额（12/01），这时 leverage 为空、margin 是客户填的本金 */
+  private record Checked(SymbolSpec spec, boolean limit, Side side, BigDecimal lots, BigDecimal leverage, BigDecimal limitPrice, BigDecimal tp, BigDecimal sl,
+      boolean amount, BigDecimal margin) {}
+
+  /** 倍数字段 DECIMAL(12,2) 能存的最大值（技术上限，不是风控上限：按金额不设杠杆上限，Amos 12/01） */
+  static final BigDecimal LEVERAGE_STORAGE_MAX = new BigDecimal("9999999999.99");
 
   PlaceOrder.Result place(long userId, PlaceOrder req) {
     if (req.clientOrderId() != null) {
@@ -92,7 +96,8 @@ class OrderService {
     MarketQuote q = market.quote(spec.code()).filter(MarketQuote::executable)
         .orElseThrow(() -> reject("QUOTE_UNAVAILABLE", "报价暂不可用"));
     BigDecimal rate = market.liveUsdRate(spec.quoteCcy()).orElseThrow(() -> reject("RATE_STALE", "汇率失效"));
-    if (c.leverage() > spec.maxLeverage()) throw reject("LEVERAGE_EXCEEDED", "超过杠杆上限");
+    // 12/01 按金额：不设杠杆上限（Amos），客户端传来的 leverage 一律不看，倍数由服务端按成交价算
+    if (!c.amount() && c.leverage().compareTo(BigDecimal.valueOf(spec.maxLeverage())) > 0) throw reject("LEVERAGE_EXCEEDED", "超过杠杆上限");
 
     BigDecimal price = c.limit() ? c.limitPrice() : c.side().openPrice(q);
     ValidationException.Collector dir = new ValidationException.Collector();
@@ -100,7 +105,18 @@ class OrderService {
     dir.throwIfAny();
 
     BigDecimal notional = OrderCalc.notionalUsd(price, c.lots(), spec.contractSize(), rate);
-    BigDecimal margin = OrderCalc.margin(notional, c.leverage());
+    BigDecimal leverage;
+    BigDecimal margin;
+    if (c.amount()) {
+      // 按金额（12/01）：保证金就是客户填的本金；订单价值不能小于本金（倍数 ≥ 1）
+      margin = c.margin();
+      if (notional.compareTo(margin) < 0) throw reject("AMOUNT_BELOW_MARGIN", "下单金额不能小于本金");
+      leverage = OrderCalc.leverageOf(notional, margin);
+      if (leverage.compareTo(LEVERAGE_STORAGE_MAX) > 0) throw reject("POSITION_LIMIT", "超过持仓上限");
+    } else {
+      leverage = c.leverage();
+      margin = OrderCalc.margin(notional, leverage);
+    }
     BigDecimal fee = OrderCalc.fee(notional, spec.feeRate());
 
     PlaceOrder.Result result = tx.execute(st -> {
@@ -128,7 +144,9 @@ class OrderService {
       o.orderType = c.limit() ? "LIMIT" : "MARKET";
       o.side = c.side().name();
       o.lots = c.lots();
-      o.leverage = c.leverage();
+      o.leverage = leverage;
+      o.orderMode = c.amount() ? MarketApi.AMOUNT : MarketApi.LOTS;
+      o.marginAmount = c.amount() ? margin : null;
       o.limitPrice = c.limitPrice();
       o.takeProfit = c.tp();
       o.stopLoss = c.sl();
@@ -282,9 +300,18 @@ class OrderService {
     BigDecimal lots = Checks.decimal(errs, "lots", r.lots(), true);
     Checks.lots(errs, spec, lots);
 
-    // 超过品种上限不在这里报，按拒单原因 LEVERAGE_EXCEEDED 返回（AC-12）
-    if (r.leverage() == null) errs.add("leverage", "required");
-    else if (r.leverage() < 1) errs.add("leverage", "leverageInteger");
+    boolean amount = r.amount();
+    BigDecimal margin = null;
+    if (amount) {
+      // 12/01 按金额：只做市价单（第一版）；本金必填、正数、最多 2 位小数；leverage 不看（服务端按成交价算）
+      if (limit) errs.add("type", "amountMarketOnly");
+      margin = Checks.decimal(errs, "margin", r.margin(), true);
+      if (margin != null && margin.scale() > 2) errs.add("margin", "amountDigits");
+    } else {
+      // 超过品种上限不在这里报，按拒单原因 LEVERAGE_EXCEEDED 返回（AC-12）
+      if (r.leverage() == null) errs.add("leverage", "required");
+      else if (r.leverage() < 1) errs.add("leverage", "leverageInteger");
+    }
 
     BigDecimal limitPrice = null;
     if (limit) {
@@ -296,7 +323,7 @@ class OrderService {
     Checks.digits(errs, spec, "takeProfit", tp);
     Checks.digits(errs, spec, "stopLoss", sl);
     errs.throwIfAny();
-    return new Checked(spec, limit, side, lots, r.leverage(), limitPrice, tp, sl);
+    return new Checked(spec, limit, side, lots, amount ? null : BigDecimal.valueOf(r.leverage()), limitPrice, tp, sl, amount, margin);
   }
 
   /** 外汇单笔上限的默认值（系统配置没有这一行时用；迁移 V47 写入同样的值） */
