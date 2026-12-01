@@ -4,7 +4,8 @@
  */
 import type { TFunction } from 'i18next';
 import type { ColumnsType } from 'antd/es/table';
-import type { ClosedPosition } from '../../api/types';
+import type { ClosedPosition, OrderMode } from '../../api/types';
+import { OrderModeTag } from '../../components/OrderModeTag';
 import { Amount, Num } from '../../components/Num';
 import { Pill } from '../../components/Pill';
 import { shortTime } from '../../utils/display';
@@ -41,10 +42,18 @@ export function closedColumns(t: TFunction, opt: { withCustomer: boolean }): Col
       : []),
     { title: t('trading.symbol'), dataIndex: 'symbol', render: (v: string) => <b>{v}</b> },
     { title: t('trading.side'), dataIndex: 'side', render: (v: string) => <span className={v === 'buy' ? 'up' : 'down'}>{t(`side.${v}`)}</span> },
+    { title: t('orderMode.title'), dataIndex: 'orderMode', render: (v?: OrderMode) => <OrderModeTag mode={v} /> },
     { title: t('trading.lots'), dataIndex: 'lots', align: 'right', render: (v: string) => <Num>{v}</Num> },
     { title: t('trading.openPrice'), dataIndex: 'openPrice', align: 'right', render: (v: string) => <Num>{v}</Num> },
     { title: t('positions.closePrice'), dataIndex: 'closePrice', align: 'right', render: (v: string) => <Num>{v}</Num> },
     { title: t('positions.realizedPnl'), dataIndex: 'pnl', align: 'right', render: (v: string) => <Amount value={v} signed /> },
+    {
+      // 12/01：穿仓金额（亏损超过保证金、平台承担的部分），没有穿仓显示 —
+      title: t('positions.shortfall'),
+      dataIndex: 'shortfall',
+      align: 'right',
+      render: (v?: string | null) => (v ? <Num className="down">{v}</Num> : '—'),
+    },
     { title: t('positions.reason'), dataIndex: 'reason', render: (v: string) => t(`positions.reasons.${v}`) },
     { title: t('positions.closedAt'), dataIndex: 'closedAt', render: (v: string) => <Num>{shortTime(v)}</Num> },
   ];

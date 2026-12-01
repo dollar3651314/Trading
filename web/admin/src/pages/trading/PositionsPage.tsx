@@ -8,7 +8,7 @@ import { Alert, Segmented } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { liquidatePosition, listClosedPositions, listPositions } from '../../api';
-import type { ClosedPosition, Position } from '../../api/types';
+import type { ClosedPosition, Position, OrderMode } from '../../api/types';
 import { usePagedList } from '../../hooks/usePagedList';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh';
 import { AutoRefreshControl } from '../../components/AutoRefreshControl';
@@ -16,6 +16,7 @@ import { useHighRisk } from '../../hooks/useConfirmDialogs';
 import { PageHeader } from '../../components/PageHeader';
 import { DataTable } from '../../components/DataTable';
 import { PermButton } from '../../components/PermButton';
+import { OrderModeTag } from '../../components/OrderModeTag';
 import { Amount, Num } from '../../components/Num';
 import { compareAmounts, formatAmount } from '../../utils/money';
 import { shortTime } from '../../utils/display';
@@ -111,6 +112,7 @@ function OpenPositions({ switcher }: { switcher: ReactNode }) {
           { title: t('funds.user'), key: 'u', render: (_, r) => <div className="user-cell"><b title={r.customerName}>{r.customerName}</b><small>ID {r.customerId}</small></div> },
           { title: t('trading.symbol'), dataIndex: 'symbol', render: (v: string) => <b>{v}</b> },
           { title: t('trading.side'), dataIndex: 'side', render: (v: string) => <span className={v === 'buy' ? 'up' : 'down'}>{t(`side.${v}`)}</span> },
+          { title: t('orderMode.title'), dataIndex: 'orderMode', render: (v?: OrderMode) => <OrderModeTag mode={v} /> },
           { title: t('trading.lots'), dataIndex: 'lots', align: 'right', render: (v: string) => <Num>{v}</Num> },
           { title: t('trading.openPrice'), dataIndex: 'openPrice', align: 'right', render: (v: string) => <Num>{v}</Num> },
           { title: t('trading.leverage'), dataIndex: 'leverage', align: 'right', render: (v: number) => <Num>{v}x</Num> },

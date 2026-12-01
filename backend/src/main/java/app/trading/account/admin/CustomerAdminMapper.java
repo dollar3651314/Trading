@@ -87,4 +87,16 @@ interface CustomerAdminMapper {
   long registeredSince(@Param("since") LocalDateTime since);
 
   long activeSince(@Param("since") LocalDateTime since);
+
+  /** 对敲配对用的一对（客户号, 值） */
+  class UserValue {
+    long userId;
+    String value;
+  }
+
+  /** 已通过的 KYC 证件："类型:号码"（V3 account_kyc_application，同一客户取最新一次通过的） */
+  List<UserValue> approvedDocs(@Param("ids") Collection<Long> ids);
+
+  /** 用过的网页设备的哈希（V50 account_known_device） */
+  List<UserValue> deviceHashes(@Param("ids") Collection<Long> ids);
 }

@@ -30,12 +30,12 @@ class MarketOps {
    * 品种。v2 E6：lastQuoteAt 最后一条正常报价的时间（从没收到过为空，页面显示"暂无报价"）、tradingOpen 现在是否在交易时段内
    * （休市时没有报价是正常的，页面不标红）。simStartPrice：模拟起始价（只在模拟报价源下使用），没填为空。
    * quoteSource / quoteSourceState：当前报价源（alltick / itick / binance / simulated，没有报价源为空）和状态（primary / backup / deviation，模拟为空），
-   * 见 内部文档 第 5.5 节。
+   * 见 内部文档 第 5.5 节。defaultOrderMode（12/01）：这个品种单独设置的默认下单方式 lots / amount，空 = 跟全局（交易参数页）。
    */
   record SymbolView(String code, String nameZh, String nameEn, String category, String quoteCurrency, String contractSize, String minLots, String maxLots,
       String lotStep, int maxLeverage, String maintenanceMarginRate, String openFeeRate, String swapLong, String swapShort, String markup, int digits, boolean hot,
       boolean enabled, boolean openPaused, int sortOrder, String updatedAt, String lastQuoteAt, boolean tradingOpen, String simStartPrice, String quoteSource,
-      String quoteSourceState) {}
+      String quoteSourceState, String defaultOrderMode) {}
 
   /** 品种列表：分页字段同 {@link Ops.Page}，多一个 simulatedQuotes（当前报价源是不是模拟源，是的话页面显示"模拟起始价"输入框） */
   record SymbolPage(List<SymbolView> items, long total, int page, int pageSize, boolean simulatedQuotes) {}
@@ -43,10 +43,11 @@ class MarketOps {
   /**
    * openPaused：品种自己的"暂停开仓"（新增的品种默认暂停，运营确认报价正常后在这里打开）。
    * simStartPrice：给已建好的品种补模拟起始价（只在模拟报价源下生效，否则忽略；空字符串和不传一样，表示不改）。
+   * defaultOrderMode（12/01）：lots / amount，空字符串 = 跟全局，不传不改。
    */
   record SymbolPatchBody(String nameZh, String nameEn, Integer maxLeverage, String minLots, String maxLots, String lotStep, String openFeeRate,
       String maintenanceMarginRate, String markup, String swapLong, String swapShort, Boolean hot, Integer sortOrder, Boolean openPaused, String simStartPrice,
-      String reason) {}
+      String reason, String defaultOrderMode) {}
 
   /**
    * 新增品种（v2 E3）。数值都用字符串（不经过浮点）；交易时段二选一：copySessionsFrom（已有品种代码）或 sessionTemplate（fx / crypto / us_stock）。
@@ -84,7 +85,8 @@ class MarketOps {
         Ops.money(x.maxLots()), Ops.money(x.lotStep()), x.maxLeverage(), Ops.money(x.maintenanceMarginRate()), Ops.money(x.feeRate()), Ops.money(x.swapLong()),
         Ops.money(x.swapShort()), Ops.money(x.markup()), x.digits(), x.hot(), s.enabled(), x.openPaused(), x.sortOrder(), Ops.time(s.updatedAt()),
         s.lastQuoteAt() == null ? null : s.lastQuoteAt().toString(), s.tradingOpen(), Ops.money(s.simStartPrice()),
-        s.quoteSource() == null ? null : s.quoteSource().feed(), s.quoteSource() == null ? null : s.quoteSource().state());
+        s.quoteSource() == null ? null : s.quoteSource().feed(), s.quoteSource() == null ? null : s.quoteSource().state(),
+        s.defaultOrderMode() == null ? null : s.defaultOrderMode().toLowerCase(Locale.ROOT));
   }
 
   /** missingSwap：多空隔夜费率都是 0（没配置，不收隔夜费，后台标红） */
@@ -118,12 +120,12 @@ class MarketOps {
 
   /** 改品种参数（高危）：只影响以后开的仓，已有持仓的强平价不变 */
   SymbolView updateSymbol(String code, SymbolPatchBody b) {
-    SymbolPatchBody body = b == null ? new SymbolPatchBody(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null) : b;
+    SymbolPatchBody body = b == null ? new SymbolPatchBody(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null) : b;
     String r = Audit.requireReason(body.reason());
     MarketAdminApi.SymbolPatch patch = new MarketAdminApi.SymbolPatch(body.nameZh(), body.nameEn(), body.maxLeverage(), dec("minLots", body.minLots()),
         dec("maxLots", body.maxLots()), dec("lotStep", body.lotStep()), dec("openFeeRate", body.openFeeRate()),
         dec("maintenanceMarginRate", body.maintenanceMarginRate()), dec("markup", body.markup()), dec("swapLong", body.swapLong()),
-        dec("swapShort", body.swapShort()), body.hot(), body.sortOrder(), body.openPaused(), num(body.simStartPrice()));
+        dec("swapShort", body.swapShort()), body.hot(), body.sortOrder(), body.openPaused(), num(body.simStartPrice()), body.defaultOrderMode());
     return audit.run("symbol.update", code, true, r, () -> {
       SymbolView before = view(market.updateSymbol(code, patch));
       SymbolView after = current(code);

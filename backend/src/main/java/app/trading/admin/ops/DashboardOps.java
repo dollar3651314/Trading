@@ -9,6 +9,7 @@ import app.trading.common.config.SystemConfig;
 import app.trading.common.error.ValidationException;
 import app.trading.common.task.TaskService;
 import app.trading.common.task.TaskStatus;
+import app.trading.market.api.MarketApi;
 import app.trading.risk.api.RiskApi;
 import app.trading.trading.api.TradingAdminApi;
 import app.trading.wallet.api.WalletAdminApi;
@@ -39,9 +40,10 @@ class DashboardOps {
       long openReconciliations, String updatedAt, Map<String, Long> tgGateBlocked7d) {}
 
   /** 字段和原型 TradingParams 一致；liquidationLevel 总是空（G6：逐仓，没有账户级强平线） */
-  record Params(String marginCallLevel, String liquidationLevel, int marginCallThrottleMinutes, String updatedAt, String updatedBy) {}
+  record Params(String marginCallLevel, String liquidationLevel, int marginCallThrottleMinutes, String updatedAt, String updatedBy, String defaultOrderMode) {}
 
-  record ParamsBody(String marginCallLevel, Integer marginCallThrottleMinutes, String reason) {}
+  /** defaultOrderMode（12/01 按金额）：客户端默认的下单方式 lots / amount（全局；品种可以单独设置，在品种页改）；不传不改 */
+  record ParamsBody(String marginCallLevel, Integer marginCallThrottleMinutes, String reason, String defaultOrderMode) {}
 
   private final CustomerAdminApi customers;
   private final TradingAdminApi trading;
@@ -88,17 +90,23 @@ class DashboardOps {
     var entries = config.list();
     var level = entries.stream().filter(e -> e.key() == ConfigKey.TRADING_MARGIN_CALL_LEVEL).findFirst().orElseThrow();
     var throttle = entries.stream().filter(e -> e.key() == ConfigKey.NOTIFY_MARGIN_CALL_THROTTLE_MINUTES).findFirst().orElseThrow();
-    // 两项里最后改的那一项的时间和人
+    var mode = entries.stream().filter(e -> e.key() == ConfigKey.TRADING_DEFAULT_ORDER_MODE).findFirst().orElse(null);
+    // 几项里最后改的那一项的时间和人
     var last = level.updatedAt() == null || (throttle.updatedAt() != null && throttle.updatedAt().isAfter(level.updatedAt())) ? throttle : level;
+    // 默认下单方式只在管理员改过时参与（迁移 V53 写的初始行没有修改人）
+    if (mode != null && mode.updatedBy() != null && mode.updatedAt() != null && (last.updatedAt() == null || mode.updatedAt().isAfter(last.updatedAt()))) {
+      last = mode;
+    }
     String by = last.updatedBy() == null ? null : names.of(List.of(last.updatedBy())).get(last.updatedBy());
+    String m = MarketApi.AMOUNT.equals(mode == null ? null : mode.value().strip()) ? "amount" : "lots";
     return new Params(level.value().isEmpty() ? "100" : level.value(), null, Integer.parseInt(throttle.value().isEmpty() ? "5" : throttle.value()),
-        Ops.time(last.updatedAt()), by);
+        Ops.time(last.updatedAt()), by, m);
   }
 
   /** 改交易参数（高危）：追保线（%）、追保通知间隔（分钟） */
   @Transactional
   Params updateParams(AdminContext actor, ParamsBody body) {
-    ParamsBody b = body == null ? new ParamsBody(null, null, null) : body;
+    ParamsBody b = body == null ? new ParamsBody(null, null, null, null) : body;
     String r = Audit.requireReason(b.reason());
     ValidationException.Collector c = new ValidationException.Collector();
     String level = b.marginCallLevel() == null ? null : ConfigKey.TRADING_MARGIN_CALL_LEVEL.normalize(b.marginCallLevel()).orElse(null);
@@ -106,16 +114,28 @@ class DashboardOps {
     String throttle = b.marginCallThrottleMinutes() == null ? null
         : ConfigKey.NOTIFY_MARGIN_CALL_THROTTLE_MINUTES.normalize(String.valueOf(b.marginCallThrottleMinutes())).orElse(null);
     if (b.marginCallThrottleMinutes() != null && throttle == null) c.add("marginCallThrottleMinutes", "invalid");
+    String mode = b.defaultOrderMode() == null ? null : orderMode(b.defaultOrderMode());
+    if (b.defaultOrderMode() != null && mode == null) c.add("defaultOrderMode", "invalid");
     c.throwIfAny();
     Params before = params();
     audit.run("params.update", "trading", true, r, () -> {
       LocalDateTime now = LocalDateTime.now(clock);
       if (level != null) config.set(ConfigKey.TRADING_MARGIN_CALL_LEVEL, level, actor.adminId(), now);
       if (throttle != null) config.set(ConfigKey.NOTIFY_MARGIN_CALL_THROTTLE_MINUTES, throttle, actor.adminId(), now);
-      return Audit.Change.of(null, Map.of("marginCallLevel", before.marginCallLevel(), "marginCallThrottleMinutes", before.marginCallThrottleMinutes()),
+      if (mode != null) config.set(ConfigKey.TRADING_DEFAULT_ORDER_MODE, mode, actor.adminId(), now);
+      return Audit.Change.of(null,
+          Map.of("marginCallLevel", before.marginCallLevel(), "marginCallThrottleMinutes", before.marginCallThrottleMinutes(), "defaultOrderMode",
+              before.defaultOrderMode()),
           Map.of("marginCallLevel", level == null ? before.marginCallLevel() : level, "marginCallThrottleMinutes",
-              throttle == null ? before.marginCallThrottleMinutes() : Integer.parseInt(throttle)));
+              throttle == null ? before.marginCallThrottleMinutes() : Integer.parseInt(throttle), "defaultOrderMode",
+              mode == null ? before.defaultOrderMode() : mode.toLowerCase()));
     });
     return params();
+  }
+
+  /** lots / amount（大小写不限）→ 存的值 LOTS / AMOUNT；别的返回空 */
+  static String orderMode(String v) {
+    String s = v == null ? "" : v.strip().toUpperCase();
+    return MarketApi.LOTS.equals(s) || MarketApi.AMOUNT.equals(s) ? s : null;
   }
 }

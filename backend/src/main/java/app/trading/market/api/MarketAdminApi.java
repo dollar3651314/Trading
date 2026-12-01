@@ -19,9 +19,10 @@ public interface MarketAdminApi {
    * @param tradingOpen 现在是否在交易时段内（休市时没有报价是正常的）
    * @param simStartPrice 模拟起始价（只在模拟报价源下使用，见 {@link MarketAdminApi#simulatedQuotes()}）；没填为空
    * @param quoteSource 当前用哪个报价源（内部文档 第 5.5 节）；没有报价源时为空
+   * @param defaultOrderMode 这个品种单独设置的默认下单方式 LOTS / AMOUNT（12/01，V53）；空 = 跟全局 trading.defaultOrderMode
    */
   record Symbol(SymbolSpec spec, boolean enabled, LocalDateTime updatedAt, Instant lastQuoteAt, boolean tradingOpen, BigDecimal simStartPrice,
-      QuoteSource quoteSource) {}
+      QuoteSource quoteSource, String defaultOrderMode) {}
 
   /**
    * 品种当前的报价源。
@@ -34,10 +35,19 @@ public interface MarketAdminApi {
   /**
    * 品种可以改的字段；为空的不改。openPaused：品种自己的"暂停开仓"（v2：新增的品种默认暂停，在这里打开）。
    * simStartPrice：模拟起始价（给已建好的品种补价），只在模拟报价源下生效，否则忽略；见 {@link SymbolCreate}。
+   * defaultOrderMode（12/01）：这个品种的默认下单方式 LOTS / AMOUNT（大小写不限），空字符串 = 跟全局；null 不改。
    */
   record SymbolPatch(String nameZh, String nameEn, Integer maxLeverage, BigDecimal minLots, BigDecimal maxLots, BigDecimal lotStep, BigDecimal feeRate,
       BigDecimal maintenanceMarginRate, BigDecimal markup, BigDecimal swapLong, BigDecimal swapShort, Boolean hot, Integer sortOrder, Boolean openPaused,
-      BigDecimal simStartPrice) {}
+      BigDecimal simStartPrice, String defaultOrderMode) {
+
+    public SymbolPatch(String nameZh, String nameEn, Integer maxLeverage, BigDecimal minLots, BigDecimal maxLots, BigDecimal lotStep, BigDecimal feeRate,
+        BigDecimal maintenanceMarginRate, BigDecimal markup, BigDecimal swapLong, BigDecimal swapShort, Boolean hot, Integer sortOrder, Boolean openPaused,
+        BigDecimal simStartPrice) {
+      this(nameZh, nameEn, maxLeverage, minLots, maxLots, lotStep, feeRate, maintenanceMarginRate, markup, swapLong, swapShort, hot, sortOrder, openPaused,
+          simStartPrice, null);
+    }
+  }
 
   /** 新增品种用的交易时段模板（UTC，和 V4 迁移里第一版品种的时段一致） */
   enum SessionTemplate {

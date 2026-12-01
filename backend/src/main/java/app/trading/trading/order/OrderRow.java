@@ -10,6 +10,8 @@ class OrderRow {
   Long publicNo;
   long userId;
   String clientOrderId;
+  /** 下单时的客户端 IP（V54，风控配对用；只写不读进客户接口） */
+  String clientIp;
   String symbol;
   String orderType;
   String side;

@@ -1,11 +1,11 @@
 /**
- * 交易参数（全局）：追保线（保证金水平 %）和追保通知间隔。
+ * 交易参数（全局）：追保线（保证金水平 %）、追保通知间隔和默认下单方式（12/01 按金额；品种可以单独设置，在品种页改）。
  * 没有账户级强平线：按品种维持保证金率逐仓强平（后台方案 G6、第 9 节），强平线一栏只显示说明文字。
  * 杠杆上限和维持保证金率按品种配置，在"品种与行情"里改。
  */
 import { useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, Descriptions, Form, Input, InputNumber, Skeleton } from 'antd';
+import { Alert, Descriptions, Form, Input, InputNumber, Select, Skeleton } from 'antd';
 import { EditOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { getTradingParams, updateTradingParams } from '../../api';
@@ -29,7 +29,7 @@ export function ParamsPage() {
     hr.ask({
       title: t('params.edit'),
       description: t('params.editDesc'),
-      initialValues: { marginCallLevel: data.marginCallLevel, marginCallThrottleMinutes: data.marginCallThrottleMinutes },
+      initialValues: { marginCallLevel: data.marginCallLevel, marginCallThrottleMinutes: data.marginCallThrottleMinutes, defaultOrderMode: data.defaultOrderMode ?? 'lots' },
       extra: (
         <>
           <Form.Item
@@ -47,9 +47,26 @@ export function ParamsPage() {
           >
             <InputNumber style={{ width: '100%' }} min={1} max={100000} precision={0} addonAfter={t('params.minuteUnit')} />
           </Form.Item>
+          <Form.Item name="defaultOrderMode" label={t('params.defaultOrderMode')} extra={t('params.defaultOrderModeHint')} rules={[{ required: true }]}>
+            <Select
+              aria-label={t('params.defaultOrderMode')}
+              options={[
+                { value: 'lots', label: t('orderMode.lots') },
+                { value: 'amount', label: t('orderMode.amount') },
+              ]}
+            />
+          </Form.Item>
         </>
       ),
-      onConfirm: (v) => updateTradingParams({ marginCallLevel: String(v.marginCallLevel).trim(), marginCallThrottleMinutes: Number(v.marginCallThrottleMinutes) }, v.reason),
+      onConfirm: (v) =>
+        updateTradingParams(
+          {
+            marginCallLevel: String(v.marginCallLevel).trim(),
+            marginCallThrottleMinutes: Number(v.marginCallThrottleMinutes),
+            defaultOrderMode: v.defaultOrderMode === 'amount' ? 'amount' : 'lots',
+          },
+          v.reason,
+        ),
       onDone: reload,
     });
   };
@@ -92,6 +109,13 @@ export function ParamsPage() {
               <div className="k">{t('params.throttle')}</div>
               <div className="v">{t('params.minutes', { count: data.marginCallThrottleMinutes })}</div>
               <div className="muted">{t('params.throttleHint')}</div>
+            </div>
+            <div className="card stat">
+              <div className="k">{t('params.defaultOrderMode')}</div>
+              <div className="v" data-testid="default-order-mode">{t(`orderMode.${data.defaultOrderMode ?? 'lots'}`)}</div>
+              <div className="muted">
+                {t('params.defaultOrderModeHint')} <Link to="/market/symbols">{t('menu.symbols')}</Link>
+              </div>
             </div>
             <div className="card stat">
               <div className="k">{t('params.updated')}</div>

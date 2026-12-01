@@ -52,6 +52,8 @@ import {
   type TradeQuery,
   type TradingParams,
   type TradingParamsInput,
+  type AmountRiskOverview,
+  type AmountRiskSettingsInput,
   type RiskOverview,
   type SymbolCreateInput,
   type SymbolPage,
@@ -629,6 +631,8 @@ export function getWithdrawal(id: string): Promise<WithdrawalDetail> {
           : deps.map((d) => ({ time: d.creditedAt ?? d.detectedAt, chain: d.chain, amount: d.amount })),
       recentWithdrawals: prevWd.map((x) => ({ time: x.submittedAt, chain: x.chain, amount: x.amount })),
       safety: withdrawalSafety(c),
+      // 12/01 按金额：这个客户的对敲配对（只是提示，不拦截）
+      amountPairs: db.amountRisk.pairs.filter((p) => p.a.customerId === c.id || p.b.customerId === c.id),
     };
   });
 }
@@ -1049,6 +1053,36 @@ export function setPlatformThreshold(threshold: string, reason: string): Promise
   });
 }
 
+export function getAmountRisk(): Promise<AmountRiskOverview> {
+  return respond<AmountRiskOverview>(() => db.amountRisk, {
+    empty: () => ({ ...db.amountRisk, shortfall: { today: '0', days: 7, byDay: [], bySymbol: [], byCustomer: [] }, pairs: [] }),
+  });
+}
+
+/** 校验和后端一致：金额 ≥ 0、最多 2 位小数；时间窗口 1～1440 分钟 */
+export function updateAmountRiskSettings(p: AmountRiskSettingsInput, reason: string): Promise<void> {
+  return mutate(() => {
+    requirePerm('risk:threshold');
+    const r = requireReason(reason);
+    const bad: { field: string; code: string }[] = [];
+    const money = (v: string | undefined, field: string) => {
+      if (v !== undefined && !/^\d{1,10}(\.\d{1,2})?$/.test(v.trim())) bad.push({ field, code: 'invalid' });
+    };
+    money(p.shortfallAlertUsd, 'shortfallAlertUsd');
+    money(p.pauseShortfallUsd, 'pauseShortfallUsd');
+    if (p.pairWindowMinutes !== undefined && !(Number.isInteger(p.pairWindowMinutes) && p.pairWindowMinutes >= 1 && p.pairWindowMinutes <= 1440)) {
+      bad.push({ field: 'pairWindowMinutes', code: 'invalid' });
+    }
+    if (bad.length) throw fieldError(bad);
+    const before = { ...db.amountRisk.settings };
+    const next = { ...p };
+    if (next.shortfallAlertUsd !== undefined) next.shortfallAlertUsd = String(Number(next.shortfallAlertUsd));
+    if (next.pauseShortfallUsd !== undefined) next.pauseShortfallUsd = String(Number(next.pauseShortfallUsd));
+    Object.assign(db.amountRisk.settings, next, { updatedAt: nowString() });
+    audit('risk.amount_settings', '*', true, r, before, { ...db.amountRisk.settings });
+  });
+}
+
 export function setPerUserLimit(limit: string, reason: string): Promise<void> {
   return mutate(() => {
     requirePerm('risk:user_limit');
@@ -1119,8 +1153,10 @@ export function updateSymbol(code: string, patch: SymbolPatch, reason: string): 
     const s = db.symbols.find((x) => x.code === code);
     if (!s) throw new ApiError('errors.notFound');
     // 模拟起始价：只在模拟报价源下生效，否则忽略；还没有报价的品种补填后开始"报价"（已经在报价的只保存）
-    const { simStartPrice: sim, ...rest } = patch;
+    const { simStartPrice: sim, defaultOrderMode: mode, ...rest } = patch;
     const next: Partial<TradingSymbol> = { ...rest };
+    // 默认下单方式：空字符串 = 跟全局
+    if (mode !== undefined) next.defaultOrderMode = mode === '' ? null : mode;
     if (simulatedQuotes && sim !== undefined && sim.trim() !== '') {
       const c = checkSimStartPrice(sim, s.digits);
       if ('code' in c) throw fieldError([{ field: 'simStartPrice', code: c.code }]);
@@ -1277,8 +1313,14 @@ export function updateTradingParams(p: TradingParamsInput, reason: string): Prom
   return mutate(() => {
     requirePerm('params:edit');
     const r = requireReason(reason);
-    const before = { marginCallLevel: db.tradingParams.marginCallLevel, marginCallThrottleMinutes: db.tradingParams.marginCallThrottleMinutes };
-    Object.assign(db.tradingParams, p, { updatedAt: nowString(), updatedBy: currentAdmin().displayName });
+    const before = {
+      marginCallLevel: db.tradingParams.marginCallLevel,
+      marginCallThrottleMinutes: db.tradingParams.marginCallThrottleMinutes,
+      defaultOrderMode: db.tradingParams.defaultOrderMode ?? 'lots',
+    };
+    const next = { ...p };
+    if (next.defaultOrderMode === undefined) delete next.defaultOrderMode;
+    Object.assign(db.tradingParams, next, { updatedAt: nowString(), updatedBy: currentAdmin().displayName });
     audit('params.update', 'trading', true, r, before, { ...p });
   });
 }

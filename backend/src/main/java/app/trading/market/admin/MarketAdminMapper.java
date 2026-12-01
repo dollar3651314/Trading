@@ -39,6 +39,8 @@ interface MarketAdminMapper {
     int sortOrder;
     boolean enabled;
     LocalDateTime updatedAt;
+    /** 默认下单方式（V53）：LOTS / AMOUNT，空 = 跟全局 */
+    String defaultOrderMode;
   }
 
   class HolidayRow {

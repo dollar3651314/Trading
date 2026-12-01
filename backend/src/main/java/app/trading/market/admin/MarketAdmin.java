@@ -94,7 +94,8 @@ class MarketAdmin implements MarketAdminApi {
     Instant last = processor.book().get(r.code).map(e -> e.quote().time()).orElse(null);
     return new Symbol(new SymbolSpec(r.code, r.nameZh, r.nameEn, r.category, r.digits, r.contractSize, r.unit, r.baseCcy, r.quoteCcy, r.maxLeverage,
         r.minLots, r.maxLots, r.lotStep, r.feeRate, r.maintenanceMarginRate, r.markup, r.swapLong, r.swapShort, r.hot, r.openPaused, r.sortOrder),
-        r.enabled, r.updatedAt, last, r.enabled && catalog.isOpen(r.code, clock.instant()), r.simStartPrice, processor.quoteSource(r.code).orElse(null));
+        r.enabled, r.updatedAt, last, r.enabled && catalog.isOpen(r.code, clock.instant()), r.simStartPrice, processor.quoteSource(r.code).orElse(null),
+        r.defaultOrderMode);
   }
 
   private void reloadAfterCommit() {
@@ -142,6 +143,13 @@ class MarketAdmin implements MarketAdminApi {
     if (p.hot() != null) r.hot = p.hot();
     if (p.sortOrder() != null) r.sortOrder = p.sortOrder();
     if (p.openPaused() != null) r.openPaused = p.openPaused();
+    // 12/01 默认下单方式：空 = 跟全局，LOTS / AMOUNT
+    if (p.defaultOrderMode() != null) {
+      String m = p.defaultOrderMode().strip().toUpperCase(java.util.Locale.ROOT);
+      if (m.isEmpty()) r.defaultOrderMode = null;
+      else if (MarketApi.LOTS.equals(m) || MarketApi.AMOUNT.equals(m)) r.defaultOrderMode = m;
+      else c.add("defaultOrderMode", "invalid");
+    }
     // 模拟起始价：只在模拟报价源下生效，否则忽略
     BigDecimal sim = null;
     if (p.simStartPrice() != null && simulatedQuotes()) {

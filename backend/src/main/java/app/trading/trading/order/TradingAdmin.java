@@ -119,7 +119,7 @@ class TradingAdmin implements TradingAdminApi {
     Collection<Long> us = users(userIds);
     List<ClosedPosition> items = mapper.adminClosedPositions(symbol, side, us, no, offset, limit).stream()
         .map(p -> new ClosedPosition(p.id, p.publicNo, p.parentNo, p.userId, p.symbol, p.side, p.lots, p.openPrice, p.closePrice, p.leverage, p.margin, p.fee,
-            p.swapTotal, p.realizedPnl, p.closeReason, p.openedAt, p.closedAt, p.orderMode))
+            p.swapTotal, p.realizedPnl, p.closeReason, p.openedAt, p.closedAt, p.orderMode, p.shortfall))
         .toList();
     return new Page<>(items, mapper.countAdminClosedPositions(symbol, side, us, no));
   }
@@ -224,5 +224,24 @@ class TradingAdmin implements TradingAdminApi {
     if (userIds == null || userIds.isEmpty()) return out;
     for (OrderMapper.UserAmount r : mapper.openPositionCounts(userIds)) out.put(r.userId, r.amount.intValue());
     return out;
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public ShortfallSummary shortfall(LocalDateTime since, int limit) {
+    LocalDateTime today = java.time.LocalDate.now(clock).atStartOfDay();
+    return new ShortfallSummary(mapper.shortfallSince(today, null), groups(since, "day", limit), groups(since, "symbol", limit), groups(since, "user", limit));
+  }
+
+  private List<ShortfallGroup> groups(LocalDateTime since, String by, int limit) {
+    return mapper.shortfallGroups(since, by, limit).stream().map(g -> new ShortfallGroup(g.key, g.amount, g.count)).toList();
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public List<AmountOpen> amountOpens(LocalDateTime from, LocalDateTime to, Collection<Long> userIds, Collection<String> symbols) {
+    if ((userIds != null && userIds.isEmpty()) || (symbols != null && symbols.isEmpty())) return List.of();
+    return mapper.amountOpens(from, to, userIds, symbols).stream()
+        .map(r -> new AmountOpen(r.publicNo, r.userId, r.symbol, r.side, r.notionalUsd, r.margin, r.openedAt, r.clientIp)).toList();
   }
 }

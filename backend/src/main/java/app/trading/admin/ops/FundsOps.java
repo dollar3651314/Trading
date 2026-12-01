@@ -75,9 +75,13 @@ class FundsOps {
     };
   }
 
-  /** 字段和原型 WithdrawalDetail 一致；autoReviewDetail 是完整的自动审批判定记录（v2），没有时为空 */
+  /**
+   * 字段和原型 WithdrawalDetail 一致；autoReviewDetail 是完整的自动审批判定记录（v2），没有时为空。
+   * amountPairs（12/01 按金额）：这个客户近 30 天的对敲配对标记（见 {@link AmountRiskOps}），没有为空列表；只是提示审核员，不拦截
+   */
   record WithdrawalDetail(WithdrawalView withdrawal, String kycStatus, long registeredDays, String totalDeposit, String balance, int openPositions,
-      List<Recent> recentDeposits, List<Recent> recentWithdrawals, AutoApproveOps.ReviewDetailView autoReviewDetail, Safety safety) {}
+      List<Recent> recentDeposits, List<Recent> recentWithdrawals, AutoApproveOps.ReviewDetailView autoReviewDetail, Safety safety,
+      List<AmountRiskOps.PairView> amountPairs) {}
 
   /**
    * 审核时要看的安全情况（第 4 批审查 🔴4a-1）：账户是否冻结、提现是否冻结（来源小写）、最近 48 小时的安全事件（类型小写、时间，最新的在前）。
@@ -132,10 +136,12 @@ class FundsOps {
   private final Clock clock;
   private final PaymentApi payments;
   private final WithdrawPinApi pins;
+  private final AmountRiskOps amountRisk;
 
   FundsOps(WalletAdminApi wallet, WithdrawAdminApi withdraws, WalletReconApi recon, HotWalletApi hot, CustomerAdminApi customers, AccountApi accounts,
       TradingAdminApi trading, TaskService tasks, AdminNames names, Audit audit, AutoApproveOps autoApprove, Clock clock, PaymentApi payments,
-      WithdrawPinApi pins) {
+      WithdrawPinApi pins, AmountRiskOps amountRisk) {
+    this.amountRisk = amountRisk;
     this.pins = pins;
     this.payments = payments;
     this.wallet = wallet;
@@ -312,7 +318,7 @@ class FundsOps {
         f.recentDeposits().stream().map(d -> new Recent(Ops.time(d.creditedAt() == null ? d.detectedAt() : d.creditedAt()), d.chain(), Ops.money(d.amount()),
             d.txHash(), explorer(d.chain(), d.txHash()))).toList(),
         f.recentWithdrawals().stream().map(x -> new Recent(Ops.time(x.submittedAt()), x.chain(), Ops.money(x.amount()))).toList(),
-        autoApprove.detail(w.id()), safety(w.userId()));
+        autoApprove.detail(w.id()), safety(w.userId()), amountRisk.pairsOf(w.userId()));
   }
 
   private Safety safety(long userId) {

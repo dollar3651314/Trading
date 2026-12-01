@@ -157,7 +157,12 @@ export interface Position {
   stopLoss: string | null;
   takeProfit: string | null;
   openedAt: string;
+  /** 下单方式（12/01）：lots 按手数 / amount 按金额（倍数是小数）；旧接口没有 = 按手数 */
+  orderMode?: OrderMode;
 }
+
+/** 下单方式（12/01 按金额）：lots 按手数 / amount 按金额（客户填本金和金额，倍数 = 名义 ÷ 本金，两位小数） */
+export type OrderMode = 'lots' | 'amount';
 
 /** 平仓原因：客户平仓 / 止盈 / 止损 / 强平 */
 export type CloseReason = 'closed' | 'tp' | 'sl' | 'liquidated';
@@ -185,6 +190,9 @@ export interface ClosedPosition {
   reason: CloseReason;
   openedAt: string;
   closedAt: string;
+  orderMode?: OrderMode;
+  /** 穿仓金额（12/01，V54）：亏损超过保证金、平台承担的部分；没有穿仓为空 */
+  shortfall?: string | null;
 }
 
 export interface CustomerDetail extends CustomerSummary {
@@ -488,6 +496,8 @@ export interface WithdrawalDetail extends Withdrawal {
   recentWithdrawals: { time: string; chain: Chain; amount: string }[];
   /** 第 4 批审查：账户冻结、提现冻结（冻结时后端拒绝通过）、最近 48 小时的安全事件 */
   safety?: WithdrawalSafety | null;
+  /** 12/01 按金额：这个客户近 30 天的对敲配对标记（只是提示，不拦截）；旧接口没有 */
+  amountPairs?: AmountPair[];
 }
 
 export interface WithdrawalSafety {
@@ -622,6 +632,7 @@ export interface Order {
   status: OrderStatus;
   rejectReason: RejectReason | null;
   createdAt: string;
+  orderMode?: OrderMode;
 }
 
 export interface TradeQuery extends PageQuery {
@@ -699,6 +710,70 @@ export interface RiskEvent {
 }
 
 /** 风控看板（后端字段是 symbols，这里叫 exposures，在 api/real.ts 转换） */
+// ---------- 按金额的风控（12/01，客户看不到） ----------
+export interface AmountRiskSettings {
+  /** 当日穿仓合计达到它时给风控邮箱发邮件；0 = 不发 */
+  shortfallAlertUsd: string;
+  /** 按金额自动暂停（默认关）：某品种当日穿仓合计达到 pauseShortfallUsd 时拒绝这个品种的按金额开仓 */
+  autoPause: boolean;
+  /** 0 = 不暂停 */
+  pauseShortfallUsd: string;
+  /** 对敲配对的时间窗口（分钟） */
+  pairWindowMinutes: number;
+  updatedAt: string | null;
+}
+
+export type AmountRiskSettingsInput = Partial<Pick<AmountRiskSettings, 'shortfallAlertUsd' | 'autoPause' | 'pauseShortfallUsd' | 'pairWindowMinutes'>>;
+
+/** 一组穿仓合计：key 是日期（yyyy-MM-dd，UTC）、品种代码或客户号；name 是客户名（按客户时） */
+export interface ShortfallGroup {
+  key: string;
+  name: string | null;
+  amount: string;
+  count: number;
+}
+
+export interface ShortfallSummary {
+  /** 当日（UTC）合计 */
+  today: string;
+  days: number;
+  byDay: ShortfallGroup[];
+  bySymbol: ShortfallGroup[];
+  byCustomer: ShortfallGroup[];
+}
+
+/** 配对的一边：一笔按金额开仓 */
+export interface PairLeg {
+  customerId: number;
+  customerName: string | null;
+  positionId: string;
+  side: Side;
+  notional: string;
+  margin: string;
+  openedAt: string;
+}
+
+/** ip 同一 IP 段 / device 用过同一台网页设备 / kyc 已通过的证件相同 */
+export type PairLink = 'ip' | 'device' | 'kyc';
+
+/** 对敲配对：两个有关联的客户在时间窗口内开了同品种、反方向的按金额仓位（只是标记，不拦截） */
+export interface AmountPair {
+  symbol: string;
+  a: PairLeg;
+  b: PairLeg;
+  secondsApart: number;
+  links: PairLink[];
+  /** 同一 IP 段时的网段，例如 203.0.113.* */
+  ipPrefix: string | null;
+}
+
+export interface AmountRiskOverview {
+  settings: AmountRiskSettings;
+  shortfall: ShortfallSummary;
+  pairDays: number;
+  pairs: AmountPair[];
+}
+
 export interface RiskOverview {
   settings: RiskSettings;
   exposures: SymbolExposure[];
@@ -748,6 +823,8 @@ export interface TradingSymbol {
   quoteSource?: string | null;
   /** primary 主源 / backup 正在用备源 / deviation 两家偏差过大、暂停开仓（平仓照常，用主源价格）；模拟为空 */
   quoteSourceState?: 'primary' | 'backup' | 'deviation' | null;
+  /** 这个品种单独设置的默认下单方式（12/01）；空 = 跟全局（交易参数页） */
+  defaultOrderMode?: OrderMode | null;
 }
 
 /** 品种列表：多一个 simulatedQuotes（当前报价源是不是模拟源，是的话新增和编辑里显示"模拟起始价"） */
@@ -764,7 +841,7 @@ export type SymbolPatch = Partial<
     TradingSymbol,
     'nameZh' | 'nameEn' | 'maxLeverage' | 'minLots' | 'maxLots' | 'lotStep' | 'openFeeRate' | 'maintenanceMarginRate' | 'markup' | 'swapLong' | 'swapShort' | 'hot' | 'sortOrder' | 'openPaused'
   >
-> & { simStartPrice?: string };
+> & { simStartPrice?: string; /** 默认下单方式：lots / amount，空字符串 = 跟全局；不传不改 */ defaultOrderMode?: OrderMode | '' };
 
 /** 新增品种的交易时段模板：fx 周日 22:00–周五 21:00（UTC）；crypto 全天候（UTC）；us_stock 纽约时间周一至周五 09:30–16:00 */
 export type SessionTemplate = 'fx' | 'crypto' | 'us_stock';
@@ -844,11 +921,14 @@ export interface TradingParams {
   marginCallThrottleMinutes: number;
   updatedAt: string | null;
   updatedBy: string | null;
+  /** 客户端默认的下单方式（12/01，全局；品种可以单独设置）；旧接口没有 = 按手数 */
+  defaultOrderMode?: OrderMode;
 }
 
 export interface TradingParamsInput {
   marginCallLevel: string;
   marginCallThrottleMinutes: number;
+  defaultOrderMode?: OrderMode;
 }
 
 // ---------- 通知 ----------

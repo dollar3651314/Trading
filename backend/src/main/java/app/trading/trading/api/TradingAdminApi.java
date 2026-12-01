@@ -53,10 +53,11 @@ public interface TradingAdminApi {
   /**
    * 一笔已平仓记录（V32 起后台可查）。reason：CLOSED（客户平仓）/ TP / SL / LIQUIDATED。
    * parentNo：部分平仓拆出来的记录指向原持仓的对外编号（不为空 = 部分平仓），整笔平仓为空。
+   * shortfall：穿仓金额（V54，亏损超过保证金被封顶、平台承担的部分），没有穿仓为空。
    */
   record ClosedPosition(long id, long no, Long parentNo, long userId, String symbol, String side, BigDecimal lots, BigDecimal openPrice, BigDecimal closePrice,
       BigDecimal leverage, BigDecimal margin, BigDecimal fee, BigDecimal swap, BigDecimal pnl, String reason, LocalDateTime openedAt, LocalDateTime closedAt,
-      String orderMode) {}
+      String orderMode, BigDecimal shortfall) {}
 
   /** 后台强平的结果 */
   record Liquidated(long positionId, long userId, String symbol, BigDecimal price, BigDecimal pnl) {}
@@ -99,4 +100,20 @@ public interface TradingAdminApi {
    * 平台从 since 起已实现的盈亏（对赌模式下客户亏就是平台赚）：手续费 + 隔夜费收入 − 客户已实现盈亏。不含浮动盈亏。
    */
   BigDecimal platformRealizedSince(LocalDateTime since);
+
+  // ---------- 12/01 按金额的风控（V54，后台风控页、提现审核页；客户看不到） ----------
+
+  /** 穿仓合计的一组：key 是日期（yyyy-MM-dd，UTC）、品种代码或客户号 */
+  record ShortfallGroup(String key, BigDecimal amount, long count) {}
+
+  /** today：当日（UTC）合计；byDay：从 since 起按天（新的在前）；bySymbol、byUser：从 since 起按品种、按客户（金额从大到小，各最多 limit 组） */
+  record ShortfallSummary(BigDecimal today, List<ShortfallGroup> byDay, List<ShortfallGroup> bySymbol, List<ShortfallGroup> byUser) {}
+
+  ShortfallSummary shortfall(LocalDateTime since, int limit);
+
+  /** 一笔按金额开仓（配对用）；clientIp 是下单 IP（V54 以前的订单为空） */
+  record AmountOpen(long positionNo, long userId, String symbol, String side, BigDecimal notional, BigDecimal margin, LocalDateTime openedAt, String clientIp) {}
+
+  /** from ~ to 之间开的按金额仓位（to 为空 = 到现在），按开仓时间排序；userIds、symbols 为空表示不限，是空列表时返回空 */
+  List<AmountOpen> amountOpens(LocalDateTime from, LocalDateTime to, Collection<Long> userIds, Collection<String> symbols);
 }

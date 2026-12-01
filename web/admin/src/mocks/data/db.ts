@@ -4,6 +4,7 @@
  */
 import type {
   AdminUser,
+  AmountRiskOverview,
   AuditLog,
   Chain,
   ClosedPosition,
@@ -566,6 +567,7 @@ export const tradingParams: TradingParams = {
   marginCallThrottleMinutes: 30,
   updatedAt: '2026-10-10 11:20:00',
   updatedBy: '负责人',
+  defaultOrderMode: 'lots',
 };
 
 // ---------------- 通知 ----------------
@@ -825,3 +827,49 @@ export const closedPositions: ClosedPosition[] = Array.from({ length: 30 }, (_, 
     closedAt: minutesAgo(i * 41 + 7),
   };
 });
+
+// ---------------- 12/01 按金额（示意数据，客户看不到） ----------------
+// 一笔按金额的持仓（倍数是小数）和一笔穿仓的强平记录
+positions[2].orderMode = 'amount';
+positions[2].leverage = 998.7;
+const amountLiq = closedPositions.find((p) => p.reason === 'liquidated' && !p.partial);
+if (amountLiq) {
+  amountLiq.orderMode = 'amount';
+  amountLiq.leverage = 999.12;
+  amountLiq.shortfall = '412.35';
+}
+orders[1].orderMode = 'amount';
+orders[1].leverage = 998.7;
+
+const pairA = customers[2];
+const pairB = customers[9];
+export const amountRisk: AmountRiskOverview = {
+  settings: { shortfallAlertUsd: '1000', autoPause: false, pauseShortfallUsd: '5000', pairWindowMinutes: 10, updatedAt: null },
+  shortfall: {
+    today: '412.35',
+    days: 7,
+    byDay: [
+      { key: '2026-10-14', name: null, amount: '412.35', count: 1 },
+      { key: '2026-10-12', name: null, amount: '1268.4', count: 3 },
+    ],
+    bySymbol: [
+      { key: 'XAUUSD', name: null, amount: '1530.75', count: 3 },
+      { key: 'BTCUSD', name: null, amount: '150', count: 1 },
+    ],
+    byCustomer: [
+      { key: String(pairA.id), name: pairA.name, amount: '980.1', count: 2 },
+      { key: String(pairB.id), name: pairB.name, amount: '700.65', count: 2 },
+    ],
+  },
+  pairDays: 7,
+  pairs: [
+    {
+      symbol: 'XAUUSD',
+      a: { customerId: pairA.id, customerName: pairA.name, positionId: '742186359201', side: 'buy', notional: '99869.77', margin: '100', openedAt: '2026-10-14T08:02:11Z' },
+      b: { customerId: pairB.id, customerName: pairB.name, positionId: '742186359877', side: 'sell', notional: '99855.25', margin: '100', openedAt: '2026-10-14T08:03:40Z' },
+      secondsApart: 89,
+      links: ['ip', 'device'],
+      ipPrefix: '203.0.113.*',
+    },
+  ],
+};

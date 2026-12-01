@@ -31,8 +31,9 @@ interface OrderMapper {
 
   PositionRow lockOpenPosition(@Param("userId") long userId, @Param("id") long id);
 
+  /** shortfall：穿仓金额（V54，亏损超过保证金被封顶的部分，正数）；没有穿仓传空 */
   int closePosition(@Param("id") long id, @Param("closePrice") java.math.BigDecimal closePrice, @Param("pnl") java.math.BigDecimal pnl,
-      @Param("reason") String reason);
+      @Param("reason") String reason, @Param("shortfall") java.math.BigDecimal shortfall);
 
   /** 部分平仓（V32）：插入拆出来的那一行（opened_at 用原持仓的） */
   int insertSplit(PositionRow row);
@@ -110,6 +111,38 @@ interface OrderMapper {
     long userId;
     java.math.BigDecimal amount;
   }
+
+  // ---------- 12/01 按金额的风控（V54，后台风控页，客户看不到） ----------
+
+  /** 穿仓合计的一组：key 是日期（yyyy-MM-dd，UTC）、品种代码或客户号 */
+  class ShortfallGroup {
+    String key;
+    java.math.BigDecimal amount;
+    long count;
+  }
+
+  /** since 起的穿仓合计；symbol 为空 = 全部品种 */
+  java.math.BigDecimal shortfallSince(@Param("since") LocalDateTime since, @Param("symbol") String symbol);
+
+  /** since 起按天（UTC）、按品种、按客户的穿仓合计；by：day / symbol / user，按金额从大到小，最多 limit 组 */
+  List<ShortfallGroup> shortfallGroups(@Param("since") LocalDateTime since, @Param("by") String by, @Param("limit") int limit);
+
+  /** 一笔按金额开仓（拆出来的部分平仓记录不算）：配对用 */
+  class AmountOpenRow {
+    long id;
+    long publicNo;
+    long userId;
+    String symbol;
+    String side;
+    java.math.BigDecimal notionalUsd;
+    java.math.BigDecimal margin;
+    LocalDateTime openedAt;
+    String clientIp;
+  }
+
+  /** from ~ to 之间开的按金额仓位（to 为空 = 不限），按开仓时间排序；userIds、symbols 不为空时只查这些 */
+  List<AmountOpenRow> amountOpens(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to, @Param("userIds") java.util.Collection<Long> userIds,
+      @Param("symbols") java.util.Collection<String> symbols);
 
   List<LedgerRow> balanceLedger(@Param("userId") long userId, @Param("limit") int limit);
 

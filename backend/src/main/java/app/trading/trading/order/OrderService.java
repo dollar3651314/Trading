@@ -53,9 +53,11 @@ class OrderService {
   private final SystemConfig config;
   private final Snowflake ids;
   private final MeterRegistry metrics;
+  private final Shortfalls shortfalls;
 
   OrderService(OrderMapper mapper, LedgerApi ledger, MarketApi market, RiskApi risk, TradingProperties props, TransactionTemplate tx, Clock clock, Funds funds,
-      PositionService positions, TradingEvents events, SystemConfig config, Snowflake ids, MeterRegistry metrics) {
+      PositionService positions, TradingEvents events, SystemConfig config, Snowflake ids, MeterRegistry metrics, Shortfalls shortfalls) {
+    this.shortfalls = shortfalls;
     this.mapper = mapper;
     this.ledger = ledger;
     this.market = market;
@@ -79,6 +81,11 @@ class OrderService {
   static final BigDecimal LEVERAGE_STORAGE_MAX = new BigDecimal("9999999999.99");
 
   PlaceOrder.Result place(long userId, PlaceOrder req) {
+    return place(userId, req, null);
+  }
+
+  /** clientIp：下单时的客户端 IP（V54，记在订单上，后台风控配对用；客户接口不返回） */
+  PlaceOrder.Result place(long userId, PlaceOrder req, String clientIp) {
     if (req.clientOrderId() != null) {
       OrderRow existing = mapper.findByClientId(userId, req.clientOrderId());
       if (existing != null) return resultOf(existing);
@@ -93,6 +100,8 @@ class OrderService {
     // 对客户都是同一个原因"品种暂停开仓"，不暴露风控和报价源信息（T5）
     if (spec.openPaused() || risk.symbolOpenPaused(spec.code()) || market.quoteDeviationPaused(spec.code())) throw reject("SYMBOL_PAUSED", "品种暂停开仓");
     if (risk.globalOpenPaused()) throw reject("GLOBAL_PAUSED", "全局暂停开仓");
+    // 12/01 按金额（V54）：自动暂停打开（默认关）、这个品种当日穿仓合计达到阈值时，只拒按金额开仓，客户看到的同样是"品种暂停开仓"
+    if (c.amount() && shortfalls.amountPaused(spec.code())) throw reject("SYMBOL_PAUSED", "品种暂停开仓");
     MarketQuote q = market.quote(spec.code()).filter(MarketQuote::executable)
         .orElseThrow(() -> reject("QUOTE_UNAVAILABLE", "报价暂不可用"));
     BigDecimal rate = market.liveUsdRate(spec.quoteCcy()).orElseThrow(() -> reject("RATE_STALE", "汇率失效"));
@@ -140,6 +149,7 @@ class OrderService {
       o.publicNo = ids.next();
       o.userId = userId;
       o.clientOrderId = req.clientOrderId();
+      o.clientIp = clientIp == null || clientIp.length() > 45 ? null : clientIp;
       o.symbol = spec.code();
       o.orderType = c.limit() ? "LIMIT" : "MARKET";
       o.side = c.side().name();

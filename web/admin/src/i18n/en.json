@@ -858,7 +858,9 @@
     "type": "Type"
   },
   "params": {
-    "edit": "Edit margin call level / interval",
+    "defaultOrderMode": "Default order mode",
+    "defaultOrderModeHint": "Global default; symbols can override it on",
+    "edit": "Edit trading parameters",
     "editDesc": "Applies to all positions immediately and may trigger margin calls right away.",
     "formula": "Formulas",
     "levelFormula": "(Position margin + floating P/L) ÷ position margin × 100%",
@@ -872,7 +874,7 @@
     "minuteUnit": "min",
     "minutes": "{{count}} min",
     "perSymbolHint": "Max leverage and maintenance margin are per symbol, see",
-    "sub": "Global margin call level and notification interval; changes are high-risk",
+    "sub": "Global margin call level, notification interval and default order mode; changes are high-risk",
     "throttle": "Margin call throttle",
     "throttleHint": "No repeat notice for the same position within this time",
     "title": "Trading parameters",
@@ -995,6 +997,7 @@
       "liquidated": "Liquidation"
     },
     "recentClosed": "Recently closed (20)",
+    "shortfall": "Shortfall",
     "slTp": "SL / TP",
     "sub": "Isolated positions; rows below 100% margin level are highlighted",
     "tabClosed": "Closed",
@@ -1319,7 +1322,10 @@
     "swapLong": "Swap long",
     "swapMissing": "Not set",
     "swapShort": "Swap short",
-    "title": "Symbols"
+    "title": "Symbols",
+    "defaultOrderMode": "Default order mode",
+    "defaultOrderModeHint": "Which tab the client order panel opens by default; a customer's own choice is remembered on their device. \"Follow global\" uses the trading parameters page.",
+    "followGlobal": "Follow global"
   },
   "taskStatus": {
     "failed": "Failed",
@@ -2258,5 +2264,63 @@
     },
     "executedNote": "Note: once the request has run (the rebind or PIN reset has taken effect), this link no longer works. After that, use the admin console (for example re-arrange the Telegram link or freeze withdrawals) or the sudo trading commands on the server.",
     "closed": "Recovery request #{{id}} has already ended ({{status}}); this link no longer works"
+  },
+  "orderMode": {
+    "amount": "By amount",
+    "lots": "By lots",
+    "title": "Order mode"
+  },
+  "amountRisk": {
+    "alertLine": "Shortfall alert line",
+    "alertLineHint": "Email the risk inbox when today's total reaches it (once a day); 0 = no alert",
+    "amount": "Shortfall (USD)",
+    "apart": "{{seconds}} s apart",
+    "apartTitle": "Apart",
+    "autoPause": "Auto-pause by-amount",
+    "autoPauseHint": "When a symbol's shortfall today reaches the threshold, only by-amount opens on that symbol are rejected (customers see \"symbol paused\"); resumes the next UTC day",
+    "autoPauseOff": "Turn off by-amount auto-pause",
+    "autoPauseOffDesc": "By-amount opens will no longer be rejected because of shortfall.",
+    "autoPauseOn": "Turn on by-amount auto-pause",
+    "autoPauseOnDesc": "When a symbol's shortfall today reaches {{line}} USD, by-amount opens on that symbol are rejected (customers see \"symbol paused\"); by-lots orders are not affected.",
+    "byCustomer": "By customer",
+    "byDay": "By day (UTC)",
+    "bySymbol": "By symbol",
+    "count": "Count",
+    "day": "Date",
+    "editDesc": "Takes effect immediately. 0 means no alert / never pause.",
+    "editTitle": "Edit by-amount risk settings",
+    "invisible": "Admin only, never shown to customers",
+    "legA": "Opened first",
+    "legB": "Opened second",
+    "link": {
+      "ip": "Same IP range",
+      "ipWith": "Same IP range {{prefix}}",
+      "device": "Same device",
+      "kyc": "Same KYC document"
+    },
+    "links": "Link",
+    "marginShort": "margin {{margin}}",
+    "moneyInvalid": "Enter an amount of 0 or more, up to 2 decimals",
+    "noPairs": "No pairs",
+    "noShortfall": "No shortfall",
+    "off": "No alert",
+    "pairCount": "{{count}} pairs",
+    "pairsHint": "Two linked customers (same IP range, a shared device or the same KYC document) opened by-amount positions on the same symbol in opposite directions within {{minutes}} minutes. Flag only, nothing is blocked; also shown on withdrawal review.",
+    "pairsTitle": "Opposite pairs (last {{days}} days, {{count}})",
+    "pauseAt": "Threshold {{line}} USD",
+    "pauseLine": "Auto-pause threshold (per symbol, today)",
+    "pauseLineHint": "Only applies while auto-pause is on; 0 = never pause",
+    "pauseNever": "Threshold 0 (never pause)",
+    "seconds": "{{count}} s",
+    "shortfallTitle": "Shortfall (last {{days}} days)",
+    "title": "By-amount risk",
+    "today": "Shortfall today (UTC)",
+    "todayHint": "Liquidation losses beyond the customer's margin, absorbed by the platform",
+    "window": "Pair time window",
+    "windowHint": "Two opposite opens count as a pair only within this time",
+    "windowInvalid": "Enter a whole number from 1 to 1440",
+    "withCustomer": "with {{name}} (ID {{id}})",
+    "withdrawHint": "In the last 30 days this customer's by-amount positions were paired with a linked customer in the opposite direction. Review with care (flag only).",
+    "withdrawTitle": "Opposite-pair flag"
   }
 }

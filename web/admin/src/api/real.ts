@@ -79,6 +79,8 @@ import type {
   TradeQuery,
   TradingParams,
   TradingParamsInput,
+  AmountRiskOverview,
+  AmountRiskSettingsInput,
   TradingSession,
   TradingSymbol,
   Withdrawal,
@@ -465,6 +467,16 @@ export async function setPerUserLimit(limit: string, reason: string): Promise<vo
   await request('/risk/per-user-limit', { method: 'PUT', body: { value: limit, reason } });
 }
 
+/** 12/01 按金额的风控：穿仓金额、对敲配对、设置 */
+export function getAmountRisk(): Promise<AmountRiskOverview> {
+  return request('/risk/amount');
+}
+
+/** 改按金额的风控设置（高危，必须填原因）；不传的不改 */
+export async function updateAmountRiskSettings(p: AmountRiskSettingsInput, reason: string): Promise<void> {
+  await request('/risk/amount-settings', { method: 'PUT', body: { ...p, reason } });
+}
+
 // ---------- 品种与行情 ----------
 const isZero = (v: string | null) => v !== null && /^-?0(\.0*)?$/.test(v);
 
@@ -526,9 +538,12 @@ export function getTradingParams(): Promise<TradingParams> {
   return request('/params');
 }
 
-/** 只能改追保线和追保通知间隔（G6：没有账户级强平线） */
+/** 只能改追保线、追保通知间隔和默认下单方式（G6：没有账户级强平线） */
 export async function updateTradingParams(p: TradingParamsInput, reason: string): Promise<void> {
-  await request('/params', { method: 'PUT', body: { marginCallLevel: p.marginCallLevel, marginCallThrottleMinutes: p.marginCallThrottleMinutes, reason } });
+  await request('/params', {
+    method: 'PUT',
+    body: { marginCallLevel: p.marginCallLevel, marginCallThrottleMinutes: p.marginCallThrottleMinutes, defaultOrderMode: p.defaultOrderMode, reason },
+  });
 }
 
 // ---- 第 3 批：报价服务（原型 P8～P11） ----
