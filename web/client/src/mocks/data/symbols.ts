@@ -155,15 +155,17 @@ export const SYMBOL_SEEDS: SymbolSeed[] = SEEDS.map((s) => {
     baseCcy: base,
     quoteCcy: quote,
     maxLeverage: s.lev,
-    minLots: '0.01',
+    // 12/01（迁移 V53）：黄金最小手数、步长 0.001，默认按金额
+    minLots: s.code === 'XAUUSD' ? '0.001' : '0.01',
     maxLots: s.cat === 'fx' ? '50' : '20',
-    lotStep: '0.01',
+    lotStep: s.code === 'XAUUSD' ? '0.001' : '0.01',
     feeRate: '0.00005',
     maintenanceMarginRate: maintenanceRate(s.lev),
     hot: !!s.hot,
     openPaused: !!s.paused,
     tradingOpen: !s.closed,
     tradable: true,
+    defaultOrderMode: s.code === 'XAUUSD' ? 'amount' : 'lots',
   };
   return { info, price: s.price, spread: s.spread, quoteToUsd: QUOTE_TO_USD[quote] ?? '1' };
 });

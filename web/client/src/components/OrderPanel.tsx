@@ -10,6 +10,8 @@ import { tpSlSummary, useOrderForm } from '../hooks/useOrderForm';
 import { formatAmount, formatPrice } from '../lib/format';
 import { contractUnitText } from '../lib/symbol';
 import { Icon } from './Icon';
+import { useOrderMode } from '../hooks/useOrderMode';
+import { AmountPanel, OrderModeTabs } from './order/AmountPanel';
 import { LeverageField, LimitPriceField, LotsField, NotTradableNote, Notice, OrderConfirm, RejectAndSummary, SubmitButton, TpSlFields, TypeSwitch } from './order/parts';
 
 /** sideRequest：图表上点"卖出 / 买入"时由交易页传入，n 每次点击加一 */
@@ -17,6 +19,7 @@ export function OrderPanel({ symbol, initialSide = 'buy', sideRequest }: { symbo
   const { t } = useTranslation();
   const f = useOrderForm(symbol, sideRequest?.side ?? initialSide);
   const [tpslOpen, setTpslOpen] = useState(false);
+  const [mode, setMode] = useOrderMode(symbol);
   const { set } = f;
 
   useEffect(() => {
@@ -36,12 +39,27 @@ export function OrderPanel({ symbol, initialSide = 'buy', sideRequest }: { symbo
     </button>
   );
 
+  // 12/01 按金额（原型 B）：同一个面板里切换
+  if (mode === 'amount') {
+    return (
+      <div className="order-panel">
+        <h3 className="op-title">
+          {t('order.title')}
+          <span className="op-mode">{t('order.isolated')}</span>
+        </h3>
+        <OrderModeTabs mode={mode} onChange={setMode} />
+        <AmountPanel key={sideRequest?.n ?? 0} symbol={symbol} initialSide={sideRequest?.side ?? initialSide} />
+      </div>
+    );
+  }
+
   return (
     <div className="order-panel">
       <h3 className="op-title">
         {t('order.title')}
         <span className="op-mode">{t('order.isolated')}</span>
       </h3>
+      <OrderModeTabs mode={mode} onChange={setMode} />
       <Notice f={f} />
       <div className="dir" role="radiogroup" aria-label={t('order.side')}>
         {sideBtn('sell')}

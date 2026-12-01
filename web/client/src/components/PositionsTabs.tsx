@@ -126,7 +126,7 @@ function PositionList({ positions, table, onAction, onSelectSymbol }: { position
                   <SideTag side={p.side} />
                 </td>
                 <td>
-                  {formatLots(p.lots)} · {p.leverage}×
+                  {formatLots(p.lots)} · {p.leverage}×{p.orderMode === 'amount' && <span className="tag am-tag">{t('amount.tag')}</span>}
                 </td>
                 <td>{formatPrice(p.openPrice, s.digits)}</td>
                 <td>{formatAmount(p.margin)}</td>
@@ -157,6 +157,7 @@ function PositionList({ positions, table, onAction, onSelectSymbol }: { position
             <SideTag side={p.side} />
             <span className="meta">
               {t('positions.lotsMeta', { lots: formatLots(p.lots), lev: p.leverage })}
+              {p.orderMode === 'amount' && <span className="tag am-tag">{t('amount.tag')}</span>}
             </span>
             <span className={`pnl num ${tone(pnl)}`}>{pnl !== undefined ? formatAmount(pnl, { sign: true }) : '—'}</span>
           </div>

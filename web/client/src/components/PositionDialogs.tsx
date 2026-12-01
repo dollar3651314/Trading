@@ -9,7 +9,7 @@ import type { PendingOrder, Position, SymbolInfo } from '../api/types';
 import { useAccount, useToast } from '../app/contexts';
 import { useQuote } from '../hooks/useQuotes';
 import { cmp, dec, div, isDecimalString, mul, toFixed, ZERO } from '../lib/decimal';
-import { formatAmount, formatLots, formatPrice } from '../lib/format';
+import { formatAmount, formatLots, formatPrice, lotDecimals } from '../lib/format';
 import { closePrice, liquidationAfterAddMargin, positionPnl, usdRate } from '../lib/trading';
 import { hasErrors, validateCloseLots, validateOrder, type FieldErrors } from '../lib/validators';
 import { FieldErrors as Errors, Switch, TextField } from './Form';
@@ -69,7 +69,7 @@ export function ClosePositionDialog({ position, symbol, onClose }: { position: P
     if (r === 100) return position.lots;
     let v = div(mul(total, dec(String(r))), dec('100'));
     if (cmp(step, ZERO) > 0) v = v - (v % step);
-    return toFixed(v, 2);
+    return toFixed(v, lotDecimals(symbol));
   };
   const submit = () => {
     setSubmitted(true);
@@ -131,7 +131,7 @@ export function ClosePositionDialog({ position, symbol, onClose }: { position: P
         </div>
         <div>
           <dt>{t('positions.remainLots')}</dt>
-          <dd className="num">{part !== null ? formatLots(toFixed(total - part, 2)) : '—'}</dd>
+          <dd className="num">{part !== null ? formatLots(toFixed(total - part, lotDecimals(symbol))) : '—'}</dd>
         </div>
       </dl>
       <p className="muted small">{t('positions.partialNote')}</p>
