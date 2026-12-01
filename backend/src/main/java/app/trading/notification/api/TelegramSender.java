@@ -49,6 +49,9 @@ public interface TelegramSender {
   /** 按钮数据：「不是我，退出所有网页会话」（机器人认这个，作废这个客户的全部网页会话） */
   String ACTION_LOGOUT_ALL = "logoutall";
 
+  /** 按钮数据：自己冻结提现（机器人先让客户确认，来源 BOT_SELF）；12/01 新设备提醒里的「不是我，冻结提现」 */
+  String ACTION_FREEZE = "wdfreeze";
+
   /** 提醒里额外的回调按钮（例如"刚在浏览器里登录"的「不是我，退出所有网页会话」）；data 是机器人认的按钮数据 */
   record Action(String text, String data) {}
 

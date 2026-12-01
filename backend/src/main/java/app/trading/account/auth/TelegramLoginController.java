@@ -36,23 +36,30 @@ class TelegramLoginController {
   private final TelegramWebLogin login;
   private final EmergencyLogin emergency;
   private final AuthProperties props;
+  private final KnownDevices devices;
   private final String botUsername;
 
-  TelegramLoginController(TelegramWebLogin login, EmergencyLogin emergency, AuthProperties props, @Value("${trading.telegram.username:}") String botUsername) {
+  TelegramLoginController(TelegramWebLogin login, EmergencyLogin emergency, AuthProperties props, KnownDevices devices,
+      @Value("${trading.telegram.username:}") String botUsername) {
     this.login = login;
+    this.devices = devices;
     this.emergency = emergency;
     this.props = props;
     String u = botUsername == null ? "" : botUsername.strip();
     this.botUsername = u.startsWith("@") ? u.substring(1) : u;
   }
 
-  record Options(boolean telegramOnly, String botUsername, String loginMode, boolean emergencyLogin, String loginBotUsername) {}
+  /**
+   * @param telegramOnly 只用 Telegram 身份注册登录（邮箱注册、登录关着）
+   * @param inAppGate 网页门禁开关（12/01 拆开；网页按 inAppGate && telegramOnly && !emergencyLogin && 不在 Telegram 内置浏览器 拦）
+   */
+  record Options(boolean telegramOnly, String botUsername, String loginMode, boolean emergencyLogin, String loginBotUsername, boolean inAppGate) {}
 
   @GetMapping("/api/auth/options")
   Options options() {
     boolean em = emergency.available();
     return new Options(props.phase1TelegramOnly(), botUsername.isEmpty() ? null : botUsername, login.linkMode() ? "link" : "login-url", em,
-        em ? emergency.botUsername() : null);
+        em ? emergency.botUsername() : null, props.tgInappGate());
   }
 
   record EmergencyResult(String withdrawAt) {}
@@ -87,12 +94,14 @@ class TelegramLoginController {
     req.getParameterMap().forEach((k, v) -> {
       if (v != null && v.length > 0) params.put(k, v[0]);
     });
+    String prior = SessionFilter.token(req, props.cookieName());
     TelegramWebLogin.Result r = login.loginUrl(params, req.getRemoteAddr(), req.getHeader(HttpHeaders.USER_AGENT));
     ResponseEntity.BodyBuilder b = ResponseEntity.status(HttpStatus.FOUND)
         .header(HttpHeaders.CACHE_CONTROL, "no-store")
         .header("Referrer-Policy", "no-referrer");
     if (r.outcome() == TelegramWebLogin.Outcome.OK) {
       b.header(HttpHeaders.SET_COOKIE, AuthController.sessionCookie(props, r.token(), props.botSessionTtl()));
+      device(r, req, prior).ifPresent(c -> b.header(HttpHeaders.SET_COOKIE, c));
       b.header(HttpHeaders.LOCATION, r.next());
     } else {
       b.header(HttpHeaders.LOCATION, hint(r.outcome()));
@@ -107,8 +116,9 @@ class TelegramLoginController {
   @PostMapping("/api/tg/link")
   ResponseEntity<LinkResult> link(@RequestBody(required = false) LinkRequest body, HttpServletRequest req) {
     TelegramWebLogin.Result r;
+    String prior = SessionFilter.token(req, props.cookieName());
     try {
-      r = login.link(body == null ? null : body.token(), req.getRemoteAddr(), req.getHeader(HttpHeaders.USER_AGENT), SessionFilter.token(req, props.cookieName()));
+      r = login.link(body == null ? null : body.token(), req.getRemoteAddr(), req.getHeader(HttpHeaders.USER_AGENT), prior);
     } catch (org.springframework.dao.PessimisticLockingFailureException e) {
       log.warn("一次性链接换会话撞上锁，按过期回答：{}", e.getClass().getSimpleName()); // 只记异常类型，不记令牌
       // #51 审查：同组令牌同时用撞上锁（死锁、等锁超时）——按"链接过期"回答，不回 500（整组已经或马上作废，客户回机器人拿新的）
@@ -117,10 +127,23 @@ class TelegramLoginController {
     if (r.outcome() != TelegramWebLogin.Outcome.OK) {
       throw new BizException("TG_LOGIN_" + r.outcome().name(), "从机器人进入没有成功：" + r.outcome().name().toLowerCase(Locale.ROOT));
     }
-    return ResponseEntity.ok()
+    ResponseEntity.BodyBuilder ok = ResponseEntity.ok()
         .header(HttpHeaders.CACHE_CONTROL, "no-store")
-        .header(HttpHeaders.SET_COOKIE, AuthController.sessionCookie(props, r.token(), props.botSessionTtl()))
-        .body(new LinkResult(r.next()));
+        .header(HttpHeaders.SET_COOKIE, AuthController.sessionCookie(props, r.token(), props.botSessionTtl()));
+    device(r, req, prior).ifPresent(c -> ok.header(HttpHeaders.SET_COOKIE, c));
+    return ok.body(new LinkResult(r.next()));
+  }
+
+  /** 12/01 新设备提醒（加固 A）：记下设备、新设备提醒一次，返回要写的设备 Cookie。出错不影响登录（只记日志） */
+  private java.util.Optional<String> device(TelegramWebLogin.Result r, HttpServletRequest req, String prior) {
+    try {
+      KnownDevices.Seen s = devices.sessionCreated(r.userId(), !r.reused(), SessionFilter.token(req, KnownDevices.COOKIE), prior, req.getRemoteAddr(),
+          req.getHeader(HttpHeaders.USER_AGENT));
+      return java.util.Optional.of(devices.cookie(s.cookie()));
+    } catch (RuntimeException e) {
+      log.warn("新设备提醒出错（不影响登录）：{}", e.getClass().getSimpleName());
+      return java.util.Optional.empty();
+    }
   }
 
   /** 提示页地址：/tg?r=原因（客户端 web/client/src/pages/tg/TgHint.tsx 按原因显示文案） */

@@ -58,7 +58,7 @@ public class UpdateHandler {
   /** 退路模式（FX_TG_LOGIN_MODE=link）：打开网页的回调按钮 open:路径，点了现发一条 60 秒一次性链接 */
   static final String CB_OPEN = "open:";
   /** 第 4 批 4c：机器人里自己冻结提现（来源 BOT_SELF），先确认 */
-  static final String CB_FREEZE = "wdfreeze";
+  static final String CB_FREEZE = app.trading.notification.api.TelegramSender.ACTION_FREEZE;
   static final String CB_FREEZE_YES = "wdfreeze:yes";
   static final String SOURCE_BOT_SELF = "BOT_SELF";
   static final String TEXT_FREEZE_ASK = "冻结提现：冻结后不能提现、加白名单、改提现密码，交易照常。怀疑账号被盗时用。\n"
@@ -516,7 +516,8 @@ public class UpdateHandler {
   private void sendMenu(long chat, TgAccount a, boolean fresh, Page target) {
     InlineKeyboardMarkup kb = menuKeyboard(a.userId(), fresh, target);
     // 11/30 Amos 生产反馈：不再解释 60 秒、只能用一次、7 天这些（客户用不上），按钮本身说明了去哪
-    send(chat, menuText(a), kb);
+    // 12/01 加固 D：主菜单一律不能转发、不能保存（按钮里带 60 秒令牌，转发出去别人先点就进了这个客户的网页）
+    send(chat, menuText(a), kb, true);
   }
 
   /** 没有指定目标页时第一个按钮上的字 */
@@ -606,7 +607,24 @@ public class UpdateHandler {
   // ---------- 发送 ----------
 
   private void send(long chat, String text, InlineKeyboardMarkup kb) {
-    outbox.offer(chat, Priority.HIGH, SendMessage.builder().chatId(chat).text(text).replyMarkup(kb).build(), null);
+    send(chat, text, kb, carriesWebLink(kb));
+  }
+
+  /**
+   * 12/01 加固 D：带网页链接（网址按钮、login_url 按钮）的消息加 protect_content（Bot API sendMessage 的参数："Protects the contents of the
+   * sent message from forwarding and saving"，https://core.telegram.org/bots/api#sendmessage）。editMessageText / editMessageReplyMarkup 没有这个参数，
+   * 是否受保护跟着原消息走——所以以后要改成带链接的消息，发的时候就要加（现在的编辑都不加链接）
+   */
+  private void send(long chat, String text, InlineKeyboardMarkup kb, boolean protect) {
+    SendMessage.SendMessageBuilder<?, ?> m = SendMessage.builder().chatId(chat).text(text).replyMarkup(kb);
+    if (protect) m.protectContent(true);
+    outbox.offer(chat, Priority.HIGH, m.build(), null);
+  }
+
+  /** 键盘里有网址按钮或 login_url 按钮 */
+  static boolean carriesWebLink(InlineKeyboardMarkup kb) {
+    if (kb == null || kb.getKeyboard() == null) return false;
+    return kb.getKeyboard().stream().flatMap(java.util.Collection::stream).anyMatch(b -> b.getUrl() != null || b.getLoginUrl() != null);
   }
 
   private void edit(long chat, Integer messageId, String text, InlineKeyboardMarkup kb) {

@@ -172,6 +172,18 @@ interface AuthMapper {
 
   String sessionRevokeReason(@Param("tokenHash") String tokenHash);
 
+  /** 12/01 新设备提醒：这个会话令牌（不管有效没有）是哪个客户的；没有为 null */
+  Long sessionUserId(@Param("tokenHash") String tokenHash);
+
+  /** 这个客户一共建过几个会话（含过期、作废的） */
+  int countUserSessions(@Param("userId") long userId);
+
+  /** 见过的设备：更新最后一次见到的时间，影响 1 行 = 见过 */
+  int touchKnownDevice(@Param("userId") long userId, @Param("deviceHash") String deviceHash);
+
+  /** 记下新设备（INSERT IGNORE：同时两个请求只有一个成功） */
+  int insertKnownDevice(@Param("userId") long userId, @Param("deviceHash") String deviceHash, @Param("label") String label);
+
   /** 这个客户还有效的会话（条件和 findActiveSession 一样），新的在前 */
   java.util.List<Rows.ActiveSession> activeSessions(@Param("userId") long userId, @Param("limit") int limit);
 

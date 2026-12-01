@@ -1,5 +1,6 @@
 /**
- * 方案 B 门禁（11/28 Amos）：客户端网页只在 Telegram 内置浏览器里能用。用正式的 App（全部路由和守卫）测：
+ * 方案 B 门禁（11/28 Amos）：客户端网页只在 Telegram 内置浏览器里能用。12/01 起门禁是单独的开关 inAppGate（默认关），
+ * 这里的用例除"门禁开关关着"那一组外都把它打开。用正式的 App（全部路由和守卫）测：
  * 每个 Telegram 标记单独放行、没有标记只显示引导页、开关关着 / 应急开关开着不拦、门禁外的页面任何浏览器都能打开、
  * /tg-link 没有标记时不去换会话（不消耗令牌）、计数请求只带平台大类。
  */
@@ -10,13 +11,13 @@ import App from '../../App';
 import { guideHitRequest } from '../../api/tgGate';
 import { isTelegramInApp, NEUTRAL_UA, platformFamily } from '../../lib/telegramInApp';
 
-const options = vi.hoisted(() => ({ telegramOnly: true, emergencyLogin: false }));
+const options = vi.hoisted(() => ({ telegramOnly: true, emergencyLogin: false, inAppGate: true }));
 const tgLink = vi.hoisted(() => vi.fn());
 const reportGuideShown = vi.hoisted(() => vi.fn());
 vi.mock('../../api/auth', async (orig) => ({
   ...(await orig<typeof import('../../api/auth')>()),
   getAuthOptions: () =>
-    Promise.resolve({ telegramOnly: options.telegramOnly, botUsername: 'TradingAssistTestBot', loginMode: 'link', emergencyLogin: options.emergencyLogin, loginBotUsername: options.emergencyLogin ? 'TradingLoginTestBot' : null }),
+    Promise.resolve({ telegramOnly: options.telegramOnly, botUsername: 'TradingAssistTestBot', loginMode: 'link', emergencyLogin: options.emergencyLogin, loginBotUsername: options.emergencyLogin ? 'TradingLoginTestBot' : null, inAppGate: options.inAppGate }),
   restoreSession: () => Promise.resolve(null),
   tgLink: (...a: unknown[]) => tgLink(...a),
 }));
@@ -41,6 +42,7 @@ function open(path: string) {
 beforeEach(() => {
   options.telegramOnly = true;
   options.emergencyLogin = false;
+  options.inAppGate = true;
   localStorage.removeItem('fx.session');
   tgLink.mockReset();
   reportGuideShown.mockReset();
@@ -155,6 +157,37 @@ describe('方案 B 门禁', () => {
     expect(screen.queryByTestId('tg-guide-steps')).toBeNull();
     // #55 审查：电脑上保留二维码，手机扫码在 Telegram 里打开机器人
     expect(await screen.findByTestId('tg-guide-qr')).toBeInTheDocument();
+  });
+});
+
+describe('12/01 Amos 选 A：门禁开关关着（默认），只用 Telegram 身份照旧', () => {
+  beforeEach(() => {
+    options.inAppGate = false;
+  });
+
+  it('不在 Telegram 内置浏览器里（Safari、Chrome、华为浏览器）：不显示引导页；没有会话时登录页仍是"请在 Telegram 打开"提示页，没有邮箱登录', async () => {
+    setUa('Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1');
+    open('/login');
+    expect(await screen.findByTestId('tg-open')).toBeInTheDocument();
+    expect(screen.queryByTestId('tg-guide')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^登录$/ })).toBeNull();
+    expect(reportGuideShown).not.toHaveBeenCalled();
+  });
+
+  it('/tg-link 没有 Telegram 标记也照常换会话（外部浏览器里点机器人按钮能进）', async () => {
+    setUa('Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Mobile Safari/537.36');
+    tgLink.mockResolvedValue({ next: '/positions' });
+    open('/tg-link?p=positions#t=' + 'c'.repeat(43));
+    await waitFor(() => expect(tgLink).toHaveBeenCalledWith('c'.repeat(43)));
+    expect(screen.queryByTestId('tg-guide')).toBeNull();
+    await waitFor(() => expect(window.location.hash).toBe(''));
+  });
+
+  it('后端没有 inAppGate 字段（旧版本后端）：按关处理', async () => {
+    options.inAppGate = undefined as unknown as boolean;
+    open('/markets');
+    await waitFor(() => expect(screen.queryByTestId('tg-guide')).toBeNull());
+    expect(reportGuideShown).not.toHaveBeenCalled();
   });
 });
 
