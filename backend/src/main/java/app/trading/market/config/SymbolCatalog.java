@@ -33,6 +33,8 @@ public class SymbolCatalog {
   private volatile Map<String, List<int[]>[]> sessions = Map.of();
   private volatile Set<String> holidays = Set.of();
   private volatile Map<String, java.time.ZoneId> zones = Map.of();
+  /** 12/01：品种单独设置的默认下单方式（LOTS / AMOUNT） */
+  private volatile Map<String, String> orderModes = Map.of();
 
   SymbolCatalog(SymbolMapper mapper, Clock clock) {
     this.mapper = mapper;
@@ -92,6 +94,9 @@ public class SymbolCatalog {
     for (HolidayRow r : mapper.holidays(LocalDate.now(clock).minusDays(1))) h.add(r.symbol() + "|" + r.tradeDate());
     Map<String, java.time.ZoneId> z = new HashMap<>();
     for (SymbolMapper.ZoneRow r : mapper.sessionZones()) z.put(r.code(), parseZone(r.code(), r.sessionTz()));
+    Map<String, String> om = new HashMap<>();
+    for (SymbolMapper.OrderModeRow r : mapper.orderModes()) om.put(r.code(), r.defaultOrderMode());
+    orderModes = om;
     symbols = s;
     sessions = sess;
     holidays = h;
@@ -101,6 +106,11 @@ public class SymbolCatalog {
 
   public List<SymbolSpec> all() {
     return List.copyOf(symbols.values());
+  }
+
+  /** 12/01：这个品种单独设置的默认下单方式；没设置为空（跟全局） */
+  public Optional<String> orderModeOverride(String code) {
+    return Optional.ofNullable(orderModes.get(code));
   }
 
   public Optional<SymbolSpec> get(String code) {

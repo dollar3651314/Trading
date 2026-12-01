@@ -171,7 +171,7 @@ class OrderFlowTest extends TradingTestSupport {
     assertThatThrownBy(() -> orders.place(uid, new PlaceOrder("NOPE", "stop", "x", "-1", 0, null, "abc", null, "")))
         .isInstanceOfSatisfying(ValidationException.class, e -> assertThat(e.fields()).extracting(ValidationException.Field::field)
             .contains("symbol", "type", "side", "lots", "leverage", "takeProfit", "clientOrderId"));
-    assertThatThrownBy(() -> orders.place(uid, new PlaceOrder("XAUUSD", "market", "buy", "0.123", 100, null, null, null, "c1")))
+    assertThatThrownBy(() -> orders.place(uid, new PlaceOrder("XAUUSD", "market", "buy", "0.1234", 100, null, null, null, "c1")))
         .isInstanceOfSatisfying(ValidationException.class, e -> assertThat(e.fields()).containsExactly(new ValidationException.Field("lots", "lotsStep")));
     assertThatThrownBy(() -> orders.place(uid, new PlaceOrder("XAUUSD", "market", "buy", "0.10", 100, null, "4100.00", "4130.00", "c2")))
         .isInstanceOfSatisfying(ValidationException.class, e -> assertThat(e.fields())

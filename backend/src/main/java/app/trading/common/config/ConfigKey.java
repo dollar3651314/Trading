@@ -44,6 +44,11 @@ public enum ConfigKey {
   /** 追保线（保证金水平 %，100 即 100%）：在交易参数页改（权限 params:edit），不在系统配置页 */
   TRADING_MARGIN_CALL_LEVEL("trading.marginCallLevel", Unit.PERCENT, "trading", BigDecimal.ONE, false),
   /**
+   * 12/01 按金额下单：客户端默认的下单方式 LOTS（按手数）/ AMOUNT（按金额），全局；品种可以单独设置（market_symbol.default_order_mode）。
+   * 迁移 V53 初始 LOTS；在交易参数页改，不在系统配置页
+   */
+  TRADING_DEFAULT_ORDER_MODE("trading.defaultOrderMode", Unit.TEXT, "trading", null, false),
+  /**
    * 提现自动审批（v2，内部文档 第 7 节）：总开关（<b>默认 false</b>，迁移 V26）、13 条规则的开关和 10 个数值、配置版本号（R13 的两个键在迁移 V27）。
    * 在"出金审核 → 自动审批规则"页一次保存（权限 withdrawal:auto_rule_edit，高危），不在系统配置页；取值范围和 R1 ≤ R2 ≤ R3 的校验在 wallet.api.AutoApprove
    */

@@ -18,9 +18,9 @@ public interface TradingAdminApi {
    * 一个持仓；currentPrice、pnl、marginLevel 没有报价时为空。marginLevel = (保证金 + 浮动盈亏) ÷ 保证金，小数。
    * no 是对外编号（雪花 ID，旧数据等于 id）：后台显示、搜索、接口路径都用它。
    */
-  record Position(long id, long no, long userId, String symbol, String side, BigDecimal lots, BigDecimal openPrice, BigDecimal currentPrice, int leverage,
+  record Position(long id, long no, long userId, String symbol, String side, BigDecimal lots, BigDecimal openPrice, BigDecimal currentPrice, BigDecimal leverage,
       BigDecimal margin, BigDecimal pnl, BigDecimal marginLevel, BigDecimal liquidationPrice, BigDecimal stopLoss, BigDecimal takeProfit,
-      LocalDateTime openedAt) {}
+      LocalDateTime openedAt, String orderMode) {}
 
   /** 余额的一条流水 */
   record LedgerLine(long id, LedgerEntryType type, BigDecimal amount, BigDecimal balanceAfter, String bizType, String bizId, LocalDateTime time) {}
@@ -43,11 +43,11 @@ public interface TradingAdminApi {
   record Page<T>(List<T> items, long total) {}
 
   /** 一笔订单；price 是成交价（成交了）或限价；fee 只有成交了才有。status：PENDING / FILLED / CANCELLED。no 是对外编号 */
-  record Order(long id, long no, long userId, String symbol, String side, String type, BigDecimal lots, BigDecimal price, int leverage, BigDecimal fee,
-      String status, LocalDateTime createdAt) {}
+  record Order(long id, long no, long userId, String symbol, String side, String type, BigDecimal lots, BigDecimal price, BigDecimal leverage, BigDecimal fee,
+      String status, LocalDateTime createdAt, String orderMode) {}
 
   /** 一笔挂单；currentPrice 是成交方向的当前价（买看 ask、卖看 bid），没有报价时为空。no 是对外编号 */
-  record Pending(long id, long no, long userId, String symbol, String side, BigDecimal lots, BigDecimal limitPrice, BigDecimal currentPrice, int leverage,
+  record Pending(long id, long no, long userId, String symbol, String side, BigDecimal lots, BigDecimal limitPrice, BigDecimal currentPrice, BigDecimal leverage,
       BigDecimal frozen, BigDecimal stopLoss, BigDecimal takeProfit, LocalDateTime createdAt) {}
 
   /**
@@ -55,7 +55,8 @@ public interface TradingAdminApi {
    * parentNo：部分平仓拆出来的记录指向原持仓的对外编号（不为空 = 部分平仓），整笔平仓为空。
    */
   record ClosedPosition(long id, long no, Long parentNo, long userId, String symbol, String side, BigDecimal lots, BigDecimal openPrice, BigDecimal closePrice,
-      int leverage, BigDecimal margin, BigDecimal fee, BigDecimal swap, BigDecimal pnl, String reason, LocalDateTime openedAt, LocalDateTime closedAt) {}
+      BigDecimal leverage, BigDecimal margin, BigDecimal fee, BigDecimal swap, BigDecimal pnl, String reason, LocalDateTime openedAt, LocalDateTime closedAt,
+      String orderMode) {}
 
   /** 后台强平的结果 */
   record Liquidated(long positionId, long userId, String symbol, BigDecimal price, BigDecimal pnl) {}

@@ -3,10 +3,10 @@
 <!-- 订单和持仓。只有 trading 模块使用。 -->
 <mapper namespace="app.trading.trading.order.OrderMapper">
 
-  <sql id="orderCols">id, public_no, user_id, client_order_id, symbol, order_type, side, lots, leverage, limit_price, take_profit, stop_loss,
+  <sql id="orderCols">id, public_no, user_id, client_order_id, symbol, order_type, order_mode, side, lots, leverage, margin_amount, limit_price, take_profit, stop_loss,
     frozen_amount, notional_usd, status, fill_price, position_id, revision, created_at</sql>
 
-  <sql id="positionCols">id, public_no, user_id, order_id, parent_id, symbol, side, lots, leverage, open_price, contract_size, quote_ccy, open_usd_rate, notional_usd,
+  <sql id="positionCols">id, public_no, user_id, order_id, parent_id, symbol, side, order_mode, lots, leverage, open_price, contract_size, quote_ccy, open_usd_rate, notional_usd,
     margin, fee, swap_total, split_swap_seq, maintenance_margin_rate, liquidation_price, take_profit, stop_loss, status, opened_at, closed_at,
     close_price, realized_pnl, close_reason</sql>
 
@@ -27,10 +27,10 @@
   </select>
 
   <insert id="insertOrder" useGeneratedKeys="true" keyProperty="id">
-    INSERT INTO trading_order (public_no, user_id, client_order_id, symbol, order_type, side, lots, leverage, limit_price, take_profit, stop_loss,
-      frozen_amount, notional_usd, status)
-    VALUES (#{publicNo}, #{userId}, #{clientOrderId}, #{symbol}, #{orderType}, #{side}, #{lots}, #{leverage}, #{limitPrice}, #{takeProfit}, #{stopLoss},
-      #{frozenAmount}, #{notionalUsd}, #{status})
+    INSERT INTO trading_order (public_no, user_id, client_order_id, symbol, order_type, order_mode, side, lots, leverage, margin_amount, limit_price, take_profit,
+      stop_loss, frozen_amount, notional_usd, status)
+    VALUES (#{publicNo}, #{userId}, #{clientOrderId}, #{symbol}, #{orderType}, #{orderMode}, #{side}, #{lots}, #{leverage}, #{marginAmount}, #{limitPrice},
+      #{takeProfit}, #{stopLoss}, #{frozenAmount}, #{notionalUsd}, #{status})
   </insert>
 
   <update id="markFilled">
@@ -42,9 +42,9 @@
   </update>
 
   <insert id="insertPosition" useGeneratedKeys="true" keyProperty="id">
-    INSERT INTO trading_position (public_no, user_id, order_id, symbol, side, lots, leverage, open_price, contract_size, quote_ccy, open_usd_rate, notional_usd,
-      margin, fee, maintenance_margin_rate, liquidation_price, take_profit, stop_loss, status, opened_at)
-    VALUES (#{publicNo}, #{userId}, #{orderId}, #{symbol}, #{side}, #{lots}, #{leverage}, #{openPrice}, #{contractSize}, #{quoteCcy}, #{openUsdRate}, #{notionalUsd},
+    INSERT INTO trading_position (public_no, user_id, order_id, symbol, side, order_mode, lots, leverage, open_price, contract_size, quote_ccy, open_usd_rate,
+      notional_usd, margin, fee, maintenance_margin_rate, liquidation_price, take_profit, stop_loss, status, opened_at)
+    VALUES (#{publicNo}, #{userId}, #{orderId}, #{symbol}, #{side}, #{orderMode}, #{lots}, #{leverage}, #{openPrice}, #{contractSize}, #{quoteCcy}, #{openUsdRate}, #{notionalUsd},
       #{margin}, #{fee}, #{maintenanceMarginRate}, #{liquidationPrice}, #{takeProfit}, #{stopLoss}, 'OPEN', UTC_TIMESTAMP(3))
   </insert>
 
@@ -65,9 +65,9 @@
 
   <!-- 部分平仓（V32）：拆出来的那一行。开仓时间、订单号、开仓参数和原持仓相同；先插成 OPEN，同一事务里马上由 closePosition 平掉（提交前别的事务看不到） -->
   <insert id="insertSplit" useGeneratedKeys="true" keyProperty="id">
-    INSERT INTO trading_position (public_no, user_id, order_id, parent_id, symbol, side, lots, leverage, open_price, contract_size, quote_ccy, open_usd_rate,
-      notional_usd, margin, fee, swap_total, split_swap_seq, maintenance_margin_rate, liquidation_price, take_profit, stop_loss, status, opened_at)
-    VALUES (#{publicNo}, #{userId}, #{orderId}, #{parentId}, #{symbol}, #{side}, #{lots}, #{leverage}, #{openPrice}, #{contractSize}, #{quoteCcy}, #{openUsdRate},
+    INSERT INTO trading_position (public_no, user_id, order_id, parent_id, symbol, side, order_mode, lots, leverage, open_price, contract_size, quote_ccy,
+      open_usd_rate, notional_usd, margin, fee, swap_total, split_swap_seq, maintenance_margin_rate, liquidation_price, take_profit, stop_loss, status, opened_at)
+    VALUES (#{publicNo}, #{userId}, #{orderId}, #{parentId}, #{symbol}, #{side}, #{orderMode}, #{lots}, #{leverage}, #{openPrice}, #{contractSize}, #{quoteCcy}, #{openUsdRate},
       #{notionalUsd}, #{margin}, #{fee}, #{swapTotal}, #{splitSwapSeq}, #{maintenanceMarginRate}, #{liquidationPrice}, #{takeProfit}, #{stopLoss}, 'OPEN', #{openedAt})
   </insert>
 
@@ -92,7 +92,7 @@
   </update>
 
   <update id="updateMargin">
-    UPDATE trading_position SET margin = #{margin}, liquidation_price = #{liquidationPrice} WHERE id = #{id} AND status = 'OPEN'
+    UPDATE trading_position SET margin = #{margin}, liquidation_price = #{liquidationPrice}, leverage = #{leverage} WHERE id = #{id} AND status = 'OPEN'
   </update>
 
   <sql id="historyUnion">
@@ -221,7 +221,7 @@
   </sql>
 
   <select id="adminOrders" resultType="app.trading.trading.order.OrderMapper$AdminOrderRow">
-    SELECT o.id, o.public_no, o.user_id, o.symbol, o.order_type, o.side, o.lots, o.leverage, o.limit_price, o.fill_price, o.take_profit, o.stop_loss, o.frozen_amount,
+    SELECT o.id, o.public_no, o.user_id, o.symbol, o.order_type, o.order_mode, o.side, o.lots, o.leverage, o.limit_price, o.fill_price, o.take_profit, o.stop_loss, o.frozen_amount,
       <!-- 手续费按订单合计：部分平仓（V32）把手续费按手数拆到了原持仓和拆出来的行上，一张订单可能对应多行持仓 -->
       (SELECT SUM(p.fee) FROM trading_position p WHERE p.order_id = o.id) AS fee, o.status, o.created_at
     FROM trading_order o
@@ -258,7 +258,7 @@
   </sql>
 
   <select id="adminClosedPositions" resultType="app.trading.trading.order.PositionRow">
-    SELECT p.id, p.public_no, p.user_id, p.order_id, p.parent_id, p.symbol, p.side, p.lots, p.leverage, p.open_price, p.contract_size, p.quote_ccy, p.open_usd_rate,
+    SELECT p.id, p.public_no, p.user_id, p.order_id, p.parent_id, p.symbol, p.side, p.order_mode, p.lots, p.leverage, p.open_price, p.contract_size, p.quote_ccy, p.open_usd_rate,
       p.notional_usd, p.margin, p.fee, p.swap_total, p.split_swap_seq, p.maintenance_margin_rate, p.liquidation_price, p.take_profit, p.stop_loss, p.status,
       p.opened_at, p.closed_at, p.close_price, p.realized_pnl, p.close_reason, pp.public_no AS parent_no
     FROM trading_position p LEFT JOIN trading_position pp ON pp.id = p.parent_id

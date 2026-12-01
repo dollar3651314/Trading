@@ -50,7 +50,9 @@ interface OrderMapper {
 
   int updateTpSl(@Param("id") long id, @Param("takeProfit") java.math.BigDecimal takeProfit, @Param("stopLoss") java.math.BigDecimal stopLoss);
 
-  int updateMargin(@Param("id") long id, @Param("margin") java.math.BigDecimal margin, @Param("liquidationPrice") java.math.BigDecimal liquidationPrice);
+  /** 追加保证金；leverage：按金额的倍数跟着重算，按手数传原值 */
+  int updateMargin(@Param("id") long id, @Param("margin") java.math.BigDecimal margin, @Param("liquidationPrice") java.math.BigDecimal liquidationPrice,
+      @Param("leverage") java.math.BigDecimal leverage);
 
   /** 已平仓的持仓和已撤销的挂单，按时间倒序 */
   List<HistoryRow> history(@Param("userId") long userId, @Param("offset") int offset, @Param("limit") int limit);
@@ -126,7 +128,8 @@ interface OrderMapper {
     String orderType;
     String side;
     java.math.BigDecimal lots;
-    int leverage;
+    java.math.BigDecimal leverage;
+    String orderMode;
     java.math.BigDecimal limitPrice;
     java.math.BigDecimal fillPrice;
     java.math.BigDecimal takeProfit;
