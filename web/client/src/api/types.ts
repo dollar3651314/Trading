@@ -17,6 +17,8 @@ export interface AuthOptions {
   emergencyLogin?: boolean;
   /** 只管登录的机器人用户名（应急开关开着时才有） */
   loginBotUsername?: string | null;
+  /** 网页门禁开关（12/01 从 telegramOnly 拆出来，默认关；FX_TG_INAPP_GATE）。没有这个字段按关处理 */
+  inAppGate?: boolean;
 }
 
 /** Telegram 登录小部件给的身份（原样交给后端验签，字段不能增减） */

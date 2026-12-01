@@ -163,6 +163,8 @@ class TelegramBotLinkModeTest {
     FakeTelegram.Call m = sent(id, 1).getFirst();
     List<String> menu = layout(m.body());
     assertFreshMenu(menu, UpdateHandler.TEXT_ENTER);
+    // 12/01 加固 D：主菜单带 60 秒令牌，不能转发、不能保存（Bot API sendMessage 的 protect_content）
+    assertThat(m.body().path("protect_content").asBoolean(false)).as("主菜单 protect_content").isTrue();
     // 11/30 Amos 生产反馈：不再解释 60 秒、只能用一次、7 天；客户号是对外的 8 位客户号（C128）
     assertThat(m.body().path("text").asString("")).isEqualTo("客户号 " + account.customerCode(a.userId()) + "。").doesNotContain("60 秒").doesNotContain("7 天").doesNotContain("#" + a.userId());
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_tg_link_token WHERE user_id = ?", Integer.class, a.userId())).as("一页一个令牌").isEqualTo(5);
@@ -170,7 +172,11 @@ class TelegramBotLinkModeTest {
         .as("同一组").isEqualTo(1);
 
     sender.send(a.userId(), "成交提醒：EURUSD 买入 0.1 手", app.trading.notification.api.TelegramSender.Priority.NORMAL, "/positions?pid=9", null);
-    assertThat(layout(sent(id, 2).get(1).body())).containsExactly("查看|url=https://trade.example.test/positions?pid=9&from=tg");
+    FakeTelegram.Call notice = sent(id, 2).get(1);
+    assertThat(layout(notice.body())).containsExactly("查看|url=https://trade.example.test/positions?pid=9&from=tg");
+    assertThat(notice.body().path("protect_content").asBoolean(false)).as("带网页链接的提醒也 protect_content").isTrue();
+    sender.send(a.userId(), "资金到账", app.trading.notification.api.TelegramSender.Priority.NORMAL, null, null);
+    assertThat(sent(id, 3).get(2).body().has("protect_content")).as("不带链接的消息不加（客户可以转发给客服）").isFalse();
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_tg_link_token WHERE user_id = ?", Integer.class, a.userId())).as("提醒不做令牌").isEqualTo(5);
   }
 
@@ -383,5 +389,80 @@ class TelegramBotLinkModeTest {
     assertThat(sent(id, 2).get(1).body().path("text").asString("")).startsWith("已退出所有网页会话");
     assertThat(mvc.perform(get("/api/me/session").cookie(r.getCookie("fx_session"))).andReturn().getResponse().getStatus()).isEqualTo(401);
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_session WHERE user_id = ? AND revoked_at IS NULL", Integer.class, a.userId())).isZero();
+  }
+
+  MockHttpServletResponse redeemWith(String token, String ua, jakarta.servlet.http.Cookie... cookies) throws Exception {
+    var b = post("/api/tg/link").contentType(MediaType.APPLICATION_JSON).content("{\"token\":\"" + token + "\"}").header("User-Agent", ua)
+        .with(r -> {
+          r.setRemoteAddr("203.0.113.9");
+          return r;
+        });
+    if (cookies.length > 0) b = b.cookie(cookies);
+    return mvc.perform(b).andReturn().getResponse();
+  }
+
+  int newDeviceNotices(long userId) {
+    return jdbc.queryForObject("SELECT COUNT(*) FROM notify_record WHERE user_id = ? AND template_code = 'LOGIN_NEW_DEVICE'", Integer.class, userId);
+  }
+
+  /** 发一套新菜单，取「进入交易 ›」的令牌 */
+  String freshToken(long id, int nth) throws Exception {
+    tg.push(tg.text(id, null, "/start"));
+    List<FakeTelegram.Call> menus = tg.await("sendMessage", c -> c.body().path("chat_id").asString("").equals(String.valueOf(id))
+        && c.body().path("text").asString("").startsWith("客户号"), nth, Duration.ofSeconds(15));
+    return token(layout(menus.get(nth - 1).body()));
+  }
+
+  static final String SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1";
+  static final String CHROME = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1";
+
+  /**
+   * 12/01 加固 A：新设备第一次打开网页时机器人提醒一次；同一台设备（设备 Cookie）不再提醒；开户后第一次、带着自己以前会话 Cookie 的浏览器不提醒。
+   * 同是 iPhone · Safari 的另一台手机（没有设备 Cookie）照样提醒——这就是不用 User-Agent 分设备的原因
+   */
+  @Test
+  void 新设备提醒_每台设备只提醒一次_第一次进网页和自己用过的浏览器不提醒() throws Exception {
+    long id = newId();
+    TgAccount a = accounts.openAccount(id, null);
+    // ① 开户后第一次进网页：不提醒，发设备 Cookie
+    MockHttpServletResponse first = redeemWith(freshToken(id, 1), SAFARI);
+    assertThat(first.getStatus()).isEqualTo(200);
+    jakarta.servlet.http.Cookie s1 = first.getCookie("fx_session");
+    jakarta.servlet.http.Cookie d1 = first.getCookie("fx_device");
+    assertThat(d1).isNotNull();
+    assertThat(java.util.Arrays.stream(first.getHeaders("Set-Cookie").toArray(String[]::new)).filter(h -> h.startsWith("fx_device=")).findFirst().orElseThrow())
+        .contains("HttpOnly").contains("SameSite=Lax").contains("Path=/api/tg").contains("Max-Age=34560000");
+    assertThat(newDeviceNotices(a.userId())).isZero();
+    // ② 同一台设备、会话已经作废（退出所有网页会话）：带着设备 Cookie，不提醒
+    accounts.logoutAllWeb(a.userId());
+    assertThat(redeemWith(freshToken(id, 2), SAFARI, d1).getStatus()).isEqualTo(200);
+    assertThat(newDeviceNotices(a.userId())).isZero();
+    // ③ 另一台 iPhone · Safari（没有设备 Cookie、没有会话 Cookie）：提醒一次
+    MockHttpServletResponse other = redeemWith(freshToken(id, 3), SAFARI);
+    assertThat(other.getStatus()).isEqualTo(200);
+    assertThat(newDeviceNotices(a.userId())).isEqualTo(1);
+    jakarta.servlet.http.Cookie d2 = other.getCookie("fx_device");
+    assertThat(d2.getValue()).isNotEqualTo(d1.getValue());
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_known_device WHERE user_id = ? AND device_hash = ?", Integer.class, a.userId(), d2.getValue()))
+        .as("库里只存哈希").isZero();
+    // ④ 这台再进：不再提醒
+    accounts.logoutAllWeb(a.userId());
+    assertThat(redeemWith(freshToken(id, 4), SAFARI, d2).getStatus()).isEqualTo(200);
+    assertThat(newDeviceNotices(a.userId())).isEqualTo(1);
+    // ⑤ 清了设备 Cookie、但还带着自己以前的会话 Cookie（已作废）的浏览器：是自己用过的浏览器，不提醒
+    accounts.logoutAllWeb(a.userId());
+    assertThat(redeemWith(freshToken(id, 5), CHROME, s1).getStatus()).isEqualTo(200);
+    assertThat(newDeviceNotices(a.userId())).isEqualTo(1);
+    // 提醒走通知模块（只发 Telegram，高优先级；文案、按钮「不是我，冻结提现」「退出所有网页会话」见 TelegramWorkerTest）。
+    // 标题是新文案，参数里是设备大致信息和打码的 IP，没有内部编号（C162）
+    assertThat(jdbc.queryForObject("SELECT title FROM notify_record WHERE user_id = ? AND template_code = 'LOGIN_NEW_DEVICE'", String.class, a.userId()))
+        .isEqualTo("新设备打开了网页");
+    String payload = jdbc.queryForObject("SELECT CAST(JSON_EXTRACT(payload, '$.params') AS CHAR) FROM common_task WHERE JSON_UNQUOTE(JSON_EXTRACT(payload, '$.template')) = "
+        + "'LOGIN_NEW_DEVICE' AND JSON_EXTRACT(payload, '$.userId') = ? ORDER BY id DESC LIMIT 1", String.class, a.userId());
+    assertThat(payload).contains("iPhone · Safari").contains("203.0.113.*");
+    // 点「不是我，冻结提现」：机器人先让确认（现有的冻结流程）
+    tg.push(tg.callback(id, null, id, "private", "wdfreeze"));
+    assertThat(tg.await("sendMessage", c -> c.body().path("chat_id").asString("").equals(String.valueOf(id))
+        && c.body().path("text").asString("").startsWith("冻结提现："), 1, Duration.ofSeconds(15))).isNotEmpty();
   }
 }

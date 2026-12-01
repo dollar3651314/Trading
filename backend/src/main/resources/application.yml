@@ -43,9 +43,11 @@ trading:
     code-ip-hourly-limit: 30
     cookie-name: fx_session
     cookie-secure: ${FX_COOKIE_SECURE:true}
-    # 第一阶段只走 Telegram（TB-33，TG 机器人第 2 批）：true = 关闭注册、邮箱登录、忘记密码（含发验证码），网页没有会话时显示"请在 Telegram 打开"提示页。
-    # 默认关（第 2 批审查 🟡1）：Amos 统一验收时用 sudo trading set FX_PHASE1_TELEGRAM_ONLY true 打开
+    # 只用 Telegram 身份注册登录（TB-33，TG 机器人第 2 批）：true = 关闭注册、邮箱登录、忘记密码（含发验证码），网页没有会话时显示"请在 Telegram 打开"提示页。
+    # 代码默认关（后端测试、本地开发用邮箱）；测试、生产的部署（deploy/kit/docker-compose.yml）默认开（12/01）
     phase1-telegram-only: ${FX_PHASE1_TELEGRAM_ONLY:false}
+    # 网页门禁（12/01 从上面拆出来，Amos 选 A 后默认关）：true 并且上面也开着、应急开关关着时，不在 Telegram 内置浏览器里只显示引导页
+    tg-inapp-gate: ${FX_TG_INAPP_GATE:false}
     # 机器人会话（从机器人进网页）：7 天滑动有效期（Amos 11/28：「登录有效期设置为7天，如果7天内打开过网页，就从打开的时间开始算再延长七天」）。
     # 每次用网页都续到"现在 + 7 天"，会话 Cookie 跟着续（Max-Age 同样 7 天）；安全事件、冻结、「退出所有网页会话」、换绑照样马上作废。
     # 网页登录（WEB）、应急登录（EMERGENCY）的会话不受影响（session-ttl-hours）

@@ -47,7 +47,12 @@ public class TelegramSenderImpl implements TelegramSender {
     for (Action a : actions == null ? List.<Action>of() : actions) {
       rows.add(new InlineKeyboardRow(InlineKeyboardButton.builder().text(a.text()).callbackData(a.data()).build()));
     }
-    if (!rows.isEmpty()) m.replyMarkup(InlineKeyboardMarkup.builder().keyboard(rows).build());
+    if (!rows.isEmpty()) {
+      InlineKeyboardMarkup kb = InlineKeyboardMarkup.builder().keyboard(rows).build();
+      m.replyMarkup(kb);
+      // 12/01 加固 D：带网页链接（「查看」）的提醒不能转发、不能保存（见 UpdateHandler.send）
+      if (UpdateHandler.carriesWebLink(kb)) m.protectContent(true);
+    }
     outbox.offer(chat, priority, m.build(), done);
     return Result.QUEUED;
   }

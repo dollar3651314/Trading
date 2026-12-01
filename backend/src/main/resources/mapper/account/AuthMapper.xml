@@ -233,6 +233,24 @@
     SELECT revoke_reason FROM account_session WHERE token_hash = #{tokenHash} AND revoked_at IS NOT NULL
   </select>
 
+  <!-- 12/01 新设备提醒 -->
+  <select id="sessionUserId" resultType="long">
+    SELECT user_id FROM account_session WHERE token_hash = #{tokenHash}
+  </select>
+
+  <select id="countUserSessions" resultType="int">
+    SELECT COUNT(*) FROM account_session WHERE user_id = #{userId}
+  </select>
+
+  <update id="touchKnownDevice">
+    UPDATE account_known_device SET last_seen_at = UTC_TIMESTAMP(3) WHERE user_id = #{userId} AND device_hash = #{deviceHash}
+  </update>
+
+  <insert id="insertKnownDevice">
+    INSERT IGNORE INTO account_known_device (user_id, device_hash, label, first_seen_at, last_seen_at)
+    VALUES (#{userId}, #{deviceHash}, #{label}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+  </insert>
+
   <update id="revokeUserSessions">
     UPDATE account_session SET revoked_at = UTC_TIMESTAMP(3)
     WHERE user_id = #{userId} AND revoked_at IS NULL
