@@ -1,5 +1,5 @@
 /// <reference types="vitest/config" />
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
@@ -17,8 +17,19 @@ const mockFree = (mode: string) => {
   return { moduleSideEffects: (id: string) => isMock || !MOCKS_DIR.test(id) };
 };
 
+// 12/01 旧版网页保护（src/lib/staleClient.ts）：每次构建一个编号，打包进代码，同时写成 dist/version.json（Nginx 不缓存），网页启动时对照
+const BUILD_ID = process.env.FX_BUILD_ID || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+const versionJson = (): Plugin => ({
+  name: 'tr-version-json',
+  apply: 'build',
+  generateBundle() {
+    this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD_ID }) });
+  },
+});
+
 export default defineConfig(({ mode }) => ({
   base: '/',
+  define: { __BUILD_ID__: JSON.stringify(mode === 'test' ? 'test-build' : BUILD_ID) },
   server: {
     proxy: {
       '/api': { target: process.env.FX_API_PROXY || 'http://localhost:8080', ws: true },
@@ -26,7 +37,10 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     react(),
+    versionJson(),
     VitePWA({
+      // autoUpdate：新 SW skipWaiting + clientsClaim，马上接管；注册在 src/lib/staleClient.ts（用 virtual:pwa-register，
+      // 新 SW 激活后重新加载一次）。用了 virtual 模块以后 injectRegister 'auto' 不再另外注入 registerSW.js
       registerType: 'autoUpdate',
       injectRegister: 'auto',
       includeAssets: ['favicon.svg', 'apple-touch-icon.png'],

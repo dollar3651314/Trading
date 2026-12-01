@@ -4,7 +4,7 @@
  * 机器人按钮 + 二维码；**保留「申请冻结提现」「找回 Telegram 账户」两个入口**（TG 被别人占着时是原主唯一的止损手段）。
  * 第 5 批：应急开关开着时上方多一块「用 Telegram 登录」（{@link EmergencyLogin}）。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
 import { getAuthOptions } from '../../api/auth';
@@ -16,7 +16,7 @@ import { asTgPage, botStartLink } from './tgLib';
 
 const REASONS: TgLoginReason[] = ['refused', 'invalid', 'expired', 'used', 'no_account', 'frozen', 'reauth', 'disabled', 'security', 'continue'];
 
-export default function TgHint({ reason: reasonProp }: { reason?: TgLoginReason | null }) {
+export default function TgHint({ reason: reasonProp, notice }: { reason?: TgLoginReason | null; notice?: ReactNode }) {
   const { t } = useTranslation();
   const [params] = useSearchParams();
   const [options, setOptions] = useState<AuthOptions | null>(null);
@@ -40,6 +40,7 @@ export default function TgHint({ reason: reasonProp }: { reason?: TgLoginReason 
   const cont = reason === 'continue';
   return (
     <AuthLayout title={t(cont ? 'tg.continueTitle' : 'tg.title')} subtitle={cont ? t('tg.continueSubtitle') : bot ? t('tg.subtitle', { bot }) : t('tg.subtitleNoBot')}>
+      {notice}
       <EmergencyLogin />
       {reason && (
         <div className={`notice ${reason === 'refused' || reason === 'continue' ? 'info' : 'error'}`} role="alert" data-testid="tg-reason">

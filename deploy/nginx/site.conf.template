@@ -137,7 +137,8 @@ server {
     expires 30d;
     try_files $uri =404;
   }
-  location ~ ^/(index\.html|sw\.js|push-sw\.js|registerSW\.js|manifest\.webmanifest)$ {
+  # 入口页、Service Worker、版本号（12/01 旧版网页保护，web/client/src/lib/staleClient.ts）一律不缓存（expires -1 = Cache-Control: no-cache）
+  location ~ ^/(index\.html|sw\.js|push-sw\.js|registerSW\.js|manifest\.webmanifest|version\.json)$ {
     expires -1;
   }
   location / {
