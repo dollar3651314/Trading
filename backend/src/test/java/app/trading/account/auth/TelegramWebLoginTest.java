@@ -371,14 +371,15 @@ class TelegramWebLoginTest {
   }
 
   @Test
-  void 第一阶段只走Telegram_注册邮箱登录忘记密码都关闭() throws Exception {
+  void 第一阶段只走Telegram_注册邮箱登录忘记密码都关闭_网页门禁关着也一样() throws Exception {
+    // 12/01 拆开关：门禁（trading.auth.tg-inapp-gate）默认关，只用 Telegram 身份（phase1-telegram-only）开着——4 个邮箱接口照样 403
     for (String path : new String[] {"/api/auth/register", "/api/auth/login", "/api/auth/email-code", "/api/auth/password/reset"}) {
       MockHttpServletResponse r = mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{}")).andReturn().getResponse();
       assertThat(r.getStatus()).as(path).isEqualTo(403);
       assertThat(r.getContentAsString()).as(path).contains("TELEGRAM_ONLY");
     }
     assertThat(mvc.perform(get("/api/auth/options")).andReturn().getResponse().getContentAsString())
-        .isEqualTo("{\"telegramOnly\":true,\"botUsername\":\"TradingAssistTestBot\",\"loginMode\":\"login-url\",\"emergencyLogin\":false,\"loginBotUsername\":null}");
+        .isEqualTo("{\"telegramOnly\":true,\"botUsername\":\"TradingAssistTestBot\",\"loginMode\":\"login-url\",\"emergencyLogin\":false,\"loginBotUsername\":null,\"inAppGate\":false}");
     // 一次性链接只在退路模式开
     assertThat(mvc.perform(post("/api/tg/link").contentType(MediaType.APPLICATION_JSON).content("{\"token\":\"x\"}")).andReturn().getResponse()
         .getContentAsString()).contains("TG_LOGIN_DISABLED");

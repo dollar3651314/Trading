@@ -34,7 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
  *       hash 只能用一次（"已用 hash"表的主键，INSERT 成功才算，原子）；只认 {@code id}；冻结、授权后有安全事件的拒绝。</li>
  *   <li><b>一次性链接（退路，{@code FX_TG_LOGIN_MODE=link}）</b>：机器人现做随机令牌（库里只存哈希），60 秒、只能用一次
  *       （{@code UPDATE … WHERE used_at IS NULL}，影响 1 行才算）。</li>
- *   <li>通过后建<b>机器人会话</b>（闲置 30 分钟、最长 12 小时）。验收反馈 B：不再给机器人发"刚在浏览器里登录"（Amos 嫌每次都发太烦），
+ *   <li>通过后建<b>机器人会话</b>（7 天滑动有效期，{@code FX_BOT_SESSION_DAYS}；12/01 起新设备第一次打开时机器人提醒一次，见 {@link KnownDevices}）。验收反馈 B：不再给机器人发"刚在浏览器里登录"（Amos 嫌每次都发太烦），
  *       「退出所有网页会话」是机器人主菜单里的常驻按钮。</li>
  * </ul>
  * <b>日志里不出现身份参数</b>（id、hash、名字、令牌）：失败只记原因。
@@ -57,7 +57,12 @@ class TelegramWebLogin {
     OK, REFUSED, INVALID, EXPIRED, USED, NO_ACCOUNT, FROZEN, REAUTH, DISABLED
   }
 
-  record Result(Outcome outcome, String token, String next) {
+  /** reused：沿用了浏览器里已有的会话（没有新建）；userId：成功时是哪个客户（新设备提醒用，不出现在响应里） */
+  record Result(Outcome outcome, String token, String next, long userId, boolean reused) {
+    Result(Outcome outcome, String token, String next) {
+      this(outcome, token, next, 0, false);
+    }
+
     static Result fail(Outcome o) {
       return new Result(o, null, null);
     }
@@ -210,7 +215,7 @@ class TelegramWebLogin {
       if (s != null && "BOT".equals(s.kind()) && s.userId() == t.userId()) {
         if (auth.status(t.userId()) == UserStatus.FROZEN) return fail(Outcome.FROZEN);
         if (auth.lastSecurityEventSince(t.userId(), acc.get().authorizedAt()).isPresent()) return fail(Outcome.REAUTH);
-        return new Result(Outcome.OK, existingSession, t.nextPath());
+        return new Result(Outcome.OK, existingSession, t.nextPath(), t.userId(), true);
       }
     }
     return session(acc.get(), t.nextPath(), ip, userAgent);
@@ -225,7 +230,7 @@ class TelegramWebLogin {
     String token = sessions.createBot(a.userId(), ip, userAgent);
     // 验收反馈 B（Amos：「每次使用后都发，太烦，不要发这个」）：从机器人进网页不再发"刚在浏览器里登录"；
     // 「退出所有网页会话」改成机器人主菜单里的常驻按钮。应急开关下的网页登录（安全事件）照旧发 TG_EMERGENCY_LOGIN（EmergencyLogin）
-    return new Result(Outcome.OK, token, next);
+    return new Result(Outcome.OK, token, next, a.userId(), false);
   }
 
   private static Result fail(Outcome o) {

@@ -11,7 +11,8 @@ import App from '../../App';
 
 vi.mock('../../api/auth', async (orig) => ({
   ...(await orig<typeof import('../../api/auth')>()),
-  getAuthOptions: () => Promise.resolve({ telegramOnly: true, botUsername: 'TradingAssistTestBot', loginMode: 'link', emergencyLogin: false, loginBotUsername: null }),
+  // 12/01 起门禁是单独的开关 inAppGate（默认关）；这里的对照用例要门禁开着
+  getAuthOptions: () => Promise.resolve({ telegramOnly: true, botUsername: 'TradingAssistTestBot', loginMode: 'link', emergencyLogin: false, loginBotUsername: null, inAppGate: true }),
   restoreSession: () => Promise.resolve(null),
 }));
 

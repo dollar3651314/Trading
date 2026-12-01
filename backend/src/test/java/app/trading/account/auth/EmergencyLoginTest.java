@@ -43,7 +43,9 @@ import tools.jackson.databind.ObjectMapper;
  */
 @SpringBootTest(properties = {"trading.telegram.token=" + EmergencyLoginTest.TRADE_TOKEN, "trading.telegram.username=TradingAssistTestBot",
     "trading.telegram.api-url=http://127.0.0.1:1", "trading.auth.phase1-telegram-only=true", "trading.telegram.login-bot.token=" + EmergencyLoginTest.LOGIN_TOKEN,
-    "trading.telegram.login-bot.username=@TradingLoginTestBot"})
+    "trading.telegram.login-bot.username=@TradingLoginTestBot",
+    // 12/01：网页门禁单独的开关，这里打开，看 /api/auth/options 带出来（应急开关开着时网页照样不拦，见 web/client gate.test.tsx）
+    "trading.auth.tg-inapp-gate=true"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(FixedClockConfig.class)
@@ -114,7 +116,8 @@ class EmergencyLoginTest {
   void 开关关着_不显示用Telegram登录_接口拒绝() throws Exception {
     long tgId = newTgId();
     oldCustomer(tgId);
-    assertThat(options()).containsEntry("telegramOnly", true).containsEntry("emergencyLogin", false).containsEntry("loginBotUsername", null);
+    assertThat(options()).containsEntry("telegramOnly", true).containsEntry("emergencyLogin", false).containsEntry("loginBotUsername", null)
+        .containsEntry("inAppGate", true);
     assertThat(code(login(widget(tgId, -5, LOGIN_TOKEN)))).isEqualTo("400 TG_EMERGENCY_DISABLED");
     assertThat(sw.evaluate()).singleElement().satisfies(i -> {
       assertThat(i.name()).isEqualTo("telegram.emergency");

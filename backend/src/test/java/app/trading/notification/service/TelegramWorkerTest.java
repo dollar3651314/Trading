@@ -52,21 +52,23 @@ class TelegramWorkerTest {
     when(mapper.template("MARGIN_CALL")).thenReturn(margin);
     Rows.TemplateRow login = new Rows.TemplateRow();
     login.code = "LOGIN_NEW_DEVICE";
-    login.titleZh = "刚在浏览器里登录";
-    login.titleEn = "New browser sign-in";
-    login.bodyZh = "你的账户刚在浏览器里登录：{device}，IP {ip}。";
-    login.bodyEn = "Signed in: {device}, IP {ip}.";
+    // 12/01 起是"新设备第一次打开网页"（V50 改了文案，按钮见 NotifyWorker.actions）
+    login.titleZh = "新设备打开了网页";
+    login.titleEn = "Web opened on a new device";
+    login.bodyZh = "你的账户第一次在这台设备上打开了网页：{device}，IP {ip}，时间（UTC）{at}。";
+    login.bodyEn = "Opened on a new device: {device}, IP {ip}, at {at}.";
     when(mapper.template("LOGIN_NEW_DEVICE")).thenReturn(login);
   }
 
   @Test
-  void 刚在浏览器里登录_高优先级_带不是我按钮() {
+  void 新设备第一次打开网页_高优先级_带不是我冻结提现和退出所有网页会话按钮() {
     worker().handle(task(NotifyService.TG_TASK, Map.of("recordId", 7, "userId", 7, "template", "LOGIN_NEW_DEVICE",
-        "params", Map.of("device", "iPhone · Telegram 内置浏览器", "ip", "203.0.113.*"))));
+        "params", Map.of("device", "iPhone · Safari", "ip", "203.0.113.*", "at", "2026-12-01 08:00"))));
     Sent s = sent.getFirst();
-    assertThat(s.text()).isEqualTo("刚在浏览器里登录\n\n你的账户刚在浏览器里登录：iPhone · Telegram 内置浏览器，IP 203.0.113.*。");
+    assertThat(s.text()).isEqualTo("新设备打开了网页\n\n你的账户第一次在这台设备上打开了网页：iPhone · Safari，IP 203.0.113.*，时间（UTC）2026-12-01 08:00。");
     assertThat(s.priority()).isEqualTo(TelegramSender.Priority.HIGH);
-    assertThat(s.actions()).containsExactly(new TelegramSender.Action("不是我，退出所有网页会话", TelegramSender.ACTION_LOGOUT_ALL));
+    assertThat(s.actions()).containsExactly(new TelegramSender.Action("不是我，冻结提现", TelegramSender.ACTION_FREEZE),
+        new TelegramSender.Action("退出所有网页会话", TelegramSender.ACTION_LOGOUT_ALL));
   }
 
   NotifyWorker worker() {

@@ -78,7 +78,7 @@ export function AppRoutes() {
         <Route path="/tg/freeze" element={<TgEntry kind="freeze" />} />
         <Route path="/tg/recover" element={<TgEntry kind="recover" />} />
         <Route path="/tg-check" element={<TgCheck />} />
-        {/* 方案 B（11/28 Amos）：其余页面都在门禁里——只走 Telegram、应急开关关着、又不在 Telegram 内置浏览器里时只显示引导页 */}
+        {/* 方案 B（11/28 Amos）：其余页面都在门禁里——门禁开关开着（12/01 起默认关）、只走 Telegram、应急开关关着、又不在 Telegram 内置浏览器里时只显示引导页 */}
         <Route
           element={
             <TelegramGate>

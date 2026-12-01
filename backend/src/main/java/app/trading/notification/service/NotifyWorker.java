@@ -291,14 +291,16 @@ class NotifyWorker {
   }
 
   /**
-   * 提醒里额外的按钮：刚在浏览器里登录 → 「不是我，退出所有网页会话」；第 4 批 4b：有人申请换绑 → 「不是我」；
+   * 提醒里额外的按钮：新设备第一次打开网页 → 「不是我，冻结提现」「退出所有网页会话」；第 4 批 4b：有人申请换绑 → 「不是我」；
    * 换绑已批准、人工重设提现密码申请 / 已批准 → 「撤销」（按钮数据带申请编号）
    */
   static List<TelegramSender.Action> actions(String template, Map<String, String> params) {
     if (template == null) return List.of();
     String id = params == null ? null : params.get("id");
     return switch (template) {
-      case "LOGIN_NEW_DEVICE" -> List.of(new TelegramSender.Action("不是我，退出所有网页会话", TelegramSender.ACTION_LOGOUT_ALL));
+      // 12/01 新设备第一次打开网页（只提醒一次）：「不是我，冻结提现」进机器人里的冻结流程（先确认），再「退出所有网页会话」
+      case "LOGIN_NEW_DEVICE" -> List.of(new TelegramSender.Action("不是我，冻结提现", TelegramSender.ACTION_FREEZE),
+          new TelegramSender.Action("退出所有网页会话", TelegramSender.ACTION_LOGOUT_ALL));
       case "RECOVERY_REQUESTED" -> id == null ? List.of() : List.of(new TelegramSender.Action("不是我", TelegramSender.ACTION_RECOVERY_OBJECT + id));
       case "RECOVERY_APPROVED", "PIN_RESET_REQUESTED", "PIN_RESET_APPROVED" ->
           id == null ? List.of() : List.of(new TelegramSender.Action("撤销", TelegramSender.ACTION_RECOVERY_REVOKE + id));
