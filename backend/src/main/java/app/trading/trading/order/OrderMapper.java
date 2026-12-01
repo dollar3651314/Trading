@@ -123,28 +123,34 @@ interface OrderMapper {
     long count;
   }
 
-  /** since 起的穿仓合计；symbol 为空 = 全部品种 */
-  java.math.BigDecimal shortfallSince(@Param("since") LocalDateTime since, @Param("symbol") String symbol);
+  /** since 起的穿仓合计；symbol 为空 = 全部品种；amountOnly = 只算按金额的持仓（自动暂停用） */
+  java.math.BigDecimal shortfallSince(@Param("since") LocalDateTime since, @Param("symbol") String symbol, @Param("amountOnly") boolean amountOnly);
 
   /** since 起按天（UTC）、按品种、按客户的穿仓合计；by：day / symbol / user，按金额从大到小，最多 limit 组 */
   List<ShortfallGroup> shortfallGroups(@Param("since") LocalDateTime since, @Param("by") String by, @Param("limit") int limit);
 
-  /** 一笔按金额开仓（拆出来的部分平仓记录不算）：配对用 */
-  class AmountOpenRow {
-    long id;
-    long publicNo;
-    long userId;
+  /** 对敲配对的一对候选（V54）：同品种、反方向、不同客户的两笔按金额开仓，a 先开 */
+  class AmountPairRow {
     String symbol;
-    String side;
-    java.math.BigDecimal notionalUsd;
-    java.math.BigDecimal margin;
-    LocalDateTime openedAt;
-    String clientIp;
+    long aNo;
+    long aUser;
+    String aSide;
+    java.math.BigDecimal aNotional;
+    java.math.BigDecimal aMargin;
+    LocalDateTime aOpenedAt;
+    String aIp;
+    long bNo;
+    long bUser;
+    String bSide;
+    java.math.BigDecimal bNotional;
+    java.math.BigDecimal bMargin;
+    LocalDateTime bOpenedAt;
+    String bIp;
   }
 
-  /** from ~ to 之间开的按金额仓位（to 为空 = 不限），按开仓时间排序；userIds、symbols 不为空时只查这些 */
-  List<AmountOpenRow> amountOpens(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to, @Param("userIds") java.util.Collection<Long> userIds,
-      @Param("symbols") java.util.Collection<String> symbols);
+  /** 先开的在 from 以后、相隔不超过 windowSeconds；userId 不为空时至少一边是这个客户；后开的新的在前，最多 limit 对 */
+  List<AmountPairRow> amountPairs(@Param("from") LocalDateTime from, @Param("windowSeconds") long windowSeconds, @Param("userId") Long userId,
+      @Param("limit") int limit);
 
   List<LedgerRow> balanceLedger(@Param("userId") long userId, @Param("limit") int limit);
 

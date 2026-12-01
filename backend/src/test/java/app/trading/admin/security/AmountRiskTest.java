@@ -198,7 +198,7 @@ class AmountRiskTest extends AdminTestSupport {
     assertThat(call(put("/api/admin/risk/amount-settings"), view.cookie(), "{\"autoPause\":true,\"reason\":\"x\"}").getStatus()).isEqualTo(403);
     assertThat(call(put("/api/admin/risk/amount-settings"), edit.cookie(), "{\"autoPause\":true}").getStatus()).isEqualTo(400);
     for (String bad : List.of("{\"shortfallAlertUsd\":\"-1\",\"reason\":\"x\"}", "{\"shortfallAlertUsd\":\"1.234\",\"reason\":\"x\"}",
-        "{\"pauseShortfallUsd\":\"abc\",\"reason\":\"x\"}", "{\"pairWindowMinutes\":0,\"reason\":\"x\"}", "{\"pairWindowMinutes\":1441,\"reason\":\"x\"}")) {
+        "{\"pauseShortfallUsd\":\"abc\",\"reason\":\"x\"}", "{\"pairWindowMinutes\":0,\"reason\":\"x\"}", "{\"pairWindowMinutes\":61,\"reason\":\"x\"}")) {
       MockHttpServletResponse res = call(put("/api/admin/risk/amount-settings"), edit.cookie(), bad);
       assertThat(res.getStatus()).as(bad).isEqualTo(400);
     }
@@ -236,15 +236,15 @@ class AmountRiskTest extends AdminTestSupport {
     jdbc.update("INSERT INTO account_kyc_application (user_id, doc_type, doc_number, front_key, back_key, selfie_key, status) VALUES (?, 'PASSPORT', ?, 'f', 'b', 's', "
         + "'APPROVED'), (?, 'PASSPORT', ?, 'f', 'b', 's', 'APPROVED')", kycE.id(), doc, kycF.id(), " " + doc.toLowerCase() + " ");
 
-    assertThat(amount(ipA, "buy", "10." + x + "." + y + ".7").getStatus()).isEqualTo(200);
-    assertThat(amount(ipB, "sell", "10." + x + "." + y + ".99").getStatus()).isEqualTo(200);
-    assertThat(amount(devC, "buy", "10." + x + "." + (y + 1) + ".1").getStatus()).isEqualTo(200);
-    assertThat(amount(devD, "sell", "10." + x + "." + (y + 2) + ".1").getStatus()).isEqualTo(200);
+    assertThat(amount(ipA, "buy", "11." + x + "." + y + ".7").getStatus()).isEqualTo(200);
+    assertThat(amount(ipB, "sell", "11." + x + "." + y + ".99").getStatus()).isEqualTo(200);
+    assertThat(amount(devC, "buy", "11." + x + "." + (y + 1) + ".1").getStatus()).isEqualTo(200);
+    assertThat(amount(devD, "sell", "11." + x + "." + (y + 2) + ".1").getStatus()).isEqualTo(200);
     assertThat(amount(kycE, "buy", "2001:db8:" + Integer.toHexString(x) + ":" + Integer.toHexString(y) + "::5").getStatus()).isEqualTo(200);
     assertThat(amount(kycF, "sell", "2001:db8:" + Integer.toHexString(x) + ":" + Integer.toHexString(y + 1) + "::5").getStatus()).isEqualTo(200);
     // 没有任何关联：IP 段、设备、KYC 都不同
-    assertThat(amount(lone, "sell", "10." + x + "." + (y + 3) + ".9").getStatus()).isEqualTo(200);
-    assertThat(jdbc.queryForObject("SELECT client_ip FROM trading_order WHERE user_id = ?", String.class, ipA.id())).isEqualTo("10." + x + "." + y + ".7");
+    assertThat(amount(lone, "sell", "11." + x + "." + (y + 3) + ".9").getStatus()).isEqualTo(200);
+    assertThat(jdbc.queryForObject("SELECT client_ip FROM trading_order WHERE user_id = ?", String.class, ipA.id())).isEqualTo("11." + x + "." + y + ".7");
 
     JsonNode risk = body(call(get("/api/admin/risk/amount"), a.cookie(), null));
     assertThat(risk.get("pairDays").asInt()).isEqualTo(7);
@@ -259,7 +259,7 @@ class AmountRiskTest extends AdminTestSupport {
       mine.add(Math.min(u, v) + "-" + Math.max(u, v) + " " + p.get("links").toString() + " " + (p.get("ipPrefix").isNull() ? "-" : p.get("ipPrefix").asString()));
     }
     assertThat(mine).containsExactlyInAnyOrder(
-        Math.min(ipA.id(), ipB.id()) + "-" + Math.max(ipA.id(), ipB.id()) + " [\"ip\"] 10." + x + "." + y + ".*",
+        Math.min(ipA.id(), ipB.id()) + "-" + Math.max(ipA.id(), ipB.id()) + " [\"ip\"] 11." + x + "." + y + ".*",
         Math.min(devC.id(), devD.id()) + "-" + Math.max(devC.id(), devD.id()) + " [\"device\"] -",
         Math.min(kycE.id(), kycF.id()) + "-" + Math.max(kycE.id(), kycF.id()) + " [\"kyc\"] -");
 
@@ -270,6 +270,42 @@ class AmountRiskTest extends AdminTestSupport {
     assertThat(detail.get("amountPairs").get(0).get("links").toString()).isEqualTo("[\"ip\"]");
     long wl = withdrawal(lone.id());
     assertThat(body(call(get("/api/admin/withdrawals/" + wl), a.cookie(), null)).get("amountPairs")).isEmpty();
+    // 只有提现查看权限：看不到配对明细（别的客户的名字、IP 段），只有"有没有"
+    Admin wdOnly = withRoles(role(Permission.WITHDRAWAL_VIEW));
+    JsonNode limited = body(call(get("/api/admin/withdrawals/" + wa), wdOnly.cookie(), null));
+    assertThat(limited.get("amountPairs").isNull()).isTrue();
+    assertThat(limited.get("amountPairFlag").asBoolean()).isTrue();
+    assertThat(limited.toString()).doesNotContain(ipB.name()).doesNotContain("11." + x + "." + y);
+    assertThat(body(call(get("/api/admin/withdrawals/" + wl), wdOnly.cookie(), null)).get("amountPairFlag").asBoolean()).isFalse();
+  }
+
+  @Test
+  void 对敲配对_时间窗口在库里筛_相隔11分钟不算_9分钟算() throws Exception {
+    Admin a = withRoles(role(Permission.RISK_VIEW));
+    Customer g = customer("1000");
+    Customer h = customer("1000");
+    String doc = "W" + System.nanoTime();
+    jdbc.update("INSERT INTO account_kyc_application (user_id, doc_type, doc_number, front_key, back_key, selfie_key, status) VALUES (?, 'ID_CARD', ?, 'f', 'b', 's', "
+        + "'APPROVED'), (?, 'ID_CARD', ?, 'f', 'b', 's', 'APPROVED')", g.id(), doc, h.id(), doc);
+    assertThat(amount(g, "buy", "100.99.7.200").getStatus()).isEqualTo(200);
+    assertThat(amount(h, "sell", "100.99.7.201").getStatus()).isEqualTo(200);
+    jdbc.update("UPDATE trading_position SET opened_at = opened_at - INTERVAL 11 MINUTE WHERE user_id = ?", g.id());
+    assertThat(pairsOf(a, g, h)).as("窗口 10 分钟，相隔 11 分钟").isEmpty();
+    jdbc.update("UPDATE trading_position SET opened_at = opened_at + INTERVAL 2 MINUTE WHERE user_id = ?", g.id());
+    assertThat(pairsOf(a, g, h)).hasSize(1).first().satisfies(p -> {
+      assertThat(p.get("links").toString()).as("运营商级 NAT 地址不算 IP 关联").isEqualTo("[\"kyc\"]");
+      assertThat(p.get("secondsApart").asLong()).isBetween(530L, 560L);
+    });
+  }
+
+  List<JsonNode> pairsOf(Admin a, Customer x, Customer y) throws Exception {
+    List<JsonNode> out = new ArrayList<>();
+    for (JsonNode p : body(call(get("/api/admin/risk/amount"), a.cookie(), null)).get("pairs")) {
+      long u = p.get("a").get("customerId").asLong();
+      long v = p.get("b").get("customerId").asLong();
+      if ((u == x.id() && v == y.id()) || (u == y.id() && v == x.id())) out.add(p);
+    }
+    return out;
   }
 
   @Test

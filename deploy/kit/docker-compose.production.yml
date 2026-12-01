@@ -67,6 +67,8 @@ services:
       FX_MAIL_PORT: ${FX_MAIL_PORT:-2587}
       # Telegram 机器人（TG 机器人第 1 批）：生产默认 @TradingAssistBot（测试默认 @TradingAssistTestBot，见 docker-compose.yml）
       FX_TG_BOT_USERNAME: ${FX_TG_BOT_USERNAME:-TradingAssistBot}
+      # 真实 IP 有没有开（和 trading-web 的 TR_REAL_IP_HEADER 同一个值）：off 时按金额的对敲配对不按 IP 算（看到的都是网关地址）
+      FX_REAL_IP_HEADER: ${TR_REAL_IP_HEADER:-off}
     mem_limit: ${TR_MEM_APP:-1024m}
     memswap_limit: ${TR_MEM_APP:-1024m}
     cpus: 2

@@ -230,7 +230,8 @@ class TradingAdmin implements TradingAdminApi {
   @Transactional(readOnly = true)
   public ShortfallSummary shortfall(LocalDateTime since, int limit) {
     LocalDateTime today = java.time.LocalDate.now(clock).atStartOfDay();
-    return new ShortfallSummary(mapper.shortfallSince(today, null), groups(since, "day", limit), groups(since, "symbol", limit), groups(since, "user", limit));
+    return new ShortfallSummary(mapper.shortfallSince(today, null, false), mapper.shortfallSince(today, null, true), groups(since, "day", limit),
+        groups(since, "symbol", limit), groups(since, "user", limit));
   }
 
   private List<ShortfallGroup> groups(LocalDateTime since, String by, int limit) {
@@ -239,9 +240,10 @@ class TradingAdmin implements TradingAdminApi {
 
   @Override
   @Transactional(readOnly = true)
-  public List<AmountOpen> amountOpens(LocalDateTime from, LocalDateTime to, Collection<Long> userIds, Collection<String> symbols) {
-    if ((userIds != null && userIds.isEmpty()) || (symbols != null && symbols.isEmpty())) return List.of();
-    return mapper.amountOpens(from, to, userIds, symbols).stream()
-        .map(r -> new AmountOpen(r.publicNo, r.userId, r.symbol, r.side, r.notionalUsd, r.margin, r.openedAt, r.clientIp)).toList();
+  public List<AmountPair> amountPairs(LocalDateTime from, java.time.Duration window, Long userId, int limit) {
+    return mapper.amountPairs(from, window.toSeconds(), userId, limit).stream()
+        .map(r -> new AmountPair(new AmountOpen(r.aNo, r.aUser, r.symbol, r.aSide, r.aNotional, r.aMargin, r.aOpenedAt, r.aIp),
+            new AmountOpen(r.bNo, r.bUser, r.symbol, r.bSide, r.bNotional, r.bMargin, r.bOpenedAt, r.bIp)))
+        .toList();
   }
 }

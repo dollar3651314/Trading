@@ -77,11 +77,12 @@ class FundsOps {
 
   /**
    * 字段和原型 WithdrawalDetail 一致；autoReviewDetail 是完整的自动审批判定记录（v2），没有时为空。
-   * amountPairs（12/01 按金额）：这个客户近 30 天的对敲配对标记（见 {@link AmountRiskOps}），没有为空列表；只是提示审核员，不拦截
+   * amountPairs（12/01 按金额）：这个客户近 30 天的对敲配对（见 {@link AmountRiskOps}），没有为空列表；只是提示审核员，不拦截。
+   * 配对里有别的客户的名字和 IP 段，只给有 risk:view 的人看（PR #88 审查）；没有这个权限时 amountPairs 为空、只给 amountPairFlag（有没有配对）
    */
   record WithdrawalDetail(WithdrawalView withdrawal, String kycStatus, long registeredDays, String totalDeposit, String balance, int openPositions,
       List<Recent> recentDeposits, List<Recent> recentWithdrawals, AutoApproveOps.ReviewDetailView autoReviewDetail, Safety safety,
-      List<AmountRiskOps.PairView> amountPairs) {}
+      List<AmountRiskOps.PairView> amountPairs, boolean amountPairFlag) {}
 
   /**
    * 审核时要看的安全情况（第 4 批审查 🔴4a-1）：账户是否冻结、提现是否冻结（来源小写）、最近 48 小时的安全事件（类型小写、时间，最新的在前）。
@@ -309,6 +310,8 @@ class FundsOps {
   WithdrawalDetail withdrawal(long no) {
     WalletAdminApi.Withdrawal w = require(internal(no));
     WithdrawalView v = views(List.of(w)).getFirst();
+    List<AmountRiskOps.PairView> pairs = amountRisk.pairsOf(w.userId());
+    boolean pairsVisible = AdminContext.find().map(a -> a.has(app.trading.admin.security.Permission.RISK_VIEW)).orElse(false);
     var c = customers.customer(w.userId()).map(CustomerAdminApi.CustomerDetail::customer).orElse(null);
     var f = wallet.customerFunds(w.userId(), 5);
     long days = c == null || c.registeredAt() == null ? 0 : Duration.between(c.registeredAt(), now()).toDays();
@@ -318,7 +321,7 @@ class FundsOps {
         f.recentDeposits().stream().map(d -> new Recent(Ops.time(d.creditedAt() == null ? d.detectedAt() : d.creditedAt()), d.chain(), Ops.money(d.amount()),
             d.txHash(), explorer(d.chain(), d.txHash()))).toList(),
         f.recentWithdrawals().stream().map(x -> new Recent(Ops.time(x.submittedAt()), x.chain(), Ops.money(x.amount()))).toList(),
-        autoApprove.detail(w.id()), safety(w.userId()), amountRisk.pairsOf(w.userId()));
+        autoApprove.detail(w.id()), safety(w.userId()), pairsVisible ? pairs : null, !pairs.isEmpty());
   }
 
   private Safety safety(long userId) {

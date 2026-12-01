@@ -116,6 +116,28 @@ describe('提现审核：对敲配对标记', () => {
   }, 30_000);
 });
 
+describe('提现审核：没有风控查看权限', () => {
+  it('财务只读（有出金查看、没有风控查看）只看到"有疑似对敲标记"，看不到对方名字和 IP 段', async () => {
+    const page = (await listWithdrawals({ page: 1, pageSize: 8, status: 'open' })).items;
+    const hit = page.find((x) => page.filter((y) => y.customerName === x.customerName).length === 1)!;
+    const pair = db.amountRisk.pairs[0];
+    const saved = structuredClone(pair.a);
+    try {
+      Object.assign(pair.a, { customerId: hit.customerId, customerName: hit.customerName });
+      renderAs(<WithdrawalsPage />, { adminId: 5 });
+      fireEvent.click((await screen.findAllByText(hit.customerName))[0]);
+      const box = await screen.findByRole('group', { name: '对敲配对标记' });
+      expect(box).toHaveTextContent('有疑似对敲标记');
+      expect(box).not.toHaveTextContent(pair.b.customerName!);
+      expect(box).not.toHaveTextContent('203.0.113');
+    } finally {
+      Object.assign(pair.a, saved);
+      // renderAs 改了当前身份：恢复成负责人，免得影响后面的用例
+      renderAs(<div />);
+    }
+  }, 30_000);
+});
+
 describe('默认下单方式', () => {
   it('交易参数页显示全局默认（按手数），改成按金额要高危确认', async () => {
     const saved = structuredClone(db.tradingParams);

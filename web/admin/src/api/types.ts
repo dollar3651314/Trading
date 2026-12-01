@@ -497,7 +497,9 @@ export interface WithdrawalDetail extends Withdrawal {
   /** 第 4 批审查：账户冻结、提现冻结（冻结时后端拒绝通过）、最近 48 小时的安全事件 */
   safety?: WithdrawalSafety | null;
   /** 12/01 按金额：这个客户近 30 天的对敲配对标记（只是提示，不拦截）；旧接口没有 */
-  amountPairs?: AmountPair[];
+  amountPairs?: AmountPair[] | null;
+  /** 有没有配对（没有风控查看权限时只有这一项，明细为空） */
+  amountPairFlag?: boolean;
 }
 
 export interface WithdrawalSafety {
@@ -734,8 +736,10 @@ export interface ShortfallGroup {
 }
 
 export interface ShortfallSummary {
-  /** 当日（UTC）合计 */
+  /** 当日（UTC）全部持仓的合计（告警按这个） */
   today: string;
+  /** 其中按金额持仓的（自动暂停按品种算这个）；旧接口没有 */
+  todayAmount?: string;
   days: number;
   byDay: ShortfallGroup[];
   bySymbol: ShortfallGroup[];

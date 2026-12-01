@@ -321,6 +321,7 @@
   <select id="shortfallSince" resultType="java.math.BigDecimal">
     SELECT COALESCE(SUM(shortfall), 0) FROM trading_position WHERE closed_at &gt;= #{since} AND shortfall IS NOT NULL
     <if test="symbol != null">AND symbol = #{symbol}</if>
+    <if test="amountOnly">AND order_mode = 'AMOUNT'</if>
   </select>
 
   <select id="shortfallGroups" resultType="app.trading.trading.order.OrderMapper$ShortfallGroup">
@@ -334,13 +335,18 @@
     GROUP BY `key` ORDER BY <if test="by == 'day'">`key` DESC,</if> amount DESC LIMIT #{limit}
   </select>
 
-  <select id="amountOpens" resultType="app.trading.trading.order.OrderMapper$AmountOpenRow">
-    SELECT p.id, p.public_no, p.user_id, p.symbol, p.side, p.notional_usd, p.margin, p.opened_at, o.client_ip
-    FROM trading_position p JOIN trading_order o ON o.id = p.order_id
-    WHERE p.order_mode = 'AMOUNT' AND p.parent_id IS NULL AND p.opened_at &gt;= #{from}
-    <if test="to != null">AND p.opened_at &lt; #{to}</if>
-    <if test="userIds != null">AND p.user_id IN <foreach collection="userIds" item="i" open="(" separator="," close=")">#{i}</foreach></if>
-    <if test="symbols != null">AND p.symbol IN <foreach collection="symbols" item="s" open="(" separator="," close=")">#{s}</foreach></if>
-    ORDER BY p.opened_at, p.id
+<!-- 对敲配对候选：库里先按 品种、反方向、不同客户、时间窗口 筛（索引 order_mode + symbol + opened_at），带上下单 IP；有上限 -->
+  <select id="amountPairs" resultType="app.trading.trading.order.OrderMapper$AmountPairRow">
+    SELECT a.symbol, a.public_no AS a_no, a.user_id AS a_user, a.side AS a_side, a.notional_usd AS a_notional, a.margin AS a_margin, a.opened_at AS a_opened_at,
+      oa.client_ip AS a_ip, b.public_no AS b_no, b.user_id AS b_user, b.side AS b_side, b.notional_usd AS b_notional, b.margin AS b_margin,
+      b.opened_at AS b_opened_at, ob.client_ip AS b_ip
+    FROM trading_position a
+    JOIN trading_position b ON b.order_mode = 'AMOUNT' AND b.symbol = a.symbol AND b.parent_id IS NULL AND b.side &lt;&gt; a.side AND b.user_id &lt;&gt; a.user_id
+      AND b.opened_at &gt;= a.opened_at AND b.opened_at &lt;= a.opened_at + INTERVAL #{windowSeconds} SECOND AND (b.opened_at &gt; a.opened_at OR b.id &gt; a.id)
+    JOIN trading_order oa ON oa.id = a.order_id
+    JOIN trading_order ob ON ob.id = b.order_id
+    WHERE a.order_mode = 'AMOUNT' AND a.parent_id IS NULL AND a.opened_at &gt;= #{from}
+    <if test="userId != null">AND (a.user_id = #{userId} OR b.user_id = #{userId})</if>
+    ORDER BY b.opened_at DESC, b.id DESC LIMIT #{limit}
   </select>
 </mapper>

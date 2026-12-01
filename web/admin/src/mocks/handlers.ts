@@ -631,8 +631,11 @@ export function getWithdrawal(id: string): Promise<WithdrawalDetail> {
           : deps.map((d) => ({ time: d.creditedAt ?? d.detectedAt, chain: d.chain, amount: d.amount })),
       recentWithdrawals: prevWd.map((x) => ({ time: x.submittedAt, chain: x.chain, amount: x.amount })),
       safety: withdrawalSafety(c),
-      // 12/01 按金额：这个客户的对敲配对（只是提示，不拦截）
-      amountPairs: db.amountRisk.pairs.filter((p) => p.a.customerId === c.id || p.b.customerId === c.id),
+      // 12/01 按金额：这个客户的对敲配对（只是提示，不拦截）；明细只给有 risk:view 的人（和后端一致），其他人只看到有没有
+      ...(() => {
+        const pairs = db.amountRisk.pairs.filter((p) => p.a.customerId === c.id || p.b.customerId === c.id);
+        return { amountPairs: permissionsOf(currentAdmin()).has('risk:view') ? pairs : null, amountPairFlag: pairs.length > 0 };
+      })(),
     };
   });
 }
@@ -1055,11 +1058,11 @@ export function setPlatformThreshold(threshold: string, reason: string): Promise
 
 export function getAmountRisk(): Promise<AmountRiskOverview> {
   return respond<AmountRiskOverview>(() => db.amountRisk, {
-    empty: () => ({ ...db.amountRisk, shortfall: { today: '0', days: 7, byDay: [], bySymbol: [], byCustomer: [] }, pairs: [] }),
+    empty: () => ({ ...db.amountRisk, shortfall: { today: '0', todayAmount: '0', days: 7, byDay: [], bySymbol: [], byCustomer: [] }, pairs: [] }),
   });
 }
 
-/** 校验和后端一致：金额 ≥ 0、最多 2 位小数；时间窗口 1～1440 分钟 */
+/** 校验和后端一致：金额 ≥ 0、最多 2 位小数；时间窗口 1～60 分钟 */
 export function updateAmountRiskSettings(p: AmountRiskSettingsInput, reason: string): Promise<void> {
   return mutate(() => {
     requirePerm('risk:threshold');
@@ -1070,7 +1073,7 @@ export function updateAmountRiskSettings(p: AmountRiskSettingsInput, reason: str
     };
     money(p.shortfallAlertUsd, 'shortfallAlertUsd');
     money(p.pauseShortfallUsd, 'pauseShortfallUsd');
-    if (p.pairWindowMinutes !== undefined && !(Number.isInteger(p.pairWindowMinutes) && p.pairWindowMinutes >= 1 && p.pairWindowMinutes <= 1440)) {
+    if (p.pairWindowMinutes !== undefined && !(Number.isInteger(p.pairWindowMinutes) && p.pairWindowMinutes >= 1 && p.pairWindowMinutes <= 60)) {
       bad.push({ field: 'pairWindowMinutes', code: 'invalid' });
     }
     if (bad.length) throw fieldError(bad);

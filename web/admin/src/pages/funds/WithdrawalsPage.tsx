@@ -460,7 +460,7 @@ function WithdrawalDetailPanel({ id, onChanged }: { id: string | null; onChanged
           </div>
         </div>
       ) : null}
-      <AmountPairBox pairs={w.amountPairs} customerId={w.customerId} />
+      <AmountPairBox pairs={w.amountPairs} flag={w.amountPairFlag} customerId={w.customerId} />
       <AutoReviewCard detail={w.autoReviewDetail} />
       {w.payoutNo ? (
         <div className={`addr-box${w.payoutStatus === 'unknown' ? '' : ' ok'}`} role="group" aria-label={t('withdrawals.payoutTitle')}>

@@ -847,6 +847,7 @@ export const amountRisk: AmountRiskOverview = {
   settings: { shortfallAlertUsd: '1000', autoPause: false, pauseShortfallUsd: '5000', pairWindowMinutes: 10, updatedAt: null },
   shortfall: {
     today: '412.35',
+    todayAmount: '412.35',
     days: 7,
     byDay: [
       { key: '2026-10-14', name: null, amount: '412.35', count: 1 },

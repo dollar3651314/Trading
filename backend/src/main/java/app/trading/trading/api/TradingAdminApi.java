@@ -106,14 +106,23 @@ public interface TradingAdminApi {
   /** 穿仓合计的一组：key 是日期（yyyy-MM-dd，UTC）、品种代码或客户号 */
   record ShortfallGroup(String key, BigDecimal amount, long count) {}
 
-  /** today：当日（UTC）合计；byDay：从 since 起按天（新的在前）；bySymbol、byUser：从 since 起按品种、按客户（金额从大到小，各最多 limit 组） */
-  record ShortfallSummary(BigDecimal today, List<ShortfallGroup> byDay, List<ShortfallGroup> bySymbol, List<ShortfallGroup> byUser) {}
+  /**
+   * today：当日（UTC）全部持仓的穿仓合计（告警按这个）；todayAmount：其中按金额持仓的（自动暂停按品种算这个）；
+   * byDay：从 since 起按天（新的在前）；bySymbol、byUser：从 since 起按品种、按客户（金额从大到小，各最多 limit 组）。都是全部持仓
+   */
+  record ShortfallSummary(BigDecimal today, BigDecimal todayAmount, List<ShortfallGroup> byDay, List<ShortfallGroup> bySymbol, List<ShortfallGroup> byUser) {}
 
   ShortfallSummary shortfall(LocalDateTime since, int limit);
 
   /** 一笔按金额开仓（配对用）；clientIp 是下单 IP（V54 以前的订单为空） */
   record AmountOpen(long positionNo, long userId, String symbol, String side, BigDecimal notional, BigDecimal margin, LocalDateTime openedAt, String clientIp) {}
 
-  /** from ~ to 之间开的按金额仓位（to 为空 = 到现在），按开仓时间排序；userIds、symbols 为空表示不限，是空列表时返回空 */
-  List<AmountOpen> amountOpens(LocalDateTime from, LocalDateTime to, Collection<Long> userIds, Collection<String> symbols);
+  /** 一对候选：a 先开、b 后开 */
+  record AmountPair(AmountOpen a, AmountOpen b) {}
+
+  /**
+   * 对敲配对的候选（在库里先筛好，PR #88 审查）：两笔按金额开仓（部分平仓拆出来的不算）同品种、反方向、不同客户、相隔不超过 window，
+   * 先开的那笔在 from 以后；userId 不为空时至少一边是这个客户。后开的新的在前，最多 limit 对。关联（IP、设备、KYC）由调用方判断
+   */
+  List<AmountPair> amountPairs(LocalDateTime from, java.time.Duration window, Long userId, int limit);
 }

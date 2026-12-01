@@ -53,8 +53,16 @@ function LegCell({ leg }: { leg: PairLeg }) {
 }
 
 /** 提现审核详情里的对敲配对标记（没有配对时不显示）：只是提示审核员，不拦截 */
-export function AmountPairBox({ pairs, customerId }: { pairs: AmountPair[] | undefined; customerId: number }) {
+export function AmountPairBox({ pairs, flag, customerId }: { pairs: AmountPair[] | null | undefined; flag?: boolean; customerId: number }) {
   const { t } = useTranslation();
+  // 没有风控查看权限：后端不给配对明细（里面有别的客户的名字和 IP 段），只给"有没有"
+  if (!pairs?.length && flag)
+    return (
+      <div className="addr-box" role="group" aria-label={t('amountRisk.withdrawTitle')}>
+        <b>{t('amountRisk.withdrawTitle')}</b> <Pill tone="warn">{t('amountRisk.flagOnly')}</Pill>
+        <div>{t('amountRisk.flagOnlyHint')}</div>
+      </div>
+    );
   if (!pairs?.length) return null;
   return (
     <div className="addr-box" role="group" aria-label={t('amountRisk.withdrawTitle')}>
@@ -128,8 +136,8 @@ export function AmountRiskSection() {
         <>
           {moneyField('shortfallAlertUsd', t('amountRisk.alertLine'), t('amountRisk.alertLineHint'))}
           {moneyField('pauseShortfallUsd', t('amountRisk.pauseLine'), t('amountRisk.pauseLineHint'))}
-          <Form.Item name="pairWindowMinutes" label={t('amountRisk.window')} rules={[{ required: true, type: 'integer', min: 1, max: 1440, message: t('amountRisk.windowInvalid') }]}>
-            <InputNumber style={{ width: '100%' }} min={1} max={1440} precision={0} addonAfter={t('params.minuteUnit')} />
+          <Form.Item name="pairWindowMinutes" label={t('amountRisk.window')} rules={[{ required: true, type: 'integer', min: 1, max: 60, message: t('amountRisk.windowInvalid') }]}>
+            <InputNumber style={{ width: '100%' }} min={1} max={60} precision={0} addonAfter={t('params.minuteUnit')} />
           </Form.Item>
         </>
       ),
@@ -176,7 +184,7 @@ export function AmountRiskSection() {
               <div className="v">
                 <Num className={Number(data.shortfall.today) > 0 ? 'down' : ''}>{formatAmount(data.shortfall.today)}</Num> <span className="muted">USD</span>
               </div>
-              <div className="muted">{t('amountRisk.todayHint')}</div>
+              <div className="muted">{t('amountRisk.todayHint', { amount: formatAmount(data.shortfall.todayAmount ?? '0') })}</div>
             </div>
             <div className="card stat">
               <div className="k">{t('amountRisk.alertLine')}</div>
