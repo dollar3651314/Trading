@@ -190,6 +190,14 @@ interface AuthMapper {
   /** 记下最后一次清空（V51） */
   int upsertKnownDeviceReset(@Param("userId") long userId, @Param("reason") String reason);
 
+  /** 12/01 新设备提醒的消息编号：记下（返回替换前的值用 deviceNoticeMsg 先读） */
+  int setDeviceNoticeMsg(@Param("userId") long userId, @Param("msgId") Long msgId);
+
+  Long deviceNoticeMsg(@Param("userId") long userId);
+
+  /** 只在还是这个编号时清空（并发时只有一个拿到），影响 1 行 = 拿到了 */
+  int clearDeviceNoticeMsg(@Param("userId") long userId, @Param("msgId") long msgId);
+
   /** 这个客户的已知设备清空过 */
   boolean knownDevicesReset(@Param("userId") long userId);
 

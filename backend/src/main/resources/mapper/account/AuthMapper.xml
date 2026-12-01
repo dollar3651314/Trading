@@ -260,6 +260,19 @@
     ON DUPLICATE KEY UPDATE reset_at = VALUES(reset_at), reason = VALUES(reason)
   </insert>
 
+  <!-- 12/01 新设备提醒的消息编号（发主菜单时删掉） -->
+  <update id="setDeviceNoticeMsg">
+    UPDATE account_telegram SET device_notice_msg_id = #{msgId} WHERE user_id = #{userId}
+  </update>
+
+  <select id="deviceNoticeMsg" resultType="long">
+    SELECT device_notice_msg_id FROM account_telegram WHERE user_id = #{userId}
+  </select>
+
+  <update id="clearDeviceNoticeMsg">
+    UPDATE account_telegram SET device_notice_msg_id = NULL WHERE user_id = #{userId} AND device_notice_msg_id = #{msgId}
+  </update>
+
   <select id="knownDevicesReset" resultType="boolean">
     SELECT EXISTS (SELECT 1 FROM account_known_device_reset WHERE user_id = #{userId})
   </select>
@@ -275,7 +288,7 @@
   <delete id="deletePin">DELETE FROM account_withdraw_pin WHERE user_id = #{userId}</delete>
 
   <update id="rebindTelegram">
-    UPDATE account_telegram SET telegram_id = #{telegramId}, username = #{username}, authorized_at = #{at} WHERE user_id = #{userId}
+    UPDATE account_telegram SET telegram_id = #{telegramId}, username = #{username}, authorized_at = #{at}, device_notice_msg_id = NULL WHERE user_id = #{userId}
   </update>
   <!-- 第 4 批 4c：机器人里自己冻结的自助解冻、后台解除 Telegram 关联 -->
   <update id="setFreezeRelease">

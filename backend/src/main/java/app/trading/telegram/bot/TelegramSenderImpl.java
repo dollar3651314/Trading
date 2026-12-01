@@ -4,6 +4,7 @@ import app.trading.account.api.TelegramAccountApi;
 import app.trading.common.config.ConfigKey;
 import app.trading.common.config.SystemConfig;
 import app.trading.notification.api.TelegramSender;
+import app.trading.notification.api.TelegramSender.Delivery;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -36,6 +37,11 @@ public class TelegramSenderImpl implements TelegramSender {
 
   @Override
   public Result send(long userId, String text, Priority priority, String viewPath, List<Action> actions, Consumer<String> done) {
+    return send(userId, text, priority, viewPath, actions, Delivery.NORMAL, done);
+  }
+
+  @Override
+  public Result send(long userId, String text, Priority priority, String viewPath, List<Action> actions, Delivery delivery, Consumer<String> done) {
     if (outbox == null || !props.configured() || "false".equalsIgnoreCase(config.text(ConfigKey.TELEGRAM_ENABLED, "true").strip())) return Result.BOT_OFF;
     var acc = accounts.byUserId(userId);
     if (acc.isEmpty()) return Result.NOT_LINKED;
@@ -53,7 +59,15 @@ public class TelegramSenderImpl implements TelegramSender {
       // 12/01 加固 D：带网页链接（「查看」）的提醒不能转发、不能保存（见 UpdateHandler.send）
       if (UpdateHandler.carriesWebLink(kb)) m.protectContent(true);
     }
-    outbox.offer(chat, priority, m.build(), done);
+    // 12/01 A：新设备提醒静默发送（Bot API sendMessage 的 disable_notification："Sends the message silently. Users will receive a notification with no sound."）
+    if (delivery != null && delivery.silent()) m.disableNotification(true);
+    // 12/01 B：新设备提醒发出后记下消息编号，下次发主菜单时删掉；上一条还没删的（连着两次新设备）现在就删
+    java.util.function.Consumer<java.io.Serializable> result = delivery != null && delivery.deviceNotice() ? res -> {
+      if (res instanceof org.telegram.telegrambots.meta.api.objects.message.Message msg && msg.getMessageId() != null) {
+        accounts.rememberDeviceNotice(userId, msg.getMessageId()).ifPresent(old -> deleteQuietly(outbox, chat, old));
+      }
+    } : null;
+    outbox.offer(chat, priority, m.build(), done, result);
     return Result.QUEUED;
   }
 
@@ -78,6 +92,22 @@ public class TelegramSenderImpl implements TelegramSender {
   static InlineKeyboardButton open(TelegramProperties props, String text, String path) {
     if (props.linkMode()) return InlineKeyboardButton.builder().text(text).url(plainUrl(props, path)).build();
     return InlineKeyboardButton.builder().text(text).loginUrl(new LoginUrl(props.loginUrl(path))).build();
+  }
+
+  /**
+   * 删一条机器人自己发的消息，失败不管（Bot API deleteMessage：只能删 48 小时内的；已经删了、客户删了的也会失败）。
+   * 低优先级排队，不挤掉别的消息
+   */
+  static void deleteQuietly(TelegramOutbox outbox, long chat, long messageId) {
+    if (outbox == null || messageId > Integer.MAX_VALUE) return;
+    outbox.offer(chat, Priority.LOW, org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage.builder().chatId(chat).messageId((int) messageId).build(),
+        err -> {
+          if (err != null) LoggerHolder.log.debug("删旧的新设备提醒没有成功（可能超过 48 小时或已删除）：{}", err);
+        });
+  }
+
+  private static final class LoggerHolder {
+    static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(TelegramSenderImpl.class);
   }
 
   /** 普通网址：网页地址 + path，再加 from=tg（网页据此在没有会话时显示「回到机器人继续」） */

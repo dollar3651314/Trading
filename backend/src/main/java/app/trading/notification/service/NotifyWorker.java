@@ -217,7 +217,9 @@ class NotifyWorker {
       TelegramSender sender = telegram == null ? null : telegram.getIfAvailable();
       final Long rid = recordId;
       TelegramSender.Result r = sender == null ? TelegramSender.Result.BOT_OFF
-          : sender.send(userId, text.title() + "\n\n" + text.body(), cat.priority, viewPath(cat), actions(code, json.convertValue(p.getOrDefault("params", Map.of()), PARAMS)), err -> {
+          : sender.send(userId, text.title() + "\n\n" + text.body(), cat.priority, viewPath(cat), actions(code, json.convertValue(p.getOrDefault("params", Map.of()), PARAMS)),
+              // 12/01 Amos "A+B"：新设备提醒静默发送，下次发主菜单时删掉
+              "LOGIN_NEW_DEVICE".equals(code) ? TelegramSender.Delivery.DEVICE_NOTICE : TelegramSender.Delivery.NORMAL, err -> {
             if (rid != null) mapper.updateRecord(rid, err == null ? "SENT" : "FAILED", cut(err));
           });
       tasks.succeed(t.id());
