@@ -243,13 +243,18 @@
   </select>
 
   <update id="touchKnownDevice">
-    UPDATE account_known_device SET last_seen_at = UTC_TIMESTAMP(3) WHERE user_id = #{userId} AND device_hash = #{deviceHash}
+    UPDATE account_known_device SET last_seen_at = UTC_TIMESTAMP(3), ip_prefix = COALESCE(ip_prefix, #{ipPrefix}) WHERE user_id = #{userId} AND device_hash = #{deviceHash}
   </update>
 
   <insert id="insertKnownDevice">
-    INSERT IGNORE INTO account_known_device (user_id, device_hash, label, first_seen_at, last_seen_at)
-    VALUES (#{userId}, #{deviceHash}, #{label}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+    INSERT IGNORE INTO account_known_device (user_id, device_hash, label, ip_prefix, first_seen_at, last_seen_at)
+    VALUES (#{userId}, #{deviceHash}, #{label}, #{ipPrefix}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
   </insert>
+
+  <select id="countSimilarDevices" resultType="int">
+    SELECT COUNT(*) FROM account_known_device
+    WHERE user_id = #{userId} AND label = #{label} AND ip_prefix = #{ipPrefix} AND last_seen_at &gt; DATE_SUB(UTC_TIMESTAMP(3), INTERVAL #{days} DAY)
+  </select>
 
   <delete id="deleteKnownDevices">
     DELETE FROM account_known_device WHERE user_id = #{userId}

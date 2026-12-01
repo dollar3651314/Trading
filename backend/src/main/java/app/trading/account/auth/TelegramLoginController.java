@@ -101,7 +101,7 @@ class TelegramLoginController {
         .header("Referrer-Policy", "no-referrer");
     if (r.outcome() == TelegramWebLogin.Outcome.OK) {
       b.header(HttpHeaders.SET_COOKIE, AuthController.sessionCookie(props, r.token(), props.botSessionTtl()));
-      device(r, req, prior).ifPresent(c -> b.header(HttpHeaders.SET_COOKIE, c));
+      device(r, req, prior, null).ifPresent(c -> b.header(HttpHeaders.SET_COOKIE, c));
       b.header(HttpHeaders.LOCATION, r.next());
     } else {
       b.header(HttpHeaders.LOCATION, hint(r.outcome()));
@@ -109,7 +109,8 @@ class TelegramLoginController {
     return b.build();
   }
 
-  record LinkRequest(String token) {}
+  /** device：12/01 起网页把自己的设备编号（localStorage，见 web/client/src/api/real/auth.ts）也放进请求体——不依赖设备 Cookie 有没有带上 */
+  record LinkRequest(String token, String device) {}
 
   record LinkResult(String next) {}
 
@@ -130,15 +131,19 @@ class TelegramLoginController {
     ResponseEntity.BodyBuilder ok = ResponseEntity.ok()
         .header(HttpHeaders.CACHE_CONTROL, "no-store")
         .header(HttpHeaders.SET_COOKIE, AuthController.sessionCookie(props, r.token(), props.botSessionTtl()));
-    device(r, req, prior).ifPresent(c -> ok.header(HttpHeaders.SET_COOKIE, c));
+    device(r, req, prior, body == null ? null : body.device()).ifPresent(c -> ok.header(HttpHeaders.SET_COOKIE, c));
     return ok.body(new LinkResult(r.next()));
   }
 
   /** 12/01 新设备提醒（加固 A）：记下设备、新设备提醒一次，返回要写的设备 Cookie。出错不影响登录（只记日志） */
-  private java.util.Optional<String> device(TelegramWebLogin.Result r, HttpServletRequest req, String prior) {
+  private java.util.Optional<String> device(TelegramWebLogin.Result r, HttpServletRequest req, String prior, String bodyDevice) {
     try {
-      KnownDevices.Seen s = devices.sessionCreated(r.userId(), !r.reused(), SessionFilter.token(req, KnownDevices.COOKIE), prior, req.getRemoteAddr(),
-          req.getHeader(HttpHeaders.USER_AGENT));
+      // 12/01 生产：Mac Safari 从 Telegram Desktop 打开时设备 Cookie 认不出——请求体里的设备编号（网页 localStorage）优先，其次设备 Cookie
+      String cookie = SessionFilter.token(req, KnownDevices.COOKIE);
+      String id = KnownDevices.valid(bodyDevice) ? bodyDevice : cookie;
+      KnownDevices.Seen s = devices.sessionCreated(r.userId(), !r.reused(), id, prior, req.getRemoteAddr(),
+          req.getHeader(HttpHeaders.USER_AGENT), (bodyDevice == null ? "请求体无" : KnownDevices.valid(bodyDevice) ? "请求体有" : "请求体格式不对")
+              + "，设备 Cookie " + (cookie == null ? "无" : "有"));
       return java.util.Optional.of(devices.cookie(s.cookie()));
     } catch (RuntimeException e) {
       log.warn("新设备提醒出错（不影响登录）：{}", e.getClass().getSimpleName());

@@ -392,9 +392,15 @@ class TelegramBotLinkModeTest {
   }
 
   MockHttpServletResponse redeemWith(String token, String ua, jakarta.servlet.http.Cookie... cookies) throws Exception {
-    var b = post("/api/tg/link").contentType(MediaType.APPLICATION_JSON).content("{\"token\":\"" + token + "\"}").header("User-Agent", ua)
+    return redeemFrom(token, ua, "203.0.113.9", null, cookies);
+  }
+
+  /** ip：请求的来源地址；device：请求体里的设备编号（12/01 起网页从 localStorage 带上，null = 不带） */
+  MockHttpServletResponse redeemFrom(String token, String ua, String ip, String device, jakarta.servlet.http.Cookie... cookies) throws Exception {
+    String body = "{\"token\":\"" + token + "\"" + (device == null ? "" : ",\"device\":\"" + device + "\"") + "}";
+    var b = post("/api/tg/link").contentType(MediaType.APPLICATION_JSON).content(body).header("User-Agent", ua)
         .with(r -> {
-          r.setRemoteAddr("203.0.113.9");
+          r.setRemoteAddr(ip);
           return r;
         });
     if (cookies.length > 0) b = b.cookie(cookies);
@@ -437,8 +443,8 @@ class TelegramBotLinkModeTest {
     // ② 同一台设备再进（带着设备 Cookie）：不提醒
     assertThat(redeemWith(freshToken(id, 2), SAFARI, d1).getStatus()).isEqualTo(200);
     assertThat(newDeviceNotices(a.userId())).isZero();
-    // ③ 另一台 iPhone · Safari（没有设备 Cookie、没有会话 Cookie）：提醒一次
-    MockHttpServletResponse other = redeemWith(freshToken(id, 3), SAFARI);
+    // ③ 另一台 iPhone · Safari（没有设备 Cookie、没有会话 Cookie，在别的网络：12/01 起同一 IP 段、同样的系统和浏览器会被当作见过）：提醒一次
+    MockHttpServletResponse other = redeemFrom(freshToken(id, 3), SAFARI, "198.51.100.7", null);
     assertThat(other.getStatus()).isEqualTo(200);
     assertThat(newDeviceNotices(a.userId())).isEqualTo(1);
     jakarta.servlet.http.Cookie d2 = other.getCookie("fx_device");
@@ -458,7 +464,7 @@ class TelegramBotLinkModeTest {
         .isEqualTo("新设备打开了网页");
     String payload = jdbc.queryForObject("SELECT CAST(JSON_EXTRACT(payload, '$.params') AS CHAR) FROM common_task WHERE JSON_UNQUOTE(JSON_EXTRACT(payload, '$.template')) = "
         + "'LOGIN_NEW_DEVICE' AND JSON_EXTRACT(payload, '$.userId') = ? ORDER BY id DESC LIMIT 1", String.class, a.userId());
-    assertThat(payload).contains("iPhone · Safari").contains("203.0.113.*");
+    assertThat(payload).contains("iPhone · Safari").contains("198.51.100.*");
     // 点「不是我，冻结提现」：机器人先让确认（现有的冻结流程）
     tg.push(tg.callback(id, null, id, "private", "wdfreeze"));
     assertThat(tg.await("sendMessage", c -> c.body().path("chat_id").asString("").equals(String.valueOf(id))
@@ -488,8 +494,9 @@ class TelegramBotLinkModeTest {
     // 以前见过的设备再进：提醒
     jakarta.servlet.http.Cookie d1b = redeemWith(freshToken(id, 3), SAFARI, d1).getCookie("fx_device");
     assertThat(newDeviceNotices(a.userId())).isEqualTo(1);
-    // 只带着旧会话 Cookie（已作废）、没有设备 Cookie 的浏览器：清空过以后不再当成自己用过的浏览器，提醒
-    assertThat(redeemWith(freshToken(id, 4), CHROME, s1).getStatus()).isEqualTo(200);
+    // 只带着旧会话 Cookie（已作废）、没有设备 Cookie 的浏览器（在别的网络：12/01 起同一 IP 段、同样的系统和浏览器会被当作见过）：
+    // 清空过以后不再当成自己用过的浏览器，提醒
+    assertThat(redeemFrom(freshToken(id, 4), CHROME, "198.51.100.30", null, s1).getStatus()).isEqualTo(200);
     assertThat(newDeviceNotices(a.userId())).isEqualTo(2);
     // 安全事件（换绑、找回完成等都走这里，见 AdminTelegramLinkTest）：已知设备清空，原因 SECURITY；重新授权后同一台设备再进也提醒
     authAccess.securityEvent(a.userId(), app.trading.account.api.SecurityEvent.PIN_CHANGE);
@@ -507,5 +514,36 @@ class TelegramBotLinkModeTest {
     accounts.reauthorize(a.userId());
     assertThat(redeemWith(freshToken(id, 6), SAFARI, d1b).getStatus()).isEqualTo(200);
     assertThat(newDeviceNotices(a.userId())).isEqualTo(4);
+  }
+
+  static final String MAC_SAFARI = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Safari/605.1.15";
+
+  /**
+   * 12/01 生产：Amos 在 Mac · Safari 上（Telegram Desktop 打开）每次从机器人进网页都收到"新设备"提醒——设备 Cookie 和会话 Cookie 都没有被认出来。
+   * 现在：① 网页把 localStorage 里的设备编号放进请求体，Cookie 一个都没带也认得出；② 设备编号也没有时，最近 30 天见过同样
+   * "系统 · 浏览器 + IP 段"的设备也算见过；换了网络的另一台设备照样提醒
+   */
+  @Test
+  void 每次都提醒的修复_请求体里的设备编号_没有时同样的系统浏览器和IP段也算见过() throws Exception {
+    long id = newId();
+    TgAccount a = accounts.openAccount(id, null);
+    String dev = "D".repeat(43);
+    // 开户后第一次（Cookie 都没带，请求体带设备编号）：不提醒
+    assertThat(redeemFrom(freshToken(id, 1), MAC_SAFARI, "219.74.166.10", dev).getStatus()).isEqualTo(200);
+    // 再进 5 次：Cookie 一个都不带（生产上看到的情况），请求体带同一个设备编号，IP 也换了——不提醒
+    for (int k = 2; k <= 6; k++) assertThat(redeemFrom(freshToken(id, k), MAC_SAFARI, "100.64." + k + ".1", dev).getStatus()).isEqualTo(200);
+    assertThat(newDeviceNotices(a.userId())).as("同一个设备编号").isZero();
+    // 旧版网页（请求体不带设备编号）、Cookie 也没带：同样的 Mac · Safari、同一 IP 段——不提醒
+    assertThat(redeemFrom(freshToken(id, 7), MAC_SAFARI, "219.74.166.99", null).getStatus()).isEqualTo(200);
+    assertThat(newDeviceNotices(a.userId())).as("同样的系统、浏览器和 IP 段").isZero();
+    // 别的网络的 Mac · Safari、没有设备编号：提醒一次
+    assertThat(redeemFrom(freshToken(id, 8), MAC_SAFARI, "198.51.100.20", null).getStatus()).isEqualTo(200);
+    assertThat(newDeviceNotices(a.userId())).isEqualTo(1);
+    // 同一 IP 段但是别的浏览器（iPhone · Safari）、新的设备编号：提醒
+    assertThat(redeemFrom(freshToken(id, 9), SAFARI, "219.74.166.50", "E".repeat(43)).getStatus()).isEqualTo(200);
+    assertThat(newDeviceNotices(a.userId())).isEqualTo(2);
+    // 请求体里的设备编号格式不对：当作没有（这里退回 IP 段判断：同样的 iPhone · Safari、同一 IP 段，见过）
+    assertThat(redeemFrom(freshToken(id, 10), SAFARI, "219.74.166.51", "bad id").getStatus()).isEqualTo(200);
+    assertThat(newDeviceNotices(a.userId())).isEqualTo(2);
   }
 }

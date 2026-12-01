@@ -179,10 +179,13 @@ interface AuthMapper {
   int countUserSessions(@Param("userId") long userId);
 
   /** 见过的设备：更新最后一次见到的时间，影响 1 行 = 见过 */
-  int touchKnownDevice(@Param("userId") long userId, @Param("deviceHash") String deviceHash);
+  int touchKnownDevice(@Param("userId") long userId, @Param("deviceHash") String deviceHash, @Param("ipPrefix") String ipPrefix);
+
+  /** 12/01：最近 days 天见过同样"系统 · 浏览器 + IP 段"的设备有几台（设备 Cookie 认不出时退一步用） */
+  int countSimilarDevices(@Param("userId") long userId, @Param("label") String label, @Param("ipPrefix") String ipPrefix, @Param("days") int days);
 
   /** 记下新设备（INSERT IGNORE：同时两个请求只有一个成功） */
-  int insertKnownDevice(@Param("userId") long userId, @Param("deviceHash") String deviceHash, @Param("label") String label);
+  int insertKnownDevice(@Param("userId") long userId, @Param("deviceHash") String deviceHash, @Param("label") String label, @Param("ipPrefix") String ipPrefix);
 
   /** 清空这个客户的已知设备（安全事件、退出所有网页会话） */
   int deleteKnownDevices(@Param("userId") long userId);

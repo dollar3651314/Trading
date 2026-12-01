@@ -73,16 +73,47 @@ export const getAuthOptions = (): Promise<AuthOptions> => get<AuthOptions>('/api
 
 const TG_REASONS: TgLoginReason[] = ['refused', 'invalid', 'expired', 'used', 'no_account', 'frozen', 'reauth', 'disabled'];
 
+const DEVICE_KEY = 'fx.deviceId';
+
+/**
+ * 这个浏览器的设备编号（12/01 新设备提醒）：随机 32 字节、URL 安全 Base64，存在 localStorage，换会话时放进请求体。
+ * 生产上 Mac Safari 从 Telegram Desktop 打开时，设备 Cookie 没有被后端认出来，每次都提醒"新设备"；请求体不受 Cookie 规则影响。
+ * 存不了（隐私模式、被禁用）时返回 null，后端退回设备 Cookie 和"同样的系统、浏览器和 IP 段"。
+ */
+export function deviceId(store: Pick<Storage, 'getItem' | 'setItem'> | null = safeStorage()): string | null {
+  if (!store) return null;
+  try {
+    const old = store.getItem(DEVICE_KEY);
+    if (old && /^[A-Za-z0-9_-]{43}$/.test(old)) return old;
+    const b = new Uint8Array(32);
+    crypto.getRandomValues(b);
+    const id = btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    store.setItem(DEVICE_KEY, id);
+    return store.getItem(DEVICE_KEY) === id ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeStorage(): Storage | null {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 一次性链接换会话（退路模式，TG 机器人第 2 批）：令牌从网址 # 后面读出来，POST 给后端（GET 打开页面不消耗令牌）。
  * 成功返回登录后要打开的页面；失败返回原因（后端错误码 TG_LOGIN_<原因>），网络错误抛出。
  */
 export async function tgLink(token: string): Promise<{ next: string } | { reason: TgLoginReason }> {
+  const device = deviceId();
   const res = await fetch('/api/tg/link', {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ token }),
+    body: JSON.stringify(device ? { token, device } : { token }),
   });
   let body: { next?: string; code?: string } = {};
   try {

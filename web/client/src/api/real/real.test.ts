@@ -100,6 +100,20 @@ describe('HTTP：同源、Cookie、错误转换', () => {
     expect(calls[0]).toMatchObject({ url: '/api/auth/login', method: 'POST', credentials: 'same-origin', body: { email: 'a@b.com', password: 'password1' } });
   });
 
+  it('12/01 一次性链接换会话带上这个浏览器的设备编号（localStorage，每次一样；存不了时不带）', async () => {
+    localStorage.removeItem('fx.deviceId');
+    stubFetch({ body: { next: '/markets' } });
+    await auth.tgLink('t1');
+    const first = (calls[0].body as { device?: string }).device;
+    expect(first).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    stubFetch({ body: { next: '/markets' } });
+    await auth.tgLink('t2');
+    expect((calls[0].body as { device?: string }).device).toBe(first);
+    expect(auth.deviceId(null)).toBeNull();
+    const broken = { getItem: () => null, setItem: () => { throw new Error('quota'); } };
+    expect(auth.deviceId(broken)).toBeNull();
+  });
+
   it('一次性链接换会话（TG 机器人第 2 批）：成功返回要打开的页面，失败按错误码给原因', async () => {
     stubFetch({ body: { next: '/positions' } });
     expect(await auth.tgLink('tok')).toEqual({ next: '/positions' });

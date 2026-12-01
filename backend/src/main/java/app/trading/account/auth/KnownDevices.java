@@ -38,6 +38,8 @@ class KnownDevices {
   static final String TEMPLATE = "LOGIN_NEW_DEVICE";
   private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{32,64}");
   private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+  /** 设备 Cookie 认不出时，多少天内见过"同样的系统 · 浏览器 + IP 段"算见过 */
+  static final int SIMILAR_DAYS = 30;
 
   /** cookie：要写回浏览器的设备 Cookie 值（每次都写，顺带续期）；notified：这次发了提醒 */
   record Seen(String cookie, boolean notified) {}
@@ -62,20 +64,43 @@ class KnownDevices {
    */
   @Transactional
   Seen sessionCreated(long userId, boolean newSession, String deviceCookie, String priorSession, String ip, String userAgent) {
-    String token = deviceCookie != null && TOKEN.matcher(deviceCookie).matches() ? deviceCookie : Secrets.newToken();
+    return sessionCreated(userId, newSession, deviceCookie, priorSession, ip, userAgent, null);
+  }
+
+  /** 设备编号格式（随机 32 字节的 URL 安全 Base64，网页 localStorage 里的也是这个格式） */
+  static boolean valid(String id) {
+    return id != null && TOKEN.matcher(id).matches();
+  }
+
+  /** source：诊断日志里写设备编号从哪来（请求体 / Cookie），不写值 */
+  @Transactional
+  Seen sessionCreated(long userId, boolean newSession, String deviceCookie, String priorSession, String ip, String userAgent, String source) {
+    boolean cookieOk = deviceCookie != null && TOKEN.matcher(deviceCookie).matches();
+    String token = cookieOk ? deviceCookie : Secrets.newToken();
     String hash = Secrets.sha256(token);
-    if (mapper.touchKnownDevice(userId, hash) == 1) return new Seen(token, false);
     String label = TelegramWebLogin.device(userAgent);
-    if (mapper.insertKnownDevice(userId, hash, label) != 1) return new Seen(token, false); // 同时两个请求：另一个已经记下（也由它决定提不提醒）
-    if (!newSession) return new Seen(token, false);
+    String ipPrefix = TelegramWebLogin.maskIp(ip);
+    // 诊断（12/01 生产：每次都提醒）：只记有没有、对不对得上，不记 Cookie 的值
+    String cookieState = source != null ? source : deviceCookie == null ? "无" : cookieOk ? "有" : "格式不对";
+    if (mapper.touchKnownDevice(userId, hash, ipPrefix) == 1) {
+      log.info("新设备判断 客户 {}：设备认出（{}；{}）", userId, cookieState, label);
+      return new Seen(token, false);
+    }
+    // 12/01：设备 Cookie 认不出时退一步——最近 30 天见过同样"系统 · 浏览器 + IP 段"的设备，当作见过（V52）
+    boolean similar = mapper.countSimilarDevices(userId, label, ipPrefix, SIMILAR_DAYS) > 0;
+    if (mapper.insertKnownDevice(userId, hash, label, ipPrefix) != 1) return new Seen(token, false); // 同时两个请求：另一个已经记下（也由它决定提不提醒）
+    Long prior = priorSession == null || priorSession.isBlank() ? null : mapper.sessionUserId(Secrets.sha256(priorSession));
+    String priorState = priorSession == null || priorSession.isBlank() ? "无" : prior == null ? "库里没有" : prior == userId ? "本人" : "别人";
+    String why = !newSession ? "沿用旧会话" : similar ? "同样的系统、浏览器和 IP 段见过" : null;
     // 带着自己以前的会话 Cookie 不提醒——只在已知设备从没清空过时（上线时的过渡）。清空过（安全事件、退出所有网页会话）以后，
     // 攻击者以前登录过的浏览器也带着这个客户的旧会话 Cookie，只认设备 Cookie（V51）
-    Long prior = priorSession == null || priorSession.isBlank() ? null : mapper.sessionUserId(Secrets.sha256(priorSession));
-    if (prior != null && prior == userId && !mapper.knownDevicesReset(userId)) return new Seen(token, false);
-    if (mapper.countUserSessions(userId) <= 1) return new Seen(token, false);
-    notify.toUser(userId, TEMPLATE, Map.of("device", label, "ip", TelegramWebLogin.maskIp(ip),
+    if (why == null && prior != null && prior == userId && !mapper.knownDevicesReset(userId)) why = "带着本人以前的会话 Cookie";
+    if (why == null && mapper.countUserSessions(userId) <= 1) why = "开户后第一次";
+    log.info("新设备判断 客户 {}：设备编号 {}，会话 Cookie {}，{}（{}，{}）", userId, cookieState, priorState, why == null ? "提醒" : "不提醒：" + why, label,
+        ipPrefix);
+    if (why != null) return new Seen(token, false);
+    notify.toUser(userId, TEMPLATE, Map.of("device", label, "ip", ipPrefix,
         "at", LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).format(TIME)));
-    log.info("客户 {} 第一次在这台设备上打开网页（{}），已在机器人里提醒", userId, label);
     return new Seen(token, true);
   }
 
