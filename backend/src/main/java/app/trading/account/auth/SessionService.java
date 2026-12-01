@@ -90,6 +90,17 @@ class SessionService {
   @Transactional
   void revokeAllForSecurity(long userId) {
     mapper.revokeUserSessionsWithReason(userId, "SECURITY");
+    forgetDevices(userId, "SECURITY");
+  }
+
+  /**
+   * 12/01 PR #75 跟进：清空客户的已知设备（{@link KnownDevices}），之后任何设备从机器人进网页都会重新提醒一次。
+   * 凡是走 {@link #revokeAllForSecurity} 的安全事件（换绑、解除关联、找回 / 重设提现密码完成、改提现密码、应急登录等）和「退出所有网页会话」时调用
+   */
+  @Transactional
+  void forgetDevices(long userId, String reason) {
+    mapper.deleteKnownDevices(userId);
+    mapper.upsertKnownDeviceReset(userId, reason);
   }
 
   /** 这个令牌的会话是因为什么作废的（没作废、不存在为 null） */

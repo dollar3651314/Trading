@@ -109,6 +109,8 @@ class TelegramAccounts implements TelegramAccountApi {
   @Override
   public void logoutAllWeb(long userId) {
     sessions.revokeAll(userId, null);
+    // 12/01：「退出所有网页会话」= 客户怀疑有别人在用，已知设备一起清空，之后每台设备再进都提醒一次
+    sessions.forgetDevices(userId, "LOGOUT_ALL");
   }
 
   @Override
