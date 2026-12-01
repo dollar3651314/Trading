@@ -36,7 +36,8 @@ import org.springframework.web.bind.annotation.RestController;
  *       （{@link QuoteProcessor#latestSample}），{@code sample} 为 true；{@code live} 时才取交易报价。</li>
  *   <li><b>第 3 批（TD-9 A、TY-4、AC-Q10）：生产不显示价格</b>：报价服务是 live 模式（生产）且没有明确打开 {@code FX_PUBLIC_QUOTES_SOURCE=live}
  *       （要先另谈公开展示授权、Amos 同意）时，{@code pricesHidden} 为 true，每个品种只给代码、中英文名、状态，<b>不返回价格、涨跌幅、时间</b>；
- *       官网每行显示"登录后查看实时行情"。三项授权（交易用途、登录后展示、转售）都不覆盖不登录的公开展示。</li>
+ *       官网每行显示"登录后查看实时行情"。三项授权（交易用途、登录后展示、转售）都不覆盖不登录的公开展示。
+ *       12/01：连报价服务、还不知道它的模式时（刚重启）也不显示，这时的结果不缓存。</li>
  * </ul>
  * 选轮询不用 WebSocket 的理由见技术方案：结果本来就按秒缓存，轮询简单、无状态、经过 Nginx 和限流不用特殊处理，断网恢复后自然继续。
  */
@@ -66,13 +67,16 @@ class PublicQuoteController {
   private final QuoteProcessor processor;
   private final PublicQuoteProperties props;
   private final Clock clock;
+  /** 连报价服务（trading.market.source=remote）：没收到报价服务的模式时按不知道处理（不显示价格） */
+  private final boolean remote;
   private volatile Cached cached;
 
-  PublicQuoteController(MarketApi market, QuoteProcessor processor, PublicQuoteProperties props, Clock clock) {
+  PublicQuoteController(MarketApi market, QuoteProcessor processor, PublicQuoteProperties props, Clock clock, app.trading.market.MarketProperties marketProps) {
     this.market = market;
     this.processor = processor;
     this.props = props;
     this.clock = clock;
+    this.remote = "remote".equalsIgnoreCase(marketProps.source() == null ? "" : marketProps.source().strip());
     if (props.live()) log.warn("官网公开行情展示交易报价（FX_PUBLIC_QUOTES_SOURCE=live）：真实报价源必须已有书面的公开展示授权");
     for (String code : props.symbols()) {
       if (market.symbol(code).isEmpty()) log.warn("官网公开行情配置了品种表里没有的代码 {}，忽略", code);
@@ -90,7 +94,8 @@ class PublicQuoteController {
     Cached c = cached;
     if (c == null || now.isBefore(c.at()) || !now.isBefore(c.at().plus(props.cacheTtl()))) {
       c = new Cached(now, build(now));
-      cached = c;
+      // 12/01：还不知道报价服务的模式时算出来的（价格隐藏）不缓存，知道了马上按真实模式给
+      if (!modeUnknown()) cached = c;
     }
     return c.body();
   }
@@ -100,9 +105,20 @@ class PublicQuoteController {
     cached = null;
   }
 
-  /** 生产（报价服务 live 模式）不显示价格，除非明确打开了 FX_PUBLIC_QUOTES_SOURCE=live（另谈公开展示授权、Amos 同意以后） */
+  /**
+   * 生产（报价服务 live 模式）不显示价格，除非明确打开了 FX_PUBLIC_QUOTES_SOURCE=live（另谈公开展示授权、Amos 同意以后）。
+   * 12/01 生产冒烟：trading-app 刚重启、还没收到报价服务的模式（hello）时以前当成"不是 live"，价格露出来约一分钟——
+   * 现在<b>不知道模式时也不显示</b>（fail closed）；知道是模拟模式（测试环境）后照旧显示示例行情。
+   * 不连报价服务（source=none，后端测试直接喂报价）时没有模式可等，照旧
+   */
   boolean pricesHidden() {
-    return !props.live() && processor.quoteMode().map("live"::equals).orElse(false);
+    if (props.live()) return false;
+    return modeUnknown() || processor.quoteMode().map("live"::equals).orElse(false);
+  }
+
+  /** 连报价服务、但还没收到它的模式 */
+  private boolean modeUnknown() {
+    return remote && processor.quoteMode().isEmpty();
   }
 
   private PublicQuotes build(Instant now) {
