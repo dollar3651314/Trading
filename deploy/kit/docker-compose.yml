@@ -106,6 +106,8 @@ services:
       FX_DB_POOL_SIZE: ${TR_DB_POOL_APP:-12}
       FX_COOKIE_SECURE: "true"
       FX_ENV_LABEL: test
+      # 12/02 邮件发送开关的默认值（系统配置 mail.mode 库里没有时用）：测试环境默认全部不发（Amos 选 2A，测试和生产共用一个 Resend 免费额度），后台系统配置页可以改
+      FX_MAIL_MODE_DEFAULT: ${FX_MAIL_MODE_DEFAULT:-NONE}
       FX_ID_NODE: "1"
       FX_STORAGE_DIR: /data/storage
       # 报价：连报价服务（默认 none = 不连，必须改）；内部 Key 两边同一个值（同一个 .env）

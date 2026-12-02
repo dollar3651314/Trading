@@ -3,10 +3,11 @@
  * 热钱包余额告警下限（分组 hotWallet）：0 = 不告警（默认，负责人 2026-10-17），显示为"0（不告警）"。
  * 钱包提供方可用余额告警下限（分组 payment，payment.balance.minUsdt，生产方案 v1 07 页 R-5）：同样 0 = 不告警；生产初始 5,000（Amos 11/19）。
  * Telegram 机器人（分组 telegram，TG 机器人第 1 批）：总开关 telegram.enabled（true / false）；开户名单 telegram.signup.allowIds（逗号分隔的 TG 用户编号，空 = 谁都不能开户，* = 不限）。
+ * 邮件发送开关（分组 mail，mail.mode，12/02）：全部发送 / 只发告警 / 全部不发，下拉选择；库里没有时显示环境默认（测试 NONE、生产 ALL）。
  * 修改是高危操作，二次确认并写审计。
  */
 import { useCallback } from 'react';
-import { Alert, Form, Input } from 'antd';
+import { Alert, Form, Input, Select } from 'antd';
 import { EditOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { listSystemConfigs, updateSystemConfig } from '../../api';
@@ -34,7 +35,10 @@ function valuePattern(unit: SystemConfig['unit']): RegExp {
   return /^\d+$/;
 }
 
+const MAIL_MODES = ['ALL', 'ALERTS_ONLY', 'NONE'] as const;
+
 function displayValue(c: SystemConfig, t: (k: string, o?: Record<string, unknown>) => string): string {
+  if (c.key === 'mail.mode') return (MAIL_MODES as readonly string[]).includes(c.value) ? t(`config.mailMode.${c.value}`) : c.value;
   if (ALERT_GROUPS.has(c.group) && Number(c.value) === 0) return t('config.alertOff');
   switch (c.unit) {
     case 'eth':
@@ -79,7 +83,9 @@ export function ConfigPage() {
                 : { pattern: valuePattern(c.unit), message: c.unit === 'bool' ? t('config.boolHint') : t('validation.positiveNumber') },
           ]}
           extra={
-            c.group === 'hotWallet'
+            c.key === 'mail.mode'
+              ? t('config.mailModeHint')
+              : c.group === 'hotWallet'
               ? t('config.hotWalletHint')
               : c.group === 'payment'
                 ? t('config.paymentBalanceHint')
@@ -90,7 +96,11 @@ export function ConfigPage() {
                     : undefined
           }
         >
-          <Input />
+          {c.key === 'mail.mode' ? (
+            <Select aria-label={t('config.newValue')} options={MAIL_MODES.map((m) => ({ value: m, label: t(`config.mailMode.${m}`) }))} />
+          ) : (
+            <Input />
+          )}
         </Form.Item>
       ),
       onConfirm: (v) => updateSystemConfig(c.key, String(v.value).trim(), v.reason),

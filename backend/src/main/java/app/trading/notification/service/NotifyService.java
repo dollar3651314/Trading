@@ -2,6 +2,8 @@ package app.trading.notification.service;
 
 import app.trading.account.api.AccountApi;
 import app.trading.account.api.TelegramAccountApi;
+import app.trading.common.config.ConfigKey;
+import app.trading.common.config.SystemConfig;
 import app.trading.common.error.BizException;
 import app.trading.common.error.ValidationException;
 import app.trading.common.task.TaskService;
@@ -76,13 +78,17 @@ class NotifyService implements NotifyApi, NotifyAdminApi, TelegramPrefsApi {
   private final Clock clock;
   private final WebPush webPush;
   private final NotifyProperties.Push pushProps;
+  private final String mailModeDefault;
+  private final SystemConfig config;
 
   /** 按需取（account 模块依赖通知模块，构造时直接注入会循环依赖） */
   private final ObjectProvider<AccountApi> accounts;
   private final ObjectProvider<TelegramAccountApi> telegram;
 
   NotifyService(NotifyMapper mapper, TaskService tasks, ObjectMapper json, UserEventsApi events, Clock clock, WebPush webPush, NotifyProperties props,
-      ObjectProvider<AccountApi> accounts, ObjectProvider<TelegramAccountApi> telegram) {
+      ObjectProvider<AccountApi> accounts, ObjectProvider<TelegramAccountApi> telegram, SystemConfig config) {
+    this.config = config;
+    this.mailModeDefault = props.mailModeDefault();
     this.accounts = accounts;
     this.telegram = telegram;
     this.mapper = mapper;
@@ -92,6 +98,35 @@ class NotifyService implements NotifyApi, NotifyAdminApi, TelegramPrefsApi {
     this.clock = clock;
     this.webPush = webPush;
     this.pushProps = props.push();
+  }
+
+  // ---------- 12/02 邮件发送开关（系统配置 mail.mode，Amos 选 1A 2A） ----------
+
+  static final String SKIP_MAIL_NONE = "邮件开关：全部不发";
+  static final String SKIP_MAIL_ALERTS_ONLY = "邮件开关：只发告警";
+
+  /** 现在的邮件开关：库里的值（5 秒缓存）优先，没有时用环境变量的默认值；认不出来的值按 ALL */
+  String mailMode() {
+    String v = config.text(ConfigKey.MAIL_MODE, null);
+    String m = ConfigKey.MAIL_MODE.normalize(v == null || v.isBlank() ? mailModeDefault : v).orElse(null);
+    if (m == null) m = ConfigKey.MAIL_MODE.normalize(mailModeDefault).orElse("ALL");
+    return m;
+  }
+
+  /**
+   * 这封邮件能不能发；不能发返回跳过的原因。staff：发给风控、运维邮箱的 STAFF 模板（告警），只有它们在"只发告警"时照发；
+   * 发给客户的（模板、后台手动）和按邮箱发的验证码（EMAIL_CODE，ANY）在"只发告警""全部不发"时都不发
+   */
+  String mailBlocked(boolean staff) {
+    String m = mailMode();
+    if ("NONE".equals(m)) return SKIP_MAIL_NONE;
+    if ("ALERTS_ONLY".equals(m) && !staff) return SKIP_MAIL_ALERTS_ONLY;
+    return null;
+  }
+
+  @Override
+  public String mailModeNow() {
+    return mailMode();
   }
 
   private LocalDateTime now() {
@@ -137,7 +172,10 @@ class NotifyService implements NotifyApi, NotifyAdminApi, TelegramPrefsApi {
       push(userId, pref, "TEMPLATE", t.code, title, p, null);
     }
     if (t.has("EMAIL")) {
-      if (!pref.emailEnabled) {
+      String blocked = mailBlocked(false);
+      if (blocked != null) {
+        record(userId, null, "TEMPLATE", t.code, "EMAIL", title, "SKIPPED", blocked, null);
+      } else if (!pref.emailEnabled) {
         record(userId, null, "TEMPLATE", t.code, "EMAIL", title, "SKIPPED", SKIP_EMAIL_OFF, null);
       } else if (!hasEmail(userId)) {
         record(userId, null, "TEMPLATE", t.code, "EMAIL", title, "SKIPPED", SKIP_NO_EMAIL, null);
@@ -196,6 +234,11 @@ class NotifyService implements NotifyApi, NotifyAdminApi, TelegramPrefsApi {
     Rows.TemplateRow t = mapper.template(template);
     if (t == null || "USER".equals(t.audience)) throw new IllegalArgumentException("不能按邮箱发的模板：" + template);
     String title = Render.render(t, params, Render.ZH).title();
+    String blocked = mailBlocked("STAFF".equals(t.audience));
+    if (blocked != null) {
+      record(null, to, "TEMPLATE", t.code, "EMAIL", title, "SKIPPED", blocked, null);
+      return;
+    }
     long rid = record(null, to, "TEMPLATE", t.code, "EMAIL", title, "PENDING", null, null);
     Map<String, Object> p = new LinkedHashMap<>();
     p.put("recordId", rid);
@@ -242,7 +285,10 @@ class NotifyService implements NotifyApi, NotifyAdminApi, TelegramPrefsApi {
       push(userId, pref, "MANUAL", null, tt, p, operatorId);
     }
     if (channels.contains(NotifyChannel.EMAIL)) {
-      if (!pref.emailEnabled) {
+      String blocked = mailBlocked(false);
+      if (blocked != null) {
+        record(userId, null, "MANUAL", null, "EMAIL", tt, "SKIPPED", blocked, operatorId);
+      } else if (!pref.emailEnabled) {
         record(userId, null, "MANUAL", null, "EMAIL", tt, "SKIPPED", SKIP_EMAIL_OFF, operatorId);
       } else if (!hasEmail(userId)) {
         record(userId, null, "MANUAL", null, "EMAIL", tt, "SKIPPED", SKIP_NO_EMAIL, operatorId);

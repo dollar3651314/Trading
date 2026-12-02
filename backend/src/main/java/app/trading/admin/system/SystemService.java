@@ -48,10 +48,13 @@ class SystemService {
   private final boolean e2e;
   private final app.trading.notification.api.MailApi mail;
   private final app.trading.common.health.AlertProperties alerts;
+  private final app.trading.notification.api.NotifyAdminApi notify;
   private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SystemService.class);
 
   SystemService(SystemMapper mapper, SystemConfig config, Audit audit, Clock clock, org.springframework.core.env.Environment env,
-      app.trading.notification.api.MailApi mail, app.trading.common.health.AlertProperties alerts) {
+      app.trading.notification.api.MailApi mail, app.trading.common.health.AlertProperties alerts,
+      app.trading.notification.api.NotifyAdminApi notify) {
+    this.notify = notify;
     this.e2e = env.acceptsProfiles(org.springframework.core.env.Profiles.of(app.trading.common.e2e.E2eGuard.PROFILE));
     this.mail = mail;
     this.alerts = alerts;
@@ -151,7 +154,11 @@ class SystemService {
   // ---------- 系统配置 ----------
 
   List<ConfigView> configs() {
-    return config.list().stream().filter(e -> e.key().configPage).map(e -> new ConfigView(e.key().key, e.value(), e.key().unit.api(), e.key().group, AdminUserService.time(e.updatedAt()))).toList();
+    // 邮件开关（12/02）库里没有这一行时显示现在实际用的环境默认值（测试 NONE、生产 ALL）
+    return config.list().stream().filter(e -> e.key().configPage)
+        .map(e -> new ConfigView(e.key().key, e.key() == ConfigKey.MAIL_MODE && e.value().isBlank() ? notify.mailModeNow() : e.value(), e.key().unit.api(),
+            e.key().group, AdminUserService.time(e.updatedAt())))
+        .toList();
   }
 
   /**

@@ -1078,7 +1078,8 @@ export interface SystemConfig {
   /** eth / bnb / trx：热钱包手续费币的告警下限 */
   unit: 'usdt' | 'hours' | 'minutes' | 'count' | 'percent' | 'text' | 'bool' | 'eth' | 'bnb' | 'trx';
   /** hotWallet：热钱包余额告警下限（0 = 不告警，原型）；payment：钱包提供方可用余额告警下限（0 = 不告警，生产方案 v1 07 页 R-5） */
-  group: 'withdraw' | 'deposit' | 'security' | 'adjust' | 'notify' | 'hotWallet' | 'payment' | 'telegram' | 'fxLimit';
+  /** mail：12/02 邮件发送开关 mail.mode（ALL / ALERTS_ONLY / NONE） */
+  group: 'withdraw' | 'deposit' | 'security' | 'adjust' | 'notify' | 'hotWallet' | 'payment' | 'telegram' | 'fxLimit' | 'mail';
   /** 从没改过时为空 */
   updatedAt: string | null;
 }
