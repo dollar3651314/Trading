@@ -269,7 +269,9 @@
     "notInPositions": "{{symbol}} won't appear in your positions",
     "btnPaused": "Opening paused",
     "btnClosed": "Market closed",
-    "fxHint": "FX orders up to {{limit}} USD each (about {{lots}} lots)"
+    "fxHint": "FX orders up to {{limit}} USD each (about {{lots}} lots)",
+    "fxHintUser": "FX total up to {{limit}} USD; {{room}} USD left (about {{lots}} lots)",
+    "fxNoRoom": "Not enough FX allowance to place an order right now"
   },
   "units": {
     "baseCcy": "{{n}} {{ccy}}/lot",
@@ -1134,7 +1136,10 @@
       "min": "At least {{v}}",
       "maxLots": "At most {{v}} (max {{lots}} lots per order)",
       "fxOrderMax": "Enter at most {{v}} (FX orders up to {{limit}} USD each)",
-      "fxUserMax": "Enter at most {{v}} (FX total up to {{limit}} USD; {{room}} USD left)"
+      "fxUserMax": "Enter at most {{v}} (FX total up to {{limit}} USD; {{room}} USD left)",
+      "fxNoRoom": "Not enough FX allowance for the minimum volume",
+      "fxMarginMaxOrder": "Margin cannot exceed {{v}}, the most the FX per-order limit allows",
+      "fxMarginMaxUser": "Margin cannot exceed {{v}}, the most your remaining FX allowance allows"
     },
     "tag": "By amount"
   }

@@ -7,6 +7,8 @@ import { SYMBOL_SEEDS } from '../../mocks/data/symbols';
 import { fxMock, getAccount } from '../../mocks/trading';
 import { renderPage } from '../../test/renderApp';
 import { OrderPanel } from '../OrderPanel';
+import { ModifyOrderDialog } from '../PositionDialogs';
+import { db } from '../../mocks/db';
 
 const eur = SYMBOL_SEEDS.find((s) => s.info.code === 'EURUSD')!.info;
 const xau = SYMBOL_SEEDS.find((s) => s.info.code === 'XAUUSD')!.info;
@@ -65,6 +67,47 @@ describe('外汇限额（按手数）', () => {
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getAllByRole('button').find((b) => /确认/.test(b.textContent ?? ''))!);
     expect(await screen.findByTestId('lots-fx-err')).toHaveTextContent('外汇单笔最多 2,000 USD');
+  });
+});
+
+describe('PR #89 审查（按手数）', () => {
+  it('卡在合计上限时提示写合计（不写"单笔"）', async () => {
+    fxMock.limits = { maxOrderUsd: '5000000', maxUserUsd: '100000000' };
+    const used = Number((await getAccount()).fx!.usedUsd);
+    const limit = Math.ceil(used) + 2500;
+    fxMock.limits = { maxOrderUsd: '5000000', maxUserUsd: String(limit) };
+    renderPage(<OrderPanel symbol={eur} inline />, '/trade/EURUSD');
+    const hint = await screen.findByTestId('lots-fx-hint');
+    expect(hint).toHaveTextContent(`外汇持仓合计最多 ${limit.toLocaleString('en-US')} USD，还可以下`);
+    expect(hint).toHaveTextContent('（约 0.02 手）');
+    expect(hint).not.toHaveTextContent('单笔');
+  });
+
+  it('额度不够最小手数：不显示"0.01 – 0.01"和"约 0.00 手"，只说额度不足，不能提交', async () => {
+    fxMock.limits = { maxOrderUsd: '500', maxUserUsd: '100000000' };
+    renderPage(<OrderPanel symbol={eur} inline />, '/trade/EURUSD');
+    expect(await screen.findByTestId('lots-fx-err')).toHaveTextContent('外汇额度不足，暂时不能下单');
+    expect(screen.queryByTestId('lots-fx-hint')).toBeNull();
+    expect(document.querySelector('.lots-range')).toHaveTextContent('—');
+    fireEvent.change(screen.getByLabelText('数量（手）', { exact: false }), { target: { value: '0.01' } });
+    expect(screen.getByTestId('lots-fx-err')).toHaveTextContent('外汇额度不足');
+    fireEvent.click(screen.getByRole('button', { name: /买入.*EURUSD|EURUSD.*买入/ }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('改挂单被外汇限额拒：弹窗里写上限（带数值）', async () => {
+    fxMock.limits = { maxOrderUsd: '2000', maxUserUsd: '100000000' };
+    const order = { id: 'fx-mod-1', symbol: 'EURUSD', side: 'buy' as const, lots: '0.01', leverage: 100, limitPrice: '1.10000', takeProfit: null, stopLoss: null,
+      frozenMargin: '11.00', createdAt: new Date().toISOString() };
+    db.orders.unshift(order as never);
+    try {
+      renderPage(<ModifyOrderDialog order={order as never} symbol={eur} onClose={() => {}} />, '/trade/EURUSD');
+      fireEvent.change(screen.getByLabelText('数量（手）', { exact: false }), { target: { value: '0.05' } });
+      fireEvent.click(screen.getByRole('button', { name: '保存' }));
+      expect(await screen.findByText('外汇单笔最多 2,000 USD')).toBeInTheDocument();
+    } finally {
+      db.orders.splice(db.orders.findIndex((o) => o.id === 'fx-mod-1'), 1);
+    }
   });
 });
 

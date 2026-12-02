@@ -3,7 +3,7 @@
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { errorKey } from '../api/errors';
+import { errorText } from '../api/errors';
 import { addMargin, cancelOrder, closePosition, modifyOrder, updateTpSl } from '../api/trading';
 import type { PendingOrder, Position, SymbolInfo } from '../api/types';
 import { useAccount, useToast } from '../app/contexts';
@@ -28,7 +28,8 @@ function useAction() {
       if (okTitle) toast.show({ tone: 'success', title: okTitle });
       onOk?.();
     } catch (e) {
-      setError(t(errorKey(e)));
+      // 外汇限额的拒单带上限和还能下多少（PR #89 审查）
+      setError(errorText(t, e));
     } finally {
       setBusy(false);
     }

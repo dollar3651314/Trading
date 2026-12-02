@@ -50,7 +50,7 @@ export function LotsField({ f, symbol, chips = LOT_CHIPS, big }: { f: OrderFormS
       <div className="field-label">
         <label htmlFor="lots-input">{t('order.lots')}</label>
         <em className="lots-range">
-          {formatLots(symbol.minLots)} – {formatLots(f.lotsMaxShown)}
+          {f.lotsMaxShown === null ? '—' : `${formatLots(symbol.minLots)} – ${formatLots(f.lotsMaxShown)}`}
         </em>
       </div>
       <div className={`stepper${big ? ' big' : ''}${f.shown.lots ? ' invalid' : ''}`}>

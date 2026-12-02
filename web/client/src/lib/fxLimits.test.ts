@@ -63,3 +63,25 @@ describe('后端拒单的文字', () => {
     expect(errorText(t, new ApiError('network'))).toBe('errors.network');
   });
 });
+
+describe('PR #89 审查：几个限额取最小、额度不够最小手数、本金超过限额内能下的', () => {
+  const S = { contractSize: '100000', minLots: '0.01', maxLots: '50', lotStep: '0.01', feeRate: '0.00007' };
+  const st = (p: Partial<AmountState>): AmountState => ({ side: 'buy', margin: '20', mode: 'typed', k: 100, value: '', ...p });
+  const m = (fx: ReturnType<typeof fxCaps>) => ({ bid: 1.1249, ask: 1.125, usdRate: 1, available: 1e9, fx });
+  const order2000 = fxCaps({ category: 'fx' }, { maxOrderUsd: '2000', maxUserUsd: '10000', usedUsd: '0' });
+
+  it('金额 6,000,000（超过最大手数 50 手约 5,625,000）：报外汇单笔"最多填 2,000"，不是"最多填 5,62x,xxx"', () => {
+    expect(evaluate(st({ value: '6000000' }), S, m(order2000))).toEqual({ ok: false, error: { field: 'value', key: 'fxOrderMax', max: 2000, limit: 2000 } });
+  });
+
+  it('本金 1,500、单笔上限 2,000：限额内最多 0.01 手约 1,125，比本金小 → 本金那里一条"不能超过 1,125"，不报"不能少于本金"', () => {
+    expect(evaluate(st({ margin: '1500', value: '2000' }), S, m(order2000))).toEqual({ ok: false, error: { field: 'margin', key: 'fxMarginMax', max: 1125, by: 'order' } });
+  });
+
+  it('合计只剩 499（不够 0.01 手约 1,125）：一条"外汇额度不够下最小手数"，不出现"最少 / 最多"互相矛盾', () => {
+    const fx = fxCaps({ category: 'fx' }, { maxOrderUsd: '2000', maxUserUsd: '10000', usedUsd: '9501' });
+    expect(evaluate(st({ value: '400' }), S, m(fx))).toEqual({ ok: false, error: { field: 'value', key: 'fxNoRoom' } });
+    expect(evaluate(st({ value: '5000' }), S, m(fx))).toEqual({ ok: false, error: { field: 'value', key: 'fxNoRoom' } });
+  });
+});
+

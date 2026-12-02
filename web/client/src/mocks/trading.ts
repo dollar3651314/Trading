@@ -122,8 +122,9 @@ export function placeOrder(req: PlaceOrderRequest): Promise<PlaceOrderResult> {
 
     const price = req.type === 'market' ? dec(execPrice(req.side, q)) : dec(req.limitPrice!);
     const est = estimateOrder({ symbol: info, price, lots: dec(req.lots), leverage, side: req.side, quoteToUsd: q.quoteToUsd });
-    checkFx(info, est.notional);
+    // 和后端顺序一致：先单客户 300 万，再外汇限额（OrderService.place）
     if (cmp(add(totalNotionalUsd(), est.notional), dec(POSITION_LIMIT_USD)) > 0) throw new ApiError('positionLimit');
+    checkFx(info, est.notional);
     if (cmp(add(est.margin, est.fee), availableNow()) > 0) throw new ApiError('insufficientBalance');
 
     const margin = toFixed(est.margin, 2);
@@ -164,8 +165,8 @@ function placeAmount(req: PlaceOrderRequest, info: NonNullable<ReturnType<typeof
   const notional = notionalUsd(price, lots, info.contractSize, rate);
   if (cmp(notional, margin) < 0) throw new ApiError('amountBelowMargin');
   const fee = mul(notional, dec(info.feeRate));
-  checkFx(info, notional);
   if (cmp(add(totalNotionalUsd(), notional), dec(POSITION_LIMIT_USD)) > 0) throw new ApiError('positionLimit');
+  checkFx(info, notional);
   if (cmp(add(margin, fee), availableNow()) > 0) throw new ApiError('insufficientBalance');
   const dist = div(margin, mul(mul(lots, dec(info.contractSize)), dec(rate)));
   let liq = req.side === 'buy' ? sub(price, dist) : add(price, dist);
@@ -323,6 +324,8 @@ export function modifyOrder(id: string, patch: { limitPrice: string; lots: strin
     const info = symbolInfo(o.symbol)!;
     const q = quote(o.symbol)!;
     const est = estimateOrder({ symbol: info, price: dec(patch.limitPrice), lots: dec(patch.lots), leverage: o.leverage, side: o.side, quoteToUsd: q.quoteToUsd });
+    // 改挂单也检查外汇限额（和后端 OrderService.modify 一致）
+    checkFx(info, est.notional);
     const delta = sub(est.margin, dec(o.frozenMargin));
     if (cmp(delta, availableNow()) > 0) throw new ApiError('insufficientBalance');
     db.account.orderFrozen = toFixed(add(dec(db.account.orderFrozen), delta), 2);

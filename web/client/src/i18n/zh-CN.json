@@ -269,7 +269,9 @@
     "notInPositions": "{{symbol}} 不会出现在你的持仓里",
     "btnPaused": "暂停开仓",
     "btnClosed": "休市中",
-    "fxHint": "外汇单笔最多 {{limit}} USD（约 {{lots}} 手）"
+    "fxHint": "外汇单笔最多 {{limit}} USD（约 {{lots}} 手）",
+    "fxHintUser": "外汇持仓合计最多 {{limit}} USD，还可以下 {{room}} USD（约 {{lots}} 手）",
+    "fxNoRoom": "外汇额度不足，暂时不能下单"
   },
   "units": {
     "baseCcy": "{{n}} {{ccy}}/手",
@@ -1134,7 +1136,10 @@
       "min": "最少填 {{v}}",
       "maxLots": "最多填 {{v}}（单笔最多 {{lots}} 手）",
       "fxOrderMax": "最多填 {{v}}（外汇单笔最多 {{limit}} USD）",
-      "fxUserMax": "最多填 {{v}}（外汇持仓合计最多 {{limit}} USD，还可以下 {{room}} USD）"
+      "fxUserMax": "最多填 {{v}}（外汇持仓合计最多 {{limit}} USD，还可以下 {{room}} USD）",
+      "fxNoRoom": "外汇额度不够下最小手数",
+      "fxMarginMaxOrder": "本金不能超过外汇单笔上限内能下的 {{v}}",
+      "fxMarginMaxUser": "本金不能超过外汇剩余额度内能下的 {{v}}"
     },
     "tag": "按金额"
   }

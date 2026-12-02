@@ -6,7 +6,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { errorKey, errorText } from '../api/errors';
-import { fxCaps, fxMaxLots, fxProblem } from '../lib/fxLimits';
+import { fxCaps, fxMaxLots, fxMaxUsd, fxProblem } from '../lib/fxLimits';
 import { placeOrder } from '../api/trading';
 import type { Side, SymbolInfo } from '../api/types';
 import { useAccount, useToast } from '../app/contexts';
@@ -75,17 +75,25 @@ export function useOrderForm(symbol: SymbolInfo, initialSide: Side, onDone?: () 
   const perLotUsd = rate && refPrice && isDecimalString(refPrice) ? Number(refPrice) * Number(symbol.contractSize) * Number(rate) : null;
   const fxLots = fx && perLotUsd ? fxMaxLots(fx, perLotUsd, symbol.lotStep) : null;
   const usdText = (n: number) => formatAmount(String(n), { dp: Number.isInteger(n) ? 0 : 2 });
-  const fxHint = fx
-    ? t('order.fxHint', { limit: usdText(fx.orderUsd), lots: fxLots === null ? '—' : formatLots(toFixed(dec(String(fxLots)), lotDecimals(symbol))) })
-    : null;
+  // 限额内连最小手数都下不了：不显示"0.01 – 0.01""约 0.00 手"，只说额度不足，不能提交（PR #89 审查）
+  const fxNoRoom = fxLots !== null && fxLots < Number(symbol.minLots) - 1e-12;
+  const fxLotsText = fxLots === null ? '—' : formatLots(toFixed(dec(String(fxLots)), lotDecimals(symbol)));
+  const fxBy = fx ? fxMaxUsd(fx).by : null;
+  const fxHint = !fx || fxNoRoom
+    ? null
+    : fxBy === 'user'
+      ? t('order.fxHintUser', { limit: usdText(fx.userUsd), room: usdText(fx.roomUsd), lots: fxLotsText })
+      : t('order.fxHint', { limit: usdText(fx.orderUsd), lots: fxLotsText });
   const fxWhich = fx && est ? fxProblem(fx, toNumber(est.notional)) : null;
-  const fxError = fxWhich === 'order'
-    ? t('errors.fxOrderLimitN', { limit: usdText(fx!.orderUsd) })
-    : fxWhich === 'user'
-      ? t('errors.fxUserLimitN', { limit: usdText(fx!.userUsd), room: usdText(fx!.roomUsd) })
-      : null;
-  /** 手数范围的上限：品种最大手数，外汇再按限额（不低于最小手数，低于时靠红字说明） */
-  const lotsMaxShown = fxLots !== null && fxLots < Number(symbol.maxLots) ? toFixed(dec(String(Math.max(fxLots, Number(symbol.minLots)))), lotDecimals(symbol)) : symbol.maxLots;
+  const fxError = fxNoRoom
+    ? t('order.fxNoRoom')
+    : fxWhich === 'order'
+      ? t('errors.fxOrderLimitN', { limit: usdText(fx!.orderUsd) })
+      : fxWhich === 'user'
+        ? t('errors.fxUserLimitN', { limit: usdText(fx!.userUsd), room: usdText(fx!.roomUsd) })
+        : null;
+  /** 手数范围的上限：品种最大手数，外汇再按限额；额度不足时为空（范围显示"—"） */
+  const lotsMaxShown: string | null = fxNoRoom ? null : fxLots !== null && fxLots < Number(symbol.maxLots) ? toFixed(dec(String(fxLots)), lotDecimals(symbol)) : symbol.maxLots;
   /** 手数下面的那一条：表单校验的错误优先，其次外汇限额（提前显示），再其次服务端的外汇拒单 */
   const lotsExtra = errors.lots?.length ? null : (fxError ?? lotsReject);
 
