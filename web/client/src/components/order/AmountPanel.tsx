@@ -118,6 +118,21 @@ function AmountForm({ f, symbol }: { f: AmountFormState; symbol: SymbolInfo }) {
           <span className="pre">{t('amount.use')}</span>
           <input id="am-margin" inputMode="decimal" autoComplete="off" placeholder={t('amount.marginPlaceholder')} value={st.margin} onChange={(e) => f.setMargin(e.target.value)} aria-invalid={!!mErr} data-testid="am-margin" />
           <span className="suf">USDT</span>
+          {/* 12/02 "全部"：本金填成能下单的最大数，选中后跟着倍数、买卖、可用重算；自己改本金就取消 */}
+          <button
+            type="button"
+            className={`all${f.all ? ' on' : ''}`}
+            aria-pressed={f.all}
+            aria-disabled={f.allDisabled}
+            aria-label={t('amount.allAria')}
+            onClick={(e) => {
+              e.preventDefault();
+              f.chooseAll();
+            }}
+            data-testid="am-all"
+          >
+            {t('amount.all')}
+          </button>
         </label>
         {mErr && (
           <p className="am-err" role="alert" data-testid="am-margin-err">

@@ -173,6 +173,44 @@ export function maxMargin(st: AmountState, s: AmountSymbol, m: AmountMarket): nu
   return lo / 100;
 }
 
+/**
+ * 本金"全部"（12/02 Amos 批，原型 amount-mode/all-balance）：本金能填的最大数（按分二分查找，不用公式估）。
+ * 只看"上限"类条件，都随本金单调：
+ * <ul>
+ *   <li>本金 + 手续费 ≤ 可用。手续费按<b>生产的取整</b>算：先就近取整到步长（quoteFor），实际金额少于本金时再往上加（quoteNotBelow）——原型没有这一步；</li>
+ *   <li>档位时金额 = 本金 × 倍数，不超过最大手数和外汇限额（只填到上限够用的本金，"全部"自己不制造错误）；外汇限额内能下的实际金额不能小于本金；</li>
+ *   <li>自己填金额时本金不超过金额。</li>
+ * </ul>
+ * 一个都不满足（只会在可用只有几分钱、连手续费都不够时出现）：填满可用，交给原有的提示。可用不到 0.01 返回空（按钮置灰）。
+ * 返回本金输入框的文字（整数不带小数，否则两位）。
+ */
+export function allMargin(st: AmountState, s: AmountSymbol, m: AmountMarket): string | null {
+  if (!(m.available >= 0.01)) return null;
+  const top = Math.floor(m.available * 100 + 1e-6);
+  const capN = Math.min(maxNotional(st.side, s, m), m.fx ? Math.floor(fxMaxUsd(m.fx).usd * 100) / 100 : Infinity);
+  const fxq = fxCapQuote(st.side, s, m);
+  const ok = (c: number) => {
+    const M = c / 100;
+    const N = amountFor(st, M);
+    if (N === null || Number.isNaN(N) || N <= 0) return M <= m.available + 1e-9;
+    if (st.mode === 'snap' && N > capN + 1e-9) return false;
+    if (st.mode === 'typed' && N < M) return false;
+    if (fxq && M > fxq.notional + 1e-9) return false;
+    const q = quoteNotBelow(st.side, s, m, quoteFor(st.side, s, m, N), M);
+    if (q === null) return false;
+    return M + q.fee <= m.available + 1e-9;
+  };
+  let lo = 0;
+  let hi = top;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ok(mid)) lo = mid;
+    else hi = mid - 1;
+  }
+  if (lo === 0) lo = top;
+  return lo % 100 === 0 ? String(lo / 100) : (lo / 100).toFixed(2);
+}
+
 /** 校验和计算（原型 evaluate 的移植）。本金、金额都没填时没有错误也不能提交 */
 /**
  * 外汇限额内按当前价格最多能下的实际金额（步数 × 每步金额，按分向下取整）和最多几步；不是外汇或没给限额为空

@@ -1141,6 +1141,8 @@
       "fxMarginMaxOrder": "Margin cannot exceed {{v}}, the most the FX per-order limit allows",
       "fxMarginMaxUser": "Margin cannot exceed {{v}}, the most your remaining FX allowance allows"
     },
-    "tag": "By amount"
+    "tag": "By amount",
+    "all": "All",
+    "allAria": "Use all available balance as margin"
   }
 }
