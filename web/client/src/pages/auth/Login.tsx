@@ -9,6 +9,7 @@ import { PasswordField, TextField } from '../../components/Form';
 import { hasErrors, validateLogin } from '../../lib/validators';
 import { EmergencyLogin } from '../tg/EmergencyLogin';
 import { AuthLayout } from './AuthLayout';
+import { safeInternalPath } from '../../lib/safePath';
 
 export default function Login() {
   const { t } = useTranslation();
@@ -31,8 +32,8 @@ export default function Login() {
     setBusy(true);
     try {
       setSession(await login(email, password));
-      const from = (location.state as { from?: string } | null)?.from;
-      navigate(from && from !== '/login' ? from : '/', { replace: true });
+      const from = safeInternalPath((location.state as { from?: string } | null)?.from);
+      navigate(from !== '/login' ? from : '/', { replace: true });
     } catch (err) {
       setError(t(errorKey(err)));
     } finally {
