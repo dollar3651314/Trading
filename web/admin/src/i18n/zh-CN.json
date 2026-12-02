@@ -367,7 +367,13 @@
     "sub": "只列出真正生效的配置项",
     "title": "系统配置",
     "updatedAt": "更新时间",
-    "value": "当前值"
+    "value": "当前值",
+    "mailMode": {
+      "ALL": "全部发送",
+      "ALERTS_ONLY": "只发告警",
+      "NONE": "全部不发"
+    },
+    "mailModeHint": "只发告警：只发给风控、运维邮箱的告警邮件，发给客户的邮件（含验证码）不发；全部不发：所有邮件都不发。不发的在通知记录里显示\"已跳过\"和原因；站内信、推送、Telegram 不受影响。测试环境和生产共用一个邮件额度。"
   },
   "configGroup": {
     "adjust": "余额调整",
@@ -378,7 +384,8 @@
     "payment": "钱包提供方余额告警",
     "security": "安全",
     "telegram": "Telegram 机器人",
-    "withdraw": "出金"
+    "withdraw": "出金",
+    "mail": "邮件"
   },
   "configKey": {
     "adjust_dailyLimit": "余额调整每日上限",
@@ -415,7 +422,8 @@
     "withdraw_minAmount": "单笔最小提现",
     "telegram_withdraw_dailyLimit": "Telegram 每天提现额度（没绑邮箱）",
     "telegram_withdraw_dailyLimitEmail": "Telegram 每天提现额度（绑了邮箱）",
-    "withdraw_freeze_platformAlertPerHour": "网页申请冻结提现：1 小时内成功冻结超过多少个发告警"
+    "withdraw_freeze_platformAlertPerHour": "网页申请冻结提现：1 小时内成功冻结超过多少个发告警",
+    "mail_mode": "邮件发送开关"
   },
   "customerStatus": {
     "active": "正常",

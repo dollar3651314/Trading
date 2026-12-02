@@ -13,7 +13,16 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  */
 @ConfigurationProperties("trading.notify")
 record NotifyProperties(@DefaultValue("true") boolean workerEnabled, @DefaultValue Mail mail, @DefaultValue Push push,
-    @DefaultValue("30m") java.time.Duration telegramResumeWithin) {
+    @DefaultValue("30m") java.time.Duration telegramResumeWithin, @DefaultValue("ALL") String mailModeDefault) {
+
+  /** 有两个构造器时告诉 Spring 绑定用这个（全部字段） */
+  @org.springframework.boot.context.properties.bind.ConstructorBinding
+  NotifyProperties {}
+
+  /** mailModeDefault（12/02 邮件开关的默认值）不给时是 ALL（测试用的旧构造） */
+  NotifyProperties(boolean workerEnabled, Mail mail, Push push, java.time.Duration telegramResumeWithin) {
+    this(workerEnabled, mail, push, telegramResumeWithin, "ALL");
+  }
 
   /**
    * @param security STARTTLS（一般是 587 端口）、SSL（一般是 465 端口）或 NONE（只在测试里用）

@@ -367,7 +367,13 @@
     "sub": "Only settings that are actually in effect",
     "title": "System config",
     "updatedAt": "Updated",
-    "value": "Value"
+    "value": "Value",
+    "mailMode": {
+      "ALL": "Send all",
+      "ALERTS_ONLY": "Alerts only",
+      "NONE": "Send none"
+    },
+    "mailModeHint": "Alerts only: only alert emails to the risk / ops inboxes are sent; customer emails (including verification codes) are not. Send none: no email at all. Skipped emails show as \"Skipped\" with a reason in notification records; inbox, push and Telegram are not affected. Test and production share one email quota."
   },
   "configGroup": {
     "adjust": "Balance adjustment",
@@ -378,7 +384,8 @@
     "payment": "Wallet provider balance alert",
     "security": "Security",
     "telegram": "Telegram bot",
-    "withdraw": "Withdrawals"
+    "withdraw": "Withdrawals",
+    "mail": "Email"
   },
   "configKey": {
     "adjust_dailyLimit": "Daily adjustment limit",
@@ -415,7 +422,8 @@
     "withdraw_minAmount": "Minimum withdrawal",
     "telegram_withdraw_dailyLimit": "Telegram daily withdrawal quota (no email)",
     "telegram_withdraw_dailyLimitEmail": "Telegram daily withdrawal quota (with email)",
-    "withdraw_freeze_platformAlertPerHour": "Web withdrawal-freeze requests: alert when more than this many succeed within an hour"
+    "withdraw_freeze_platformAlertPerHour": "Web withdrawal-freeze requests: alert when more than this many succeed within an hour",
+    "mail_mode": "Email sending"
   },
   "customerStatus": {
     "active": "Active",
