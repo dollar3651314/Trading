@@ -10,7 +10,7 @@ import { ArrowLeftOutlined, LockOutlined, UnlockOutlined, DollarOutlined, EditOu
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { adjustBalance, cancelHeldWithdrawal, changeCustomerTelegram, getAdjustLimits, getCustomer, releaseHeldWithdrawal, setCustomerFrozen, unfreezeCustomerWithdraw, updateCustomerProfile } from '../../api';
-import { freezesOf, type ClosedPosition, type HeldWithdrawal, type LedgerEntry, type Position } from '../../api/types';
+import { freezesOf, type ClosedPosition, type HeldWithdrawal, type LedgerEntry, type OrderMode, type Position } from '../../api/types';
 import { closedColumns } from '../trading/closedColumns';
 import { useApi } from '../../hooks/useApi';
 import { useHighRisk } from '../../hooks/useConfirmDialogs';
@@ -20,6 +20,7 @@ import { ErrorState } from '../../components/ErrorState';
 import { DataTable } from '../../components/DataTable';
 import { PermButton } from '../../components/PermButton';
 import { Pill } from '../../components/Pill';
+import { OrderModeTag } from '../../components/OrderModeTag';
 import { Amount, Num } from '../../components/Num';
 import { customerTone, kycTone } from '../../utils/status';
 import { formatAmount, subtractAmounts } from '../../utils/money';
@@ -449,6 +450,7 @@ export function CustomerDetailPage() {
                 { title: t('trading.positionId'), dataIndex: 'id', render: (v: string) => <Num>{v}</Num> },
                 { title: t('trading.symbol'), dataIndex: 'symbol', render: (v: string) => <b>{v}</b> },
                 { title: t('trading.side'), dataIndex: 'side', render: (v: string) => <span className={v === 'buy' ? 'up' : 'down'}>{t(`side.${v}`)}</span> },
+                { title: t('orderMode.title'), dataIndex: 'orderMode', render: (v?: OrderMode) => <OrderModeTag mode={v} /> },
                 { title: t('trading.lots'), dataIndex: 'lots', align: 'right', render: (v: string) => <Num>{v}</Num> },
                 { title: t('trading.openPrice'), dataIndex: 'openPrice', align: 'right', render: (v: string) => <Num>{v}</Num> },
                 { title: t('trading.margin'), dataIndex: 'margin', align: 'right', render: (v: string) => <Amount value={v} /> },

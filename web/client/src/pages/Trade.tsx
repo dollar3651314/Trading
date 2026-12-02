@@ -289,7 +289,7 @@ export default function Trade() {
       s
         ? positions
             .filter((p) => p.symbol === s.code)
-            .map((p) => ({ price: Number(p.openPrice), label: `${t(`side.${p.side}Short`)} ${formatDecimal(p.lots, 2)} @ ${formatPrice(p.openPrice, s.digits)}` }))
+            .map((p) => ({ price: Number(p.openPrice), label: `${t(`side.${p.side}Short`)} ${formatLots(p.lots)} @ ${formatPrice(p.openPrice, s.digits)}` }))
         : [],
     [positions, s, t],
   );

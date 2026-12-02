@@ -61,6 +61,8 @@ import { OrderPanel } from '../components/OrderPanel';
 import { SYMBOL_SEEDS } from '../mocks/data/symbols';
 
 describe('下单面板手数', () => {
+  // 12/01：黄金默认按金额（后台设置）；这里测的是按手数的下单面板
+  beforeEach(() => localStorage.setItem('fx.orderMode.XAUUSD', 'lots'));
   it('输入框、预估和确认按钮始终使用同一个手数', async () => {
     const xau = SYMBOL_SEEDS.find((s) => s.info.code === 'XAUUSD')!.info;
     renderPage(<OrderPanel symbol={xau} inline />, '/trade/XAUUSD');

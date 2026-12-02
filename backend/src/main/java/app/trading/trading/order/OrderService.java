@@ -53,9 +53,11 @@ class OrderService {
   private final SystemConfig config;
   private final Snowflake ids;
   private final MeterRegistry metrics;
+  private final Shortfalls shortfalls;
 
   OrderService(OrderMapper mapper, LedgerApi ledger, MarketApi market, RiskApi risk, TradingProperties props, TransactionTemplate tx, Clock clock, Funds funds,
-      PositionService positions, TradingEvents events, SystemConfig config, Snowflake ids, MeterRegistry metrics) {
+      PositionService positions, TradingEvents events, SystemConfig config, Snowflake ids, MeterRegistry metrics, Shortfalls shortfalls) {
+    this.shortfalls = shortfalls;
     this.mapper = mapper;
     this.ledger = ledger;
     this.market = market;
@@ -71,10 +73,19 @@ class OrderService {
     this.metrics = metrics;
   }
 
-  /** 校验通过后的请求 */
-  private record Checked(SymbolSpec spec, boolean limit, Side side, BigDecimal lots, int leverage, BigDecimal limitPrice, BigDecimal tp, BigDecimal sl) {}
+  /** 校验通过后的请求；amount = 按金额（12/01），这时 leverage 为空、margin 是客户填的本金 */
+  private record Checked(SymbolSpec spec, boolean limit, Side side, BigDecimal lots, BigDecimal leverage, BigDecimal limitPrice, BigDecimal tp, BigDecimal sl,
+      boolean amount, BigDecimal margin) {}
+
+  /** 倍数字段 DECIMAL(12,2) 能存的最大值（技术上限，不是风控上限：按金额不设杠杆上限，Amos 12/01） */
+  static final BigDecimal LEVERAGE_STORAGE_MAX = new BigDecimal("9999999999.99");
 
   PlaceOrder.Result place(long userId, PlaceOrder req) {
+    return place(userId, req, null);
+  }
+
+  /** clientIp：下单时的客户端 IP（V54，记在订单上，后台风控配对用；客户接口不返回） */
+  PlaceOrder.Result place(long userId, PlaceOrder req, String clientIp) {
     if (req.clientOrderId() != null) {
       OrderRow existing = mapper.findByClientId(userId, req.clientOrderId());
       if (existing != null) return resultOf(existing);
@@ -89,10 +100,13 @@ class OrderService {
     // 对客户都是同一个原因"品种暂停开仓"，不暴露风控和报价源信息（T5）
     if (spec.openPaused() || risk.symbolOpenPaused(spec.code()) || market.quoteDeviationPaused(spec.code())) throw reject("SYMBOL_PAUSED", "品种暂停开仓");
     if (risk.globalOpenPaused()) throw reject("GLOBAL_PAUSED", "全局暂停开仓");
+    // 12/01 按金额（V54）：自动暂停打开（默认关）、这个品种当日穿仓合计达到阈值时，只拒按金额开仓，客户看到的同样是"品种暂停开仓"
+    if (c.amount() && shortfalls.amountPaused(spec.code())) throw reject("SYMBOL_PAUSED", "品种暂停开仓");
     MarketQuote q = market.quote(spec.code()).filter(MarketQuote::executable)
         .orElseThrow(() -> reject("QUOTE_UNAVAILABLE", "报价暂不可用"));
     BigDecimal rate = market.liveUsdRate(spec.quoteCcy()).orElseThrow(() -> reject("RATE_STALE", "汇率失效"));
-    if (c.leverage() > spec.maxLeverage()) throw reject("LEVERAGE_EXCEEDED", "超过杠杆上限");
+    // 12/01 按金额：不设杠杆上限（Amos），客户端传来的 leverage 一律不看，倍数由服务端按成交价算
+    if (!c.amount() && c.leverage().compareTo(BigDecimal.valueOf(spec.maxLeverage())) > 0) throw reject("LEVERAGE_EXCEEDED", "超过杠杆上限");
 
     BigDecimal price = c.limit() ? c.limitPrice() : c.side().openPrice(q);
     ValidationException.Collector dir = new ValidationException.Collector();
@@ -100,7 +114,18 @@ class OrderService {
     dir.throwIfAny();
 
     BigDecimal notional = OrderCalc.notionalUsd(price, c.lots(), spec.contractSize(), rate);
-    BigDecimal margin = OrderCalc.margin(notional, c.leverage());
+    BigDecimal leverage;
+    BigDecimal margin;
+    if (c.amount()) {
+      // 按金额（12/01）：保证金就是客户填的本金；订单价值不能小于本金（倍数 ≥ 1）
+      margin = c.margin();
+      if (notional.compareTo(margin) < 0) throw reject("AMOUNT_BELOW_MARGIN", "下单金额不能小于本金");
+      leverage = OrderCalc.leverageOf(notional, margin);
+      if (leverage.compareTo(LEVERAGE_STORAGE_MAX) > 0) throw reject("POSITION_LIMIT", "超过持仓上限");
+    } else {
+      leverage = c.leverage();
+      margin = OrderCalc.margin(notional, leverage);
+    }
     BigDecimal fee = OrderCalc.fee(notional, spec.feeRate());
 
     PlaceOrder.Result result = tx.execute(st -> {
@@ -124,11 +149,14 @@ class OrderService {
       o.publicNo = ids.next();
       o.userId = userId;
       o.clientOrderId = req.clientOrderId();
+      o.clientIp = clientIp == null || clientIp.length() > 45 ? null : clientIp;
       o.symbol = spec.code();
       o.orderType = c.limit() ? "LIMIT" : "MARKET";
       o.side = c.side().name();
       o.lots = c.lots();
-      o.leverage = c.leverage();
+      o.leverage = leverage;
+      o.orderMode = c.amount() ? MarketApi.AMOUNT : MarketApi.LOTS;
+      o.marginAmount = c.amount() ? margin : null;
       o.limitPrice = c.limitPrice();
       o.takeProfit = c.tp();
       o.stopLoss = c.sl();
@@ -282,9 +310,20 @@ class OrderService {
     BigDecimal lots = Checks.decimal(errs, "lots", r.lots(), true);
     Checks.lots(errs, spec, lots);
 
-    // 超过品种上限不在这里报，按拒单原因 LEVERAGE_EXCEEDED 返回（AC-12）
-    if (r.leverage() == null) errs.add("leverage", "required");
-    else if (r.leverage() < 1) errs.add("leverage", "leverageInteger");
+    boolean amount = r.amount();
+    // mode 只认 lots / amount（大小写不限，不传 = 按手数）；别的值报字段错误，不当成按手数（PR #86 审查）
+    if (r.mode() != null && !amount && !"lots".equalsIgnoreCase(r.mode().strip())) errs.add("mode", "invalid");
+    BigDecimal margin = null;
+    if (amount) {
+      // 12/01 按金额：只做市价单（第一版）；本金必填、正数、最多 2 位小数；leverage 不看（服务端按成交价算）
+      if (limit) errs.add("type", "amountMarketOnly");
+      margin = Checks.decimal(errs, "margin", r.margin(), true);
+      if (margin != null && margin.scale() > 2) errs.add("margin", "amountDigits");
+    } else {
+      // 超过品种上限不在这里报，按拒单原因 LEVERAGE_EXCEEDED 返回（AC-12）
+      if (r.leverage() == null) errs.add("leverage", "required");
+      else if (r.leverage() < 1) errs.add("leverage", "leverageInteger");
+    }
 
     BigDecimal limitPrice = null;
     if (limit) {
@@ -296,7 +335,7 @@ class OrderService {
     Checks.digits(errs, spec, "takeProfit", tp);
     Checks.digits(errs, spec, "stopLoss", sl);
     errs.throwIfAny();
-    return new Checked(spec, limit, side, lots, r.leverage(), limitPrice, tp, sl);
+    return new Checked(spec, limit, side, lots, amount ? null : BigDecimal.valueOf(r.leverage()), limitPrice, tp, sl, amount, margin);
   }
 
   /** 外汇单笔上限的默认值（系统配置没有这一行时用；迁移 V47 写入同样的值） */
@@ -306,15 +345,45 @@ class OrderService {
 
   /**
    * 11/30 外汇初始限额（Amos 批准外汇接 biquote 时的安全措施第 3 条）：只管类别 fx 的品种。
-   * 单笔名义价值超过 risk.fx.maxOrderUsd，或者这个客户所有外汇品种的持仓 + 挂单（改单时不算被改的这一笔）加上这一笔超过 risk.fx.maxUserUsd → 拒绝（POSITION_LIMIT）
+   * <ul>
+   *   <li>单笔名义价值超过 risk.fx.maxOrderUsd → FX_ORDER_LIMIT，details.limitUsd = 上限；</li>
+   *   <li>这个客户所有外汇品种的持仓 + 挂单（改单时不算被改的这一笔）加上这一笔超过 risk.fx.maxUserUsd → FX_USER_LIMIT，
+   *       details.limitUsd = 上限、details.remainingUsd = 还能下多少（按分向下取整，不小于 0）。</li>
+   * </ul>
+   * 12/02 Amos 选 2A：以前两种都报 POSITION_LIMIT（"超过单个账户的持仓上限"），客户看不懂；单客户 300 万上限仍是 POSITION_LIMIT
    */
   private void checkFxLimits(SymbolSpec spec, BigDecimal notional, List<PositionRow> positions, List<OrderRow> pending, Long excludeOrderId) {
     if (!FX_CATEGORY.equals(spec.category())) return;
-    if (notional.compareTo(config.decimal(ConfigKey.RISK_FX_MAX_ORDER_USD, FX_MAX_ORDER_DEFAULT)) > 0) throw reject("POSITION_LIMIT", "超过外汇单笔上限");
-    BigDecimal fx = notional;
+    BigDecimal maxOrder = config.decimal(ConfigKey.RISK_FX_MAX_ORDER_USD, FX_MAX_ORDER_DEFAULT);
+    if (notional.compareTo(maxOrder) > 0) {
+      throw new BizException("FX_ORDER_LIMIT", "超过外汇单笔上限", java.util.Map.of("limitUsd", plain(maxOrder)));
+    }
+    BigDecimal used = fxUsed(positions, pending, excludeOrderId);
+    BigDecimal maxUser = config.decimal(ConfigKey.RISK_FX_MAX_USER_USD, FX_MAX_USER_DEFAULT);
+    if (used.add(notional).compareTo(maxUser) > 0) {
+      BigDecimal room = maxUser.subtract(used).max(BigDecimal.ZERO).setScale(2, java.math.RoundingMode.DOWN);
+      throw new BizException("FX_USER_LIMIT", "超过外汇持仓上限", java.util.Map.of("limitUsd", plain(maxUser), "remainingUsd", plain(room)));
+    }
+  }
+
+  private static String plain(BigDecimal v) {
+    return v.signum() == 0 ? "0" : v.stripTrailingZeros().toPlainString();
+  }
+
+  /** 这个客户外汇品种的持仓 + 挂单名义价值合计（USD）；excludeOrderId 不算（改单） */
+  private BigDecimal fxUsed(List<PositionRow> positions, List<OrderRow> pending, Long excludeOrderId) {
+    BigDecimal fx = BigDecimal.ZERO;
     for (PositionRow p : positions) if (isFx(p.symbol)) fx = fx.add(p.notionalUsd);
     for (OrderRow o : pending) if (!o.id.equals(excludeOrderId) && isFx(o.symbol)) fx = fx.add(o.notionalUsd);
-    if (fx.compareTo(config.decimal(ConfigKey.RISK_FX_MAX_USER_USD, FX_MAX_USER_DEFAULT)) > 0) throw reject("POSITION_LIMIT", "超过外汇持仓上限");
+    return fx;
+  }
+
+  /** 外汇限额（给客户端提前显示，12/02）：单笔上限、持仓合计上限、已经用了多少（持仓 + 挂单，USD） */
+  record FxLimits(BigDecimal maxOrderUsd, BigDecimal maxUserUsd, BigDecimal usedUsd) {}
+
+  FxLimits fxLimits(long userId) {
+    return new FxLimits(config.decimal(ConfigKey.RISK_FX_MAX_ORDER_USD, FX_MAX_ORDER_DEFAULT), config.decimal(ConfigKey.RISK_FX_MAX_USER_USD, FX_MAX_USER_DEFAULT),
+        fxUsed(mapper.openPositions(userId), mapper.pendingOrders(userId), null));
   }
 
   static final String FX_CATEGORY = "fx";

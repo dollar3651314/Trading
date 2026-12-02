@@ -10,11 +10,18 @@ class OrderRow {
   Long publicNo;
   long userId;
   String clientOrderId;
+  /** 下单时的客户端 IP（V54，风控配对用；只写不读进客户接口） */
+  String clientIp;
   String symbol;
   String orderType;
   String side;
   BigDecimal lots;
-  int leverage;
+  /** 杠杆（倍数）：按手数是客户选的整数，按金额 = 名义价值 ÷ 本金（两位小数，V53） */
+  BigDecimal leverage;
+  /** 下单方式 LOTS / AMOUNT（V53） */
+  String orderMode = "LOTS";
+  /** 按金额：客户填的本金（= 持仓的保证金）；按手数为空 */
+  BigDecimal marginAmount;
   BigDecimal limitPrice;
   BigDecimal takeProfit;
   BigDecimal stopLoss;

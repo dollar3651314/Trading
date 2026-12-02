@@ -30,13 +30,19 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class TradingController {
 
+  /**
+   * fx（12/02 Amos 选 2A）：外汇限额，下单面板提前显示——单笔上限 maxOrderUsd、持仓 + 挂单合计上限 maxUserUsd、已经用了 usedUsd（USD）；只管类别 fx 的品种
+   */
   record AccountView(String currency, String balance, String withdrawFrozen, String orderFrozen, String floatingPnl, String equity,
-      String usedMargin, String available) {}
+      String usedMargin, String available, FxLimitsView fx) {}
 
-  record PositionView(String id, String symbol, String side, String lots, int leverage, String openPrice, String margin,
-      String maintenanceMarginRate, String liquidationPrice, String takeProfit, String stopLoss, String openedAt, String swap) {}
+  record FxLimitsView(String maxOrderUsd, String maxUserUsd, String usedUsd) {}
 
-  record PendingOrderView(String id, String symbol, String side, String lots, int leverage, String limitPrice, String takeProfit,
+  /** leverage：整数或最多两位小数的数字（12/01 按金额）；orderMode：lots / amount */
+  record PositionView(String id, String symbol, String side, String lots, Number leverage, String openPrice, String margin,
+      String maintenanceMarginRate, String liquidationPrice, String takeProfit, String stopLoss, String openedAt, String swap, String orderMode) {}
+
+  record PendingOrderView(String id, String symbol, String side, String lots, Number leverage, String limitPrice, String takeProfit,
       String stopLoss, String frozenMargin, String createdAt) {}
 
   /** parentId：部分平仓拆出来的记录（V32）是原持仓的对外编号，其他为空；客户端据此标"部分平仓" */
@@ -87,13 +93,18 @@ class TradingController {
     }
     BigDecimal equity = a.balance().add(pnl);
     return new AccountView("USDT", money(a.balance()), money(a.withdrawFrozen()), money(a.orderFrozen()), money(pnl), money(equity),
-        money(used), money(funds.available(a, ps)));
+        money(used), money(funds.available(a, ps)), fxView(orders.fxLimits(uid)));
+  }
+
+  static FxLimitsView fxView(OrderService.FxLimits f) {
+    return new FxLimitsView(money(f.maxOrderUsd()), money(f.maxUserUsd()), money(f.usedUsd()));
   }
 
   @UserWriteLimited
   @PostMapping("/api/trading/orders")
-  PlaceOrder.Result place(@RequestBody PlaceOrder req) {
-    return orders.place(CurrentUser.id(), req);
+  PlaceOrder.Result place(@RequestBody PlaceOrder req, jakarta.servlet.http.HttpServletRequest http) {
+    // 下单 IP 记在订单上（V54，后台风控配对用）：getRemoteAddr 是 Nginx 传来的真实 IP，客户自己带的 X-Forwarded-For 不起作用
+    return orders.place(CurrentUser.id(), req, http.getRemoteAddr());
   }
 
   @GetMapping("/api/trading/positions")
@@ -103,9 +114,13 @@ class TradingController {
 
   private PositionView view(PositionRow p) {
     int d = digits(p.symbol);
-    return new PositionView(String.valueOf(p.publicNo), p.symbol, p.side.toLowerCase(), lots(p.lots), p.leverage, price(p.openPrice, d), money(p.margin),
-        plain(p.maintenanceMarginRate), price(p.liquidationPrice, d), price(p.takeProfit, d), price(p.stopLoss, d), iso(p.openedAt),
-        money(p.swapTotal == null ? BigDecimal.ZERO : p.swapTotal));
+    return new PositionView(String.valueOf(p.publicNo), p.symbol, p.side.toLowerCase(), lots(p.lots), app.trading.common.web.Leverage.json(p.leverage),
+        price(p.openPrice, d), money(p.margin), plain(p.maintenanceMarginRate), price(p.liquidationPrice, d), price(p.takeProfit, d), price(p.stopLoss, d),
+        iso(p.openedAt), money(p.swapTotal == null ? BigDecimal.ZERO : p.swapTotal), mode(p.orderMode));
+  }
+
+  static String mode(String orderMode) {
+    return orderMode == null ? "lots" : orderMode.toLowerCase(java.util.Locale.ROOT);
   }
 
   /** 持仓的对外编号 → 内部 id；不是这个客户的返回 -1（后面按"持仓不存在"处理） */
@@ -230,7 +245,7 @@ class TradingController {
   List<PendingOrderView> pending() {
     return orders.pendingOrders(CurrentUser.id()).stream().map(o -> {
       int d = digits(o.symbol);
-      return new PendingOrderView(String.valueOf(o.publicNo), o.symbol, o.side.toLowerCase(), lots(o.lots), o.leverage, price(o.limitPrice, d),
+      return new PendingOrderView(String.valueOf(o.publicNo), o.symbol, o.side.toLowerCase(), lots(o.lots), app.trading.common.web.Leverage.json(o.leverage), price(o.limitPrice, d),
           price(o.takeProfit, d), price(o.stopLoss, d), money(o.frozenAmount), iso(o.createdAt));
     }).toList();
   }
@@ -255,8 +270,9 @@ class TradingController {
     return v.stripTrailingZeros().toPlainString();
   }
 
+  /** 手数：按实际精度（黄金步长 0.001），至少两位小数，见 {@link PositionService#lotsText} */
   static String lots(BigDecimal v) {
-    return v.setScale(2, RoundingMode.HALF_UP).toPlainString();
+    return PositionService.lotsText(v);
   }
 
   static String price(BigDecimal v, int digits) {

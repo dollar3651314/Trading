@@ -37,9 +37,16 @@ class PartialCloseTest extends TradingTestSupport {
   @Autowired MarketApi market;
   @Autowired app.trading.trading.api.CustomerFlowApi flows;
 
+  /** 12/01 起黄金最小手数、步长是 0.001（V53）；这里的手数边界用例按 0.01 写，测试期间改回 0.01，结束后恢复 V53 的值 */
+  @org.junit.jupiter.api.BeforeEach
+  void lotsOfOneHundredth() {
+    jdbc.update("UPDATE market_symbol SET min_lots = 0.01, lot_step = 0.01 WHERE code = 'XAUUSD'");
+    catalog.reload();
+  }
+
   @AfterEach
   void reset() {
-    jdbc.update("UPDATE market_symbol SET swap_long = 0, swap_short = 0, min_lots = 0.01 WHERE code = 'XAUUSD'");
+    jdbc.update("UPDATE market_symbol SET swap_long = 0, swap_short = 0, min_lots = 0.001, lot_step = 0.001 WHERE code = 'XAUUSD'");
     catalog.reload();
     quote("XAUUSD", "4126.35", "4126.75");
   }

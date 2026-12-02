@@ -2,6 +2,7 @@
  * 风控看板（效果图 M7）：全局暂停、自动强平开关（高危）；平台总净敞口和阈值；品种净敞口表（暂停/恢复）；
  * 单用户持仓上限；最近风控事件。第一版唯一的自动规则：净敞口超阈值 → 自动禁止新开仓并通知风控。
  * v2 E7：每 5 秒自动刷新（静默，不闪），可暂停，页面不可见时停止。
+ * 12/01：按金额的风控（穿仓金额、自动暂停开关、对敲配对）在 {@link AmountRiskSection}，单独取数、不跟着 5 秒刷新（手动刷新）。
  */
 import { useCallback } from 'react';
 import { Link } from 'react-router-dom';
@@ -25,6 +26,7 @@ import { exposureTone } from '../../utils/status';
 import { formatAmount, usagePercent } from '../../utils/money';
 import { fullTime, localName, shortTime } from '../../utils/display';
 import { isPositiveInteger } from '../../utils/validators';
+import { AmountRiskSection } from './AmountRisk';
 
 function UsageBar({ net, threshold }: { net: string; threshold: string | null }) {
   const { t } = useTranslation();
@@ -283,6 +285,8 @@ export function RiskPage() {
             </div>
             <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{t('risk.userLimitHint')}</div>
           </div>
+
+          <AmountRiskSection />
 
           <div className="card card-pad">
             <h2 className="card-title">

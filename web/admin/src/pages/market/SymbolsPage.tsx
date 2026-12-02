@@ -12,7 +12,7 @@ import { Alert, Button, Drawer, Form, Input, InputNumber, Select, Space, Switch,
 import { EditOutlined, FireFilled, PlusOutlined, WarningFilled } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { listSymbols, setSymbolEnabled, updateSymbol } from '../../api';
-import type { SymbolPage, SymbolPatch, SymbolQuery, TradingSymbol } from '../../api/types';
+import type { OrderMode, SymbolPage, SymbolPatch, SymbolQuery, TradingSymbol } from '../../api/types';
 import { CATEGORIES } from '../../config/constants';
 import { usePagedList } from '../../hooks/usePagedList';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh';
@@ -50,6 +50,8 @@ interface EditValues {
   sortOrder: number;
   openPaused: boolean;
   simStartPrice?: string;
+  /** 12/01 默认下单方式：空 = 跟全局（交易参数页） */
+  defaultOrderMode: OrderMode | '';
 }
 
 function SwapCell({ value }: { value: string | null }) {
@@ -126,7 +128,7 @@ export function SymbolsPage() {
 
   const openEdit = (s: TradingSymbol) => {
     setEditing(s);
-    form.setFieldsValue({ ...s, swapLong: s.swapLong ?? '', swapShort: s.swapShort ?? '', simStartPrice: s.simStartPrice ?? '' });
+    form.setFieldsValue({ ...s, swapLong: s.swapLong ?? '', swapShort: s.swapShort ?? '', simStartPrice: s.simStartPrice ?? '', defaultOrderMode: s.defaultOrderMode ?? '' });
   };
 
   const save = async () => {
@@ -154,6 +156,8 @@ export function SymbolsPage() {
     // 模拟起始价：只在模拟报价源下发；空表示不改（不能清空）
     const sim = (v.simStartPrice ?? '').trim();
     if (simulatedQuotes && sim && sim !== (editing.simStartPrice ?? '')) patch.simStartPrice = sim;
+    // 默认下单方式：改了才发（空字符串 = 跟全局）
+    if ((v.defaultOrderMode ?? '') !== (editing.defaultOrderMode ?? '')) patch.defaultOrderMode = v.defaultOrderMode ?? '';
     const code = editing.code;
     hr.ask({
       title: t('symbols.saveConfirm', { code }),
@@ -265,6 +269,11 @@ export function SymbolsPage() {
           { title: t('symbols.spread'), dataIndex: 'markup', align: 'right', render: (v: string) => <Num>{v}</Num> },
           { title: t('symbols.lastQuoteAt'), key: 'lastQuoteAt', render: (_, r) => <QuoteTimeCell s={r} /> },
           {
+            title: t('symbols.defaultOrderMode'),
+            dataIndex: 'defaultOrderMode',
+            render: (v?: OrderMode | null) => (v ? t(`orderMode.${v}`) : <span className="muted">{t('symbols.followGlobal')}</span>),
+          },
+          {
             title: t('symbols.enabled'),
             dataIndex: 'enabled',
             render: (v: boolean, r) => (
@@ -359,6 +368,16 @@ export function SymbolsPage() {
             </Form.Item>
             <Form.Item name="openPaused" label={t('symbols.openPausedLabel')} valuePropName="checked" extra={t('symbols.openPausedHint')}>
               <Switch />
+            </Form.Item>
+            <Form.Item name="defaultOrderMode" label={t('symbols.defaultOrderMode')} extra={t('symbols.defaultOrderModeHint')}>
+              <Select
+                aria-label={t('symbols.defaultOrderMode')}
+                options={[
+                  { value: '', label: t('symbols.followGlobal') },
+                  { value: 'lots', label: t('orderMode.lots') },
+                  { value: 'amount', label: t('orderMode.amount') },
+                ]}
+              />
             </Form.Item>
             {simulatedQuotes ? (
               <Form.Item

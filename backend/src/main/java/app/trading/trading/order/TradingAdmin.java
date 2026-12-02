@@ -78,7 +78,7 @@ class TradingAdmin implements TradingAdminApi {
     BigDecimal pnl = funds.floatingPnl(p).orElse(null);
     BigDecimal level = pnl == null || p.margin.signum() == 0 ? null : p.margin.add(pnl).divide(p.margin, 6, RoundingMode.DOWN);
     return new Position(p.id, p.publicNo, p.userId, p.symbol, p.side, p.lots, p.openPrice, current, p.leverage, p.margin, pnl, level, p.liquidationPrice, p.stopLoss,
-        p.takeProfit, p.openedAt);
+        p.takeProfit, p.openedAt, p.orderMode);
   }
 
   /** 客户筛选结果为空、也没有按编号找时直接返回空页（避免 IN () 的 SQL） */
@@ -98,7 +98,7 @@ class TradingAdmin implements TradingAdminApi {
     Collection<Long> us = users(userIds);
     List<Order> items = mapper.adminOrders(symbol, side, status, us, no, offset, limit).stream()
         .map(o -> new Order(o.id, o.publicNo, o.userId, o.symbol, o.side, o.orderType, o.lots, o.fillPrice != null ? o.fillPrice : o.limitPrice, o.leverage, o.fee, o.status,
-            o.createdAt))
+            o.createdAt, o.orderMode))
         .toList();
     return new Page<>(items, mapper.countAdminOrders(symbol, side, status, us, no));
   }
@@ -119,7 +119,7 @@ class TradingAdmin implements TradingAdminApi {
     Collection<Long> us = users(userIds);
     List<ClosedPosition> items = mapper.adminClosedPositions(symbol, side, us, no, offset, limit).stream()
         .map(p -> new ClosedPosition(p.id, p.publicNo, p.parentNo, p.userId, p.symbol, p.side, p.lots, p.openPrice, p.closePrice, p.leverage, p.margin, p.fee,
-            p.swapTotal, p.realizedPnl, p.closeReason, p.openedAt, p.closedAt))
+            p.swapTotal, p.realizedPnl, p.closeReason, p.openedAt, p.closedAt, p.orderMode, p.shortfall))
         .toList();
     return new Page<>(items, mapper.countAdminClosedPositions(symbol, side, us, no));
   }
@@ -224,5 +224,26 @@ class TradingAdmin implements TradingAdminApi {
     if (userIds == null || userIds.isEmpty()) return out;
     for (OrderMapper.UserAmount r : mapper.openPositionCounts(userIds)) out.put(r.userId, r.amount.intValue());
     return out;
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public ShortfallSummary shortfall(LocalDateTime since, int limit) {
+    LocalDateTime today = java.time.LocalDate.now(clock).atStartOfDay();
+    return new ShortfallSummary(mapper.shortfallSince(today, null, false), mapper.shortfallSince(today, null, true), groups(since, "day", limit),
+        groups(since, "symbol", limit), groups(since, "user", limit));
+  }
+
+  private List<ShortfallGroup> groups(LocalDateTime since, String by, int limit) {
+    return mapper.shortfallGroups(since, by, limit).stream().map(g -> new ShortfallGroup(g.key, g.amount, g.count)).toList();
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public List<AmountPair> amountPairs(LocalDateTime from, java.time.Duration window, Long userId, int limit) {
+    return mapper.amountPairs(from, window.toSeconds(), userId, limit).stream()
+        .map(r -> new AmountPair(new AmountOpen(r.aNo, r.aUser, r.symbol, r.aSide, r.aNotional, r.aMargin, r.aOpenedAt, r.aIp),
+            new AmountOpen(r.bNo, r.bUser, r.symbol, r.bSide, r.bNotional, r.bMargin, r.bOpenedAt, r.bIp)))
+        .toList();
   }
 }

@@ -76,4 +76,13 @@ public interface CustomerAdminApi {
 
   /** 仪表盘：从 since 起有活动的客户数（登录会话在这段时间里有请求） */
   long activeSince(java.time.LocalDateTime since);
+
+  /**
+   * 12/01 按金额的对敲配对（后台风控页、提现审核页）：每个客户已通过的 KYC 证件（"证件类型:证件号"，号码去掉空格、转大写），没有通过的不在结果里。
+   * 只用来比较两个客户是不是同一个人，不显示。
+   */
+  Map<Long, String> approvedDocs(Collection<Long> userIds);
+
+  /** 对敲配对：每个客户用过的网页设备（设备 Cookie 的 SHA-256，account_known_device；安全事件后会清空），没有的不在结果里。只用来比较，不显示 */
+  Map<Long, java.util.Set<String>> deviceHashes(Collection<Long> userIds);
 }

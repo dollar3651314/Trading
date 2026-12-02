@@ -25,11 +25,19 @@ class MarketService implements MarketApi {
   private final SymbolCatalog catalog;
   private final QuoteProcessor processor;
   private final MarketProperties props;
+  private final app.trading.common.config.SystemConfig config;
 
-  MarketService(SymbolCatalog catalog, QuoteProcessor processor, MarketProperties props) {
+  MarketService(SymbolCatalog catalog, QuoteProcessor processor, MarketProperties props, app.trading.common.config.SystemConfig config) {
     this.catalog = catalog;
     this.processor = processor;
     this.props = props;
+    this.config = config;
+  }
+
+  @Override
+  public String defaultOrderMode(String code) {
+    String m = catalog.orderModeOverride(code).orElseGet(() -> config.text(app.trading.common.config.ConfigKey.TRADING_DEFAULT_ORDER_MODE, LOTS));
+    return AMOUNT.equalsIgnoreCase(m == null ? "" : m.strip()) ? AMOUNT : LOTS;
   }
 
   @Override

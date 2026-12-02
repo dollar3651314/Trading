@@ -6,7 +6,7 @@ import { ApiError } from '../api/errors';
 import type { Account, CloseResult, HistoryItem, HistoryKind, Page, PendingOrder, PlaceOrderRequest, PlaceOrderResult, Position, Quote, Side } from '../api/types';
 import { add, cmp, dec, div, mul, neg, sub, toFixed, ZERO, type Dec } from '../lib/decimal';
 import { validateCloseLots } from '../lib/validators';
-import { formatAmount, formatLots, formatPrice } from '../lib/format';
+import { formatAmount, formatLots, formatPrice, lotDecimals } from '../lib/format';
 import { availableFunds, closePrice, estimateOrder, execPrice, liquidationAfterAddMargin, notionalUsd, pnlAt, positionPnl } from '../lib/trading';
 import { emit } from './bus';
 import { db } from './db';
@@ -21,8 +21,51 @@ export const POSITION_LIMIT_USD = '3000000';
 
 const EMPTY_ACCOUNT: Account = { currency: 'USDT', balance: '0.00', withdrawFrozen: '0.00', orderFrozen: '0.00' };
 
+/**
+ * 外汇限额（12/02，后端 risk.fx.maxOrderUsd / maxUserUsd）：原型默认没有（null），测试里打开。
+ * 打开后账户接口带 fx，下单按后端同一口径拒 fxOrderLimit / fxUserLimit（带 limitUsd、remainingUsd）
+ */
+export const fxMock: { limits: { maxOrderUsd: string; maxUserUsd: string } | null } = { limits: null };
+
+/** 外汇持仓 + 挂单的名义价值（USD，和后端 OrderService.fxUsed 一样）；改挂单时不算被改的这一笔（#89 复查） */
+function fxUsedUsd(excludeOrderId?: string): Dec {
+  let total = ZERO;
+  for (const p of db.positions) {
+    const info = symbolInfo(p.symbol);
+    const q = quote(p.symbol);
+    if (info?.category === 'fx' && q) total = add(total, notionalUsd(dec(p.openPrice), dec(p.lots), info.contractSize, q.quoteToUsd));
+  }
+  for (const o of db.orders) {
+    if (o.id === excludeOrderId) continue;
+    const info = symbolInfo(o.symbol);
+    const q = quote(o.symbol);
+    if (info?.category === 'fx' && q) total = add(total, notionalUsd(dec(o.limitPrice), dec(o.lots), info.contractSize, q.quoteToUsd));
+  }
+  return total;
+}
+
+function checkFx(info: NonNullable<ReturnType<typeof symbolInfo>>, notional: Dec, excludeOrderId?: string): void {
+  const l = fxMock.limits;
+  if (!l || info.category !== 'fx') return;
+  if (cmp(notional, dec(l.maxOrderUsd)) > 0) {
+    const e = new ApiError('fxOrderLimit');
+    e.details = { limitUsd: l.maxOrderUsd };
+    throw e;
+  }
+  const used = fxUsedUsd(excludeOrderId);
+  if (cmp(add(used, notional), dec(l.maxUserUsd)) > 0) {
+    const room = sub(dec(l.maxUserUsd), used);
+    const e = new ApiError('fxUserLimit');
+    e.details = { limitUsd: l.maxUserUsd, remainingUsd: cmp(room, ZERO) > 0 ? toFixed(room, 2) : '0' };
+    throw e;
+  }
+}
+
 export function getAccount(): Promise<Account> {
-  return respond(() => ({ ...db.account }), () => ({ ...EMPTY_ACCOUNT }));
+  return respond(
+    () => ({ ...db.account, fx: fxMock.limits ? { ...fxMock.limits, usedUsd: toFixed(fxUsedUsd(), 2) } : null }),
+    () => ({ ...EMPTY_ACCOUNT }),
+  );
 }
 
 export function listPositions(): Promise<Position[]> {
@@ -80,11 +123,15 @@ export function placeOrder(req: PlaceOrderRequest): Promise<PlaceOrderResult> {
     if (forced !== 'none') throw new ApiError(forced);
     if (!info.tradingOpen) throw new ApiError('tradingClosed');
     if (info.openPaused) throw new ApiError('symbolPaused');
-    if (req.leverage > info.maxLeverage) throw new ApiError('leverageExceeded');
+    if (req.mode === 'amount') return placeAmount(req, info, q);
+    const leverage = req.leverage ?? 0;
+    if (leverage > info.maxLeverage) throw new ApiError('leverageExceeded');
 
     const price = req.type === 'market' ? dec(execPrice(req.side, q)) : dec(req.limitPrice!);
-    const est = estimateOrder({ symbol: info, price, lots: dec(req.lots), leverage: req.leverage, side: req.side, quoteToUsd: q.quoteToUsd });
+    const est = estimateOrder({ symbol: info, price, lots: dec(req.lots), leverage, side: req.side, quoteToUsd: q.quoteToUsd });
+    // 和后端顺序一致：先单客户 300 万，再外汇限额（OrderService.place）
     if (cmp(add(totalNotionalUsd(), est.notional), dec(POSITION_LIMIT_USD)) > 0) throw new ApiError('positionLimit');
+    checkFx(info, est.notional);
     if (cmp(add(est.margin, est.fee), availableNow()) > 0) throw new ApiError('insufficientBalance');
 
     const margin = toFixed(est.margin, 2);
@@ -94,7 +141,7 @@ export function placeOrder(req: PlaceOrderRequest): Promise<PlaceOrderResult> {
         symbol: req.symbol,
         side: req.side,
         lots: req.lots,
-        leverage: req.leverage,
+        leverage,
         limitPrice: toFixed(price, info.digits),
         takeProfit: req.takeProfit,
         stopLoss: req.stopLoss,
@@ -107,9 +154,50 @@ export function placeOrder(req: PlaceOrderRequest): Promise<PlaceOrderResult> {
       emit({ type: 'account' });
       return { kind: 'pending', id: order.id };
     }
-    const pos = openPosition(req.symbol, req.side, req.lots, req.leverage, price, req.takeProfit, req.stopLoss);
+    const pos = openPosition(req.symbol, req.side, req.lots, leverage, price, req.takeProfit, req.stopLoss);
     return { kind: 'filled', id: pos.id, price: pos.openPrice };
   });
+}
+
+/**
+ * 12/01 按金额（和后端 OrderService 同一口径）：只有市价；保证金 = 本金，倍数 = 名义 ÷ 本金（两位小数，不设上限），
+ * 维持保证金率 0，强平价 = 亏光本金的价格；名义 < 本金拒单 amountBelowMargin
+ */
+function placeAmount(req: PlaceOrderRequest, info: NonNullable<ReturnType<typeof symbolInfo>>, q: Quote): PlaceOrderResult {
+  if (req.type !== 'market' || !req.margin) throw new ApiError('validationFailed');
+  const price = dec(execPrice(req.side, q));
+  const lots = dec(req.lots);
+  const margin = dec(req.margin);
+  const rate = q.quoteToUsd ?? '1';
+  const notional = notionalUsd(price, lots, info.contractSize, rate);
+  if (cmp(notional, margin) < 0) throw new ApiError('amountBelowMargin');
+  const fee = mul(notional, dec(info.feeRate));
+  if (cmp(add(totalNotionalUsd(), notional), dec(POSITION_LIMIT_USD)) > 0) throw new ApiError('positionLimit');
+  checkFx(info, notional);
+  if (cmp(add(margin, fee), availableNow()) > 0) throw new ApiError('insufficientBalance');
+  const dist = div(margin, mul(mul(lots, dec(info.contractSize)), dec(rate)));
+  let liq = req.side === 'buy' ? sub(price, dist) : add(price, dist);
+  if (cmp(liq, ZERO) < 0) liq = ZERO;
+  const pos: Position = {
+    id: snowflakeId(),
+    symbol: req.symbol,
+    side: req.side,
+    lots: req.lots,
+    leverage: Number(toFixed(div(notional, margin), 2)),
+    openPrice: toFixed(price, info.digits),
+    margin: toFixed(margin, 2),
+    maintenanceMarginRate: '0',
+    liquidationPrice: toFixed(liq, info.digits),
+    openedAt: new Date().toISOString(),
+    orderMode: 'amount',
+  };
+  db.positions.unshift(pos);
+  db.account.balance = toFixed(sub(dec(db.account.balance), fee), 2);
+  addLedger('fee', neg(fee), req.symbol);
+  emit({ type: 'trade', kind: 'fill', symbol: req.symbol, price: pos.openPrice });
+  emit({ type: 'positions' });
+  emit({ type: 'account' });
+  return { kind: 'filled', id: pos.id, price: pos.openPrice };
 }
 
 function openPosition(symbol: string, side: Side, lots: string, leverage: number, price: Dec, tp?: string, sl?: string): Position {
@@ -196,13 +284,15 @@ export function closePosition(id: string, lots?: string): Promise<CloseResult> {
       const total = dec(p.lots);
       const part = dec(lots);
       const partMargin = div(mul(dec(p.margin), part), total);
-      const closedPart: Position = { ...p, id: snowflakeId(), lots: toFixed(part, 2), margin: toFixed(partMargin, 2) };
-      p.lots = toFixed(sub(total, part), 2);
+      // 手数按品种步长的小数位（黄金 0.001），和后端 lotsText 一致
+      const ld = lotDecimals(info);
+      const closedPart: Position = { ...p, id: snowflakeId(), lots: toFixed(part, ld), margin: toFixed(partMargin, 2) };
+      p.lots = toFixed(sub(total, part), ld);
       p.margin = toFixed(sub(dec(p.margin), dec(closedPart.margin)), 2);
       const pnl = closeInternal(closedPart, exit, 'closed', p.id);
       return { pnl: toFixed(pnl, 2), price: toFixed(exit, info.digits), closedLots: closedPart.lots, remainingLots: p.lots };
     }
-    const closedLots = toFixed(dec(p.lots), 2);
+    const closedLots = toFixed(dec(p.lots), lotDecimals(info));
     const pnl = closeInternal(p, exit, 'closed');
     return { pnl: toFixed(pnl, 2), price: toFixed(exit, info.digits), closedLots, remainingLots: '0.00' };
   });
@@ -241,6 +331,8 @@ export function modifyOrder(id: string, patch: { limitPrice: string; lots: strin
     const info = symbolInfo(o.symbol)!;
     const q = quote(o.symbol)!;
     const est = estimateOrder({ symbol: info, price: dec(patch.limitPrice), lots: dec(patch.lots), leverage: o.leverage, side: o.side, quoteToUsd: q.quoteToUsd });
+    // 改挂单也检查外汇限额（和后端 OrderService.modify 一致）
+    checkFx(info, est.notional, o.id);
     const delta = sub(est.margin, dec(o.frozenMargin));
     if (cmp(delta, availableNow()) > 0) throw new ApiError('insufficientBalance');
     db.account.orderFrozen = toFixed(add(dec(db.account.orderFrozen), delta), 2);

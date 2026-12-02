@@ -15,7 +15,10 @@ class PositionRow {
   String symbol;
   String side;
   BigDecimal lots;
-  int leverage;
+  /** 杠杆（倍数），两位小数（V53）；按金额 = 名义价值 ÷ 本金 */
+  BigDecimal leverage;
+  /** 下单方式 LOTS / AMOUNT（V53）；按金额的维持保证金率是 0（强平 = 亏光本金） */
+  String orderMode = "LOTS";
   BigDecimal openPrice;
   BigDecimal contractSize;
   String quoteCcy;
@@ -35,6 +38,8 @@ class PositionRow {
   LocalDateTime closedAt;
   BigDecimal closePrice;
   BigDecimal realizedPnl;
+  /** 穿仓金额（V54）：亏损超过保证金被封顶的部分，正数；没有穿仓为空 */
+  BigDecimal shortfall;
   String closeReason;
   /** 只在后台的已平仓查询里有：原持仓的对外编号（拆出来的行才有） */
   Long parentNo;

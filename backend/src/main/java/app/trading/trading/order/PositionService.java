@@ -43,9 +43,11 @@ class PositionService {
   private final TradingEvents events;
   private final Snowflake ids;
   private final NotifyApi notify;
+  private final Shortfalls shortfalls;
 
   PositionService(OrderMapper mapper, LedgerApi ledger, MarketApi market, Funds funds, TransactionTemplate tx, Clock clock, TradingEvents events, Snowflake ids,
-      NotifyApi notify) {
+      NotifyApi notify, Shortfalls shortfalls) {
+    this.shortfalls = shortfalls;
     this.mapper = mapper;
     this.ledger = ledger;
     this.market = market;
@@ -64,7 +66,11 @@ class PositionService {
   PositionRow openLocked(OrderRow o, SymbolSpec spec, BigDecimal price, BigDecimal rate) {
     Side side = Side.valueOf(o.side);
     BigDecimal notional = OrderCalc.notionalUsd(price, o.lots, spec.contractSize(), rate);
-    BigDecimal margin = OrderCalc.margin(notional, o.leverage);
+    // 12/01 按金额：保证金 = 客户填的本金，倍数按成交价算，维持保证金率 0（强平 = 亏光本金）
+    boolean amount = MarketApi.AMOUNT.equals(o.orderMode);
+    BigDecimal margin = amount ? o.marginAmount : OrderCalc.margin(notional, o.leverage);
+    BigDecimal leverage = amount ? OrderCalc.leverageOf(notional, margin) : o.leverage;
+    BigDecimal mmr = amount ? BigDecimal.ZERO : spec.maintenanceMarginRate();
     BigDecimal fee = OrderCalc.fee(notional, spec.feeRate());
     PositionRow p = new PositionRow();
     p.publicNo = ids.next();
@@ -73,7 +79,8 @@ class PositionService {
     p.symbol = spec.code();
     p.side = side.name();
     p.lots = o.lots;
-    p.leverage = o.leverage;
+    p.leverage = leverage;
+    p.orderMode = amount ? MarketApi.AMOUNT : MarketApi.LOTS;
     p.openPrice = price;
     p.contractSize = spec.contractSize();
     p.quoteCcy = spec.quoteCcy();
@@ -81,8 +88,8 @@ class PositionService {
     p.notionalUsd = notional;
     p.margin = margin;
     p.fee = fee;
-    p.maintenanceMarginRate = spec.maintenanceMarginRate();
-    p.liquidationPrice = OrderCalc.liquidationPrice(side, price, o.lots, spec.contractSize(), rate, margin, spec.maintenanceMarginRate(), spec.digits());
+    p.maintenanceMarginRate = mmr;
+    p.liquidationPrice = OrderCalc.liquidationPrice(side, price, o.lots, spec.contractSize(), rate, margin, mmr, spec.digits());
     p.takeProfit = o.takeProfit;
     p.stopLoss = o.stopLoss;
     mapper.insertPosition(p);
@@ -172,9 +179,11 @@ class PositionService {
         p.openPrice.setScale(spec.digits(), RoundingMode.HALF_UP).toPlainString()));
   }
 
-  /** 通知里的手数：至少两位小数，和客户端显示一致（0.10 而不是 0.1） */
+  /**
+   * 手数的文字（客户接口、通知共用）：按实际精度（最多 8 位小数）去掉末尾的 0，至少两位小数，和客户端显示一致（0.10 而不是 0.1；黄金 0.242 不会变成 0.24）
+   */
   static String lotsText(BigDecimal lots) {
-    BigDecimal v = lots.stripTrailingZeros();
+    BigDecimal v = lots.setScale(8, RoundingMode.HALF_UP).stripTrailingZeros();
     return (v.scale() < 2 ? v.setScale(2) : v).toPlainString();
   }
 
@@ -186,12 +195,16 @@ class PositionService {
     BigDecimal rate = market.toUsdRate(p.quoteCcy).orElse(p.openUsdRate);
     BigDecimal pnl = OrderCalc.pnl(Side.valueOf(p.side), p.openPrice, exit, p.lots, p.contractSize, rate);
     BigDecimal maxLoss = p.margin.negate();
+    // 12/01（V54）：被封顶的部分是穿仓金额，平台承担；记在持仓上，后台风控页看，客户看不到
+    BigDecimal shortfall = Shortfalls.of(pnl, p.margin);
     if (pnl.compareTo(maxLoss) < 0) pnl = maxLoss;
-    if (mapper.closePosition(p.id, exit, pnl, reason.name()) != 1) throw new BizException("NOT_FOUND", "持仓不存在或已平仓");
+    if (mapper.closePosition(p.id, exit, pnl, reason.name(), shortfall) != 1) throw new BizException("NOT_FOUND", "持仓不存在或已平仓");
     if (pnl.signum() != 0) {
+      // 备注第二段是品种（客户的资金流水只显示第二段，见 TradingController.ref），穿仓写在后面，只有后台看得到
       ledger.apply(new LedgerCommand(p.userId, Bucket.BALANCE, pnl, LedgerEntryType.REALIZED_PNL, BIZ_POSITION, String.valueOf(p.id),
-          "平仓盈亏 " + p.symbol + " " + reason.name()));
+          "平仓盈亏 " + p.symbol + " " + reason.name() + (shortfall == null ? "" : " 穿仓 " + Shortfalls.money(shortfall))));
     }
+    if (shortfall != null) shortfalls.recorded(p, shortfall);
     return new Closed(pnl, exit, p.lots, BigDecimal.ZERO);
   }
 
@@ -218,6 +231,7 @@ class PositionService {
     part.side = p.side;
     part.lots = lots;
     part.leverage = p.leverage;
+    part.orderMode = p.orderMode;
     part.openPrice = p.openPrice;
     part.contractSize = p.contractSize;
     part.quoteCcy = p.quoteCcy;
@@ -284,9 +298,11 @@ class PositionService {
       if (a.compareTo(funds.available(acc, mapper.openPositions(userId))) > 0) throw new BizException("MARGIN_INSUFFICIENT", "可用余额不足");
       int digits = market.symbol(p.symbol).map(SymbolSpec::digits).orElse(p.liquidationPrice.scale());
       p.margin = p.margin.add(a);
+      // 12/01 按金额：倍数 = 名义 ÷ 保证金，追加后跟着变（两位小数）；按手数的倍数是客户选的，不变
+      if (MarketApi.AMOUNT.equals(p.orderMode)) p.leverage = OrderCalc.leverageOf(p.notionalUsd, p.margin);
       p.liquidationPrice = OrderCalc.liquidationPrice(Side.valueOf(p.side), p.openPrice, p.lots, p.contractSize, p.openUsdRate, p.margin,
           p.maintenanceMarginRate, digits);
-      mapper.updateMargin(p.id, p.margin, p.liquidationPrice);
+      mapper.updateMargin(p.id, p.margin, p.liquidationPrice, p.leverage);
       return p;
     });
     events.changed(userId, "positions", "account");

@@ -17,19 +17,20 @@ import org.springframework.transaction.annotation.Transactional;
 class TradingOps {
 
   /** 字段和原型 Order 一致；我们不保存被拒绝的下单请求，所以没有 rejected 状态，rejectReason 总是空 */
-  record OrderView(String id, long customerId, String customerName, String symbol, String side, String type, String lots, String price, int leverage,
-      String fee, String status, String rejectReason, String createdAt) {}
+  record OrderView(String id, long customerId, String customerName, String symbol, String side, String type, String lots, String price, Number leverage,
+      String fee, String status, String rejectReason, String createdAt, String orderMode) {}
 
   /** 字段和原型 PendingOrder 一致 */
   record PendingView(String id, long customerId, String customerName, String symbol, String side, String lots, String limitPrice, String currentPrice,
-      int leverage, String frozenMargin, String stopLoss, String takeProfit, String createdAt) {}
+      Number leverage, String frozenMargin, String stopLoss, String takeProfit, String createdAt) {}
 
   /**
    * 一笔已平仓记录（体验优化 1021 UX-6 起）：reason 是 closed（客户平仓）/ tp / sl / liquidated；
    * partial 为 true 表示部分平仓拆出来的记录，parentId 是它来自的原持仓的编号（对外编号），整笔平仓时 parentId 为空。
    */
   record ClosedView(String id, String parentId, boolean partial, long customerId, String customerName, String symbol, String side, String lots,
-      String openPrice, String closePrice, int leverage, String margin, String fee, String swap, String pnl, String reason, String openedAt, String closedAt) {}
+      String openPrice, String closePrice, Number leverage, String margin, String fee, String swap, String pnl, String reason, String openedAt, String closedAt,
+      String orderMode, String shortfall) {}
 
   private final TradingAdminApi trading;
   private final CustomerAdminApi customers;
@@ -72,7 +73,8 @@ class TradingOps {
     return new Ops.Page<>(p.items().stream().map(o -> {
       var c = cs.get(o.userId());
       return new OrderView(String.valueOf(o.no()), o.userId(), c == null ? null : c.name(), o.symbol(), o.side().toLowerCase(), o.type().toLowerCase(),
-          Ops.money(o.lots()), Ops.money(o.price()), o.leverage(), Ops.money(o.fee()), o.status().toLowerCase(), null, Ops.time(o.createdAt()));
+          Ops.money(o.lots()), Ops.money(o.price()), app.trading.common.web.Leverage.json(o.leverage()), Ops.money(o.fee()), o.status().toLowerCase(), null,
+          Ops.time(o.createdAt()), mode(o.orderMode()));
     }).toList(), p.total(), s.page(), s.size());
   }
 
@@ -86,10 +88,15 @@ class TradingOps {
 
   static CustomerOps.PositionView position(TradingAdminApi.Position p, CustomerAdminApi.Customer c) {
     return new CustomerOps.PositionView(String.valueOf(p.no()), p.userId(), c == null ? null : c.name(), p.symbol(), p.side().toLowerCase(), Ops.money(p.lots()),
-        Ops.money(p.openPrice()), Ops.money(p.currentPrice()), p.leverage(), Ops.money(p.margin()),
+        Ops.money(p.openPrice()), Ops.money(p.currentPrice()), app.trading.common.web.Leverage.json(p.leverage()), Ops.money(p.margin()),
         p.pnl() == null ? null : p.pnl().setScale(2, RoundingMode.HALF_UP).toPlainString(),
         p.marginLevel() == null ? null : p.marginLevel().multiply(BigDecimal.valueOf(100)).setScale(1, RoundingMode.DOWN).toPlainString(),
-        Ops.money(p.liquidationPrice()), Ops.money(p.stopLoss()), Ops.money(p.takeProfit()), Ops.time(p.openedAt()));
+        Ops.money(p.liquidationPrice()), Ops.money(p.stopLoss()), Ops.money(p.takeProfit()), Ops.time(p.openedAt()), mode(p.orderMode()));
+  }
+
+  /** 下单方式（12/01）：lots / amount；旧数据为空按 lots */
+  static String mode(String orderMode) {
+    return orderMode == null ? "lots" : orderMode.toLowerCase(java.util.Locale.ROOT);
   }
 
   @Transactional(readOnly = true)
@@ -102,9 +109,10 @@ class TradingOps {
 
   static ClosedView closed(TradingAdminApi.ClosedPosition p, CustomerAdminApi.Customer c) {
     return new ClosedView(String.valueOf(p.no()), p.parentNo() == null ? null : String.valueOf(p.parentNo()), p.parentNo() != null, p.userId(),
-        c == null ? null : c.name(), p.symbol(), p.side().toLowerCase(), Ops.money(p.lots()), Ops.money(p.openPrice()), Ops.money(p.closePrice()), p.leverage(),
-        Ops.money(p.margin()), Ops.money(p.fee()), Ops.money(p.swap()), Ops.money(p.pnl()), p.reason() == null ? null : p.reason().toLowerCase(),
-        Ops.time(p.openedAt()), Ops.time(p.closedAt()));
+        c == null ? null : c.name(), p.symbol(), p.side().toLowerCase(), Ops.money(p.lots()), Ops.money(p.openPrice()), Ops.money(p.closePrice()),
+        app.trading.common.web.Leverage.json(p.leverage()), Ops.money(p.margin()), Ops.money(p.fee()), Ops.money(p.swap()), Ops.money(p.pnl()),
+        p.reason() == null ? null : p.reason().toLowerCase(), Ops.time(p.openedAt()), Ops.time(p.closedAt()), mode(p.orderMode()),
+        Ops.money(p.shortfall()));
   }
 
   @Transactional(readOnly = true)
@@ -115,7 +123,7 @@ class TradingOps {
     return new Ops.Page<>(p.items().stream().map(o -> {
       var c = cs.get(o.userId());
       return new PendingView(String.valueOf(o.no()), o.userId(), c == null ? null : c.name(), o.symbol(), o.side().toLowerCase(), Ops.money(o.lots()),
-          Ops.money(o.limitPrice()), Ops.money(o.currentPrice()), o.leverage(), Ops.money(o.frozen()), Ops.money(o.stopLoss()), Ops.money(o.takeProfit()),
+          Ops.money(o.limitPrice()), Ops.money(o.currentPrice()), app.trading.common.web.Leverage.json(o.leverage()), Ops.money(o.frozen()), Ops.money(o.stopLoss()), Ops.money(o.takeProfit()),
           Ops.time(o.createdAt()));
     }).toList(), p.total(), s.page(), s.size());
   }

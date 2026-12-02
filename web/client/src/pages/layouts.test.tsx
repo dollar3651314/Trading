@@ -53,6 +53,8 @@ describe('行情页：手机和电脑分开设计', () => {
 });
 
 describe('交易页：手机下单抽屉、电脑下单面板', () => {
+  // 12/01：黄金默认按金额（后台设置）；这里测的是按手数的下单面板
+  beforeEach(() => localStorage.setItem('fx.orderMode.XAUUSD', 'lots'));
   it('点"买入"后弹出，方向已定；杠杆、止盈止损折叠，可切换方向', async () => {
     renderPage(
       <Routes>

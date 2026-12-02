@@ -132,7 +132,12 @@ export interface SymbolInfo {
    * 测试环境总是 true；没有这个字段（老接口）按 true
    */
   tradable?: boolean;
+  /** 12/01：客户端默认的下单方式（后台全局 + 品种单独设置）；没有这个字段（老接口）按 lots */
+  defaultOrderMode?: OrderMode;
 }
+
+/** 下单方式：按手数 / 按金额（12/01） */
+export type OrderMode = 'lots' | 'amount';
 
 export interface Quote {
   symbol: string;
@@ -176,8 +181,17 @@ export interface Kline {
 export type Side = 'buy' | 'sell';
 export type OrderType = 'market' | 'limit';
 
+/** 外汇限额（12/02，后端 /api/trading/account 的 fx；USD）：单笔上限、持仓 + 挂单合计上限、已经用了多少。原型没有 */
+export interface FxLimits {
+  maxOrderUsd: string;
+  maxUserUsd: string;
+  usedUsd: string;
+}
+
 export interface Account {
   currency: 'USDT';
+  /** 外汇限额（12/02）；旧接口、原型没有 */
+  fx?: FxLimits | null;
   /** 余额（不含提现冻结） */
   balance: string;
   /** 提现冻结 */
@@ -191,6 +205,7 @@ export interface Position {
   symbol: string;
   side: Side;
   lots: string;
+  /** 倍数：按手数是整数，按金额最多两位小数（12/01） */
   leverage: number;
   openPrice: string;
   margin: string;
@@ -200,6 +215,8 @@ export interface Position {
   takeProfit?: string;
   stopLoss?: string;
   openedAt: string;
+  /** 下单方式（12/01）；老接口没有按 lots */
+  orderMode?: OrderMode;
 }
 
 export interface PendingOrder {
@@ -248,12 +265,16 @@ export interface PlaceOrderRequest {
   type: OrderType;
   side: Side;
   lots: string;
-  leverage: number;
+  /** 按手数必填；按金额不传（服务端按成交价算倍数，传了也不看） */
+  leverage?: number;
   limitPrice?: string;
   takeProfit?: string;
   stopLoss?: string;
   /** 幂等键：同一次提交重试时不变 */
   clientOrderId: string;
+  /** 12/01：按金额时是 'amount'，并带本金 margin（≤ 2 位小数）；只支持市价 */
+  mode?: 'amount';
+  margin?: string;
 }
 
 export interface PlaceOrderResult {

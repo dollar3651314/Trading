@@ -46,7 +46,8 @@ class CustomerOps {
 
   /** 字段和原型 Position 一致；没有报价时 currentPrice、pnl、marginLevel 为空 */
   record PositionView(String id, long customerId, String customerName, String symbol, String side, String lots, String openPrice, String currentPrice,
-      int leverage, String margin, String pnl, String marginLevel, String liquidationPrice, String stopLoss, String takeProfit, String openedAt) {}
+      Number leverage, String margin, String pnl, String marginLevel, String liquidationPrice, String stopLoss, String takeProfit, String openedAt,
+      String orderMode) {}
 
   record LedgerView(String id, String type, String amount, String balanceAfter, String ref, String time) {}
 
@@ -168,10 +169,11 @@ class CustomerOps {
     CustomerAdminApi.Customer c = d.customer();
     TradingAdminApi.Metrics m = trading.metrics(id);
     List<PositionView> positions = trading.openPositions(id).stream().map(p -> new PositionView(String.valueOf(p.no()), id, c.name(), p.symbol(),
-        p.side().toLowerCase(), Ops.money(p.lots()), Ops.money(p.openPrice()), Ops.money(p.currentPrice()), p.leverage(), Ops.money(p.margin()),
+        p.side().toLowerCase(), Ops.money(p.lots()), Ops.money(p.openPrice()), Ops.money(p.currentPrice()),
+        app.trading.common.web.Leverage.json(p.leverage()), Ops.money(p.margin()),
         p.pnl() == null ? null : p.pnl().setScale(2, RoundingMode.HALF_UP).toPlainString(),
         p.marginLevel() == null ? null : p.marginLevel().multiply(BigDecimal.valueOf(100)).setScale(1, RoundingMode.DOWN).toPlainString(),
-        Ops.money(p.liquidationPrice()), Ops.money(p.stopLoss()), Ops.money(p.takeProfit()), Ops.time(p.openedAt()))).toList();
+        Ops.money(p.liquidationPrice()), Ops.money(p.stopLoss()), Ops.money(p.takeProfit()), Ops.time(p.openedAt()), TradingOps.mode(p.orderMode()))).toList();
     List<LedgerView> lines = trading.balanceLedger(id, 50).stream().map(l -> new LedgerView(String.valueOf(l.id()), ledgerType(l.type()), Ops.money(l.amount()),
         Ops.money(l.balanceAfter()), l.bizType() + ":" + l.bizId(), Ops.time(l.time()))).toList();
     List<TradingOps.ClosedView> closed = trading.closedPositions(null, null, List.of(id), null, 0, RECENT_CLOSED).items().stream()

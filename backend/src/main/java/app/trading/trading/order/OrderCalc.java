@@ -24,7 +24,17 @@ final class OrderCalc {
   }
 
   static BigDecimal margin(BigDecimal notionalUsd, int leverage) {
-    return notionalUsd.divide(BigDecimal.valueOf(leverage), MONEY_SCALE, RoundingMode.HALF_UP);
+    return margin(notionalUsd, BigDecimal.valueOf(leverage));
+  }
+
+  /** 杠杆两位小数（V53）；按手数的仍是整数 */
+  static BigDecimal margin(BigDecimal notionalUsd, BigDecimal leverage) {
+    return notionalUsd.divide(leverage, MONEY_SCALE, RoundingMode.HALF_UP);
+  }
+
+  /** 按金额（12/01）：倍数 = 名义价值 ÷ 本金，两位小数（只用来显示、记录；保证金就是本金） */
+  static BigDecimal leverageOf(BigDecimal notionalUsd, BigDecimal margin) {
+    return notionalUsd.divide(margin, 2, RoundingMode.HALF_UP);
   }
 
   static BigDecimal fee(BigDecimal notionalUsd, BigDecimal feeRate) {
