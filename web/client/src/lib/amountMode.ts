@@ -6,6 +6,7 @@
  * 金额用 number 计算（显示用，保留 2 位）；提交的手数是按步长取整后的字符串。
  */
 import type { Side } from '../api/types';
+import { fxMaxUsd, type FxCaps } from './fxLimits';
 
 export const SNAPS = [10, 50, 100, 200, 500, 1000] as const;
 
@@ -25,6 +26,8 @@ export interface AmountMarket {
   usdRate: number;
   /** 可用余额（USDT） */
   available: number;
+  /** 外汇限额（12/02，只有外汇品种、后端给了才有）：金额最多填的数按单笔上限和合计还能下的算 */
+  fx?: FxCaps | null;
 }
 
 export interface AmountState {
@@ -47,7 +50,10 @@ export type AmountError =
   | { field: 'value'; key: 'minSnap'; min: number }
   | { field: 'value'; key: 'notBelowMargin'; min: number }
   | { field: 'value'; key: 'min'; min: number }
-  | { field: 'value'; key: 'maxLots'; max: number; lots: string };
+  | { field: 'value'; key: 'maxLots'; max: number; lots: string }
+  /** 12/02 外汇单笔上限 / 外汇持仓合计还能下的：max 是最多填多少，limit 是上限，room 是合计还能下多少 */
+  | { field: 'value'; key: 'fxOrderMax'; max: number; limit: number }
+  | { field: 'value'; key: 'fxUserMax'; max: number; limit: number; room: number };
 
 export interface AmountQuote {
   price: number;
@@ -106,15 +112,21 @@ function quoteOf(side: Side, s: AmountSymbol, m: AmountMarket, q: number): Amoun
   return { price: p, lots: lotsNum.toFixed(stepDecimals(s.lotStep)), lotsNum, notional, fee: r2(notional * Number(s.feeRate)) };
 }
 
-/** 最大手数换成步数（按手数算，不按取到分的最大金额算：非 USD 报价时按分取整会少一步，PR #87 审查） */
-function maxSteps(s: AmountSymbol): number {
-  return Math.floor(Number(s.maxLots) / Number(s.lotStep) + 1e-9);
+/**
+ * 最多几步：最大手数（按手数算，不按取到分的最大金额算：非 USD 报价时按分取整会少一步，PR #87 审查）；
+ * 外汇有限额时还不能超过限额（12/02，按当前价格向下取整）
+ */
+function maxSteps(side: Side, s: AmountSymbol, m: AmountMarket): number {
+  const byLots = Math.floor(Number(s.maxLots) / Number(s.lotStep) + 1e-9);
+  if (!m.fx) return byLots;
+  const unit = Number(s.contractSize) * price(side, m) * m.usdRate * Number(s.lotStep);
+  return Math.min(byLots, Math.floor(fxMaxUsd(m.fx).usd / unit + 1e-9));
 }
 
-/** 金额 → 手数：按步长就近取整，不超过最大手数 */
+/** 金额 → 手数：按步长就近取整，不超过最大手数（和外汇限额） */
 export function quoteFor(side: Side, s: AmountSymbol, m: AmountMarket, n: number): AmountQuote {
   const unit = Number(s.contractSize) * price(side, m) * m.usdRate * Number(s.lotStep);
-  return quoteOf(side, s, m, Math.min(Math.round(n / unit), maxSteps(s)));
+  return quoteOf(side, s, m, Math.min(Math.round(n / unit), maxSteps(side, s, m)));
 }
 
 /**
@@ -125,7 +137,7 @@ export function quoteNotBelow(side: Side, s: AmountSymbol, m: AmountMarket, q: A
   const perLot = Number(s.contractSize) * q.price * m.usdRate;
   if (q.lotsNum * perLot >= margin - 1e-9) return q;
   const steps = Math.ceil(margin / (perLot * Number(s.lotStep)) - 1e-9);
-  if (steps > maxSteps(s)) return null;
+  if (steps > maxSteps(side, s, m)) return null;
   return quoteOf(side, s, m, steps);
 }
 
@@ -177,6 +189,17 @@ export function evaluate(st: AmountState, s: AmountSymbol, m: AmountMarket): Amo
   const maxN = maxNotional(st.side, s, m);
   // 最大金额按分向下取整；正好填最大金额（差 1 分以内）也算没超（PR #87 审查）
   if (N > maxN + 0.01 + 1e-9) return { ok: false, error: { field: 'value', key: 'maxLots', max: maxN, lots: s.maxLots } };
+  // 12/02 外汇限额：最多填 = 单笔上限 / 合计还能下的（较小者），一条红字
+  if (m.fx) {
+    const cap = fxMaxUsd(m.fx);
+    const capN = Math.floor(cap.usd * 100) / 100;
+    if (N > capN + 1e-9) {
+      return {
+        ok: false,
+        error: cap.by === 'order' ? { field: 'value', key: 'fxOrderMax', max: capN, limit: m.fx.orderUsd } : { field: 'value', key: 'fxUserMax', max: capN, limit: m.fx.userUsd, room: m.fx.roomUsd },
+      };
+    }
+  }
   const q = quoteNotBelow(st.side, s, m, quoteFor(st.side, s, m, N), M);
   if (q === null) return { ok: false, error: { field: 'value', key: 'notBelowMargin', min: M } };
   if (M + q.fee > m.available + 1e-9) return { ok: false, error: { field: 'margin', key: 'balanceMax', max: maxMargin(st, s, m) } };

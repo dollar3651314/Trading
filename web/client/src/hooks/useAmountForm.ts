@@ -4,7 +4,8 @@
  */
 import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { errorKey } from '../api/errors';
+import { errorKey, errorText } from '../api/errors';
+import { fxCaps } from '../lib/fxLimits';
 import { placeOrder } from '../api/trading';
 import type { Side, SymbolInfo } from '../api/types';
 import { useAccount } from '../app/contexts';
@@ -14,12 +15,13 @@ import { usdRate } from '../lib/trading';
 import { useTradeGate } from './useOrderForm';
 import { useQuote } from './useQuotes';
 
-const VALUE_REJECTS = new Set(['errors.positionLimit', 'errors.amountBelowMargin']);
+const VALUE_REJECTS = new Set(['errors.positionLimit', 'errors.amountBelowMargin', 'errors.fxOrderLimit', 'errors.fxUserLimit']);
 
 export function useAmountForm(symbol: SymbolInfo, initialSide: Side, onDone?: () => void) {
   const { t } = useTranslation();
   const quote = useQuote(symbol.code);
-  const { metrics } = useAccount();
+  const { metrics, account } = useAccount();
+  const fx = useMemo(() => fxCaps(symbol, account?.fx), [symbol, account?.fx]);
   const gate = useTradeGate(symbol);
   const [st, setSt] = useState<AmountState>({ side: initialSide, margin: '100', mode: 'snap', k: 100, value: '' });
   const [confirm, setConfirm] = useState(false);
@@ -31,8 +33,8 @@ export function useAmountForm(symbol: SymbolInfo, initialSide: Side, onDone?: ()
 
   const rate = usdRate(quote);
   const available = metrics ? toNumber(metrics.available) : 0;
-  const market = quote && rate ? { bid: Number(quote.bid), ask: Number(quote.ask), usdRate: Number(rate), available } : null;
-  const result = useMemo(() => (market ? evaluate(st, symbol, market) : { ok: false as const, error: null }), [st, symbol, market?.bid, market?.ask, market?.usdRate, market?.available]); // eslint-disable-line react-hooks/exhaustive-deps
+  const market = quote && rate ? { bid: Number(quote.bid), ask: Number(quote.ask), usdRate: Number(rate), available, fx } : null;
+  const result = useMemo(() => (market ? evaluate(st, symbol, market) : { ok: false as const, error: null }), [st, symbol, market?.bid, market?.ask, market?.usdRate, market?.available, fx]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const update = (patch: Partial<AmountState>) => {
     setSt((s) => ({ ...s, ...patch }));
@@ -78,8 +80,9 @@ export function useAmountForm(symbol: SymbolInfo, initialSide: Side, onDone?: ()
     } catch (e) {
       setConfirm(false);
       const key = errorKey(e);
-      if (VALUE_REJECTS.has(key)) setValueReject(t(key));
-      else setReject(t(key));
+      // 外汇限额的拒单带上限和还能下多少（12/02）
+      if (VALUE_REJECTS.has(key)) setValueReject(errorText(t, e));
+      else setReject(errorText(t, e));
     } finally {
       setBusy(false);
     }

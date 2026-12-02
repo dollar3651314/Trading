@@ -268,7 +268,8 @@
     "noticeNoQuote": "No quote: quotes are temporarily interrupted, so new positions can't be opened. Existing positions won't be closed at stale prices; prices update automatically once quotes are back",
     "notInPositions": "{{symbol}} won't appear in your positions",
     "btnPaused": "Opening paused",
-    "btnClosed": "Market closed"
+    "btnClosed": "Market closed",
+    "fxHint": "FX orders up to {{limit}} USD each (about {{lots}} lots)"
   },
   "units": {
     "baseCcy": "{{n}} {{ccy}}/lot",
@@ -745,7 +746,11 @@
     "notSelfFrozen": "No freeze you set in the bot; other freezes are lifted manually",
     "recoveryPaused": "Manual applications are paused for now (the reviewer is away). If you are worried about your account, freeze withdrawals first and apply again later.",
     "securityLogout": "Your account just had a security change and the web was signed out. Go back to the Telegram bot, tap \"Re-authorize\", then \"Open trading\".",
-    "amountBelowMargin": "Order amount cannot be less than the margin"
+    "amountBelowMargin": "Order amount cannot be less than the margin",
+    "fxOrderLimit": "Exceeds the FX per-order limit",
+    "fxUserLimit": "Exceeds the FX total position limit",
+    "fxOrderLimitN": "FX orders are limited to {{limit}} USD each",
+    "fxUserLimitN": "FX positions are limited to {{limit}} USD in total; you can add {{room}} USD more"
   },
   "validation": {
     "fixAll": "Please fix the highlighted fields",
@@ -1127,7 +1132,9 @@
       "minSnap": "Minimum order {{v}} USDT — raise the multiple or the margin",
       "notBelowMargin": "Cannot be less than the margin, at least {{v}}",
       "min": "At least {{v}}",
-      "maxLots": "At most {{v}} (max {{lots}} lots per order)"
+      "maxLots": "At most {{v}} (max {{lots}} lots per order)",
+      "fxOrderMax": "Enter at most {{v}} (FX orders up to {{limit}} USD each)",
+      "fxUserMax": "Enter at most {{v}} (FX total up to {{limit}} USD; {{room}} USD left)"
     },
     "tag": "By amount"
   }

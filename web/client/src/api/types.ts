@@ -181,8 +181,17 @@ export interface Kline {
 export type Side = 'buy' | 'sell';
 export type OrderType = 'market' | 'limit';
 
+/** 外汇限额（12/02，后端 /api/trading/account 的 fx；USD）：单笔上限、持仓 + 挂单合计上限、已经用了多少。原型没有 */
+export interface FxLimits {
+  maxOrderUsd: string;
+  maxUserUsd: string;
+  usedUsd: string;
+}
+
 export interface Account {
   currency: 'USDT';
+  /** 外汇限额（12/02）；旧接口、原型没有 */
+  fx?: FxLimits | null;
   /** 余额（不含提现冻结） */
   balance: string;
   /** 提现冻结 */

@@ -30,8 +30,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class TradingController {
 
+  /**
+   * fx（12/02 Amos 选 2A）：外汇限额，下单面板提前显示——单笔上限 maxOrderUsd、持仓 + 挂单合计上限 maxUserUsd、已经用了 usedUsd（USD）；只管类别 fx 的品种
+   */
   record AccountView(String currency, String balance, String withdrawFrozen, String orderFrozen, String floatingPnl, String equity,
-      String usedMargin, String available) {}
+      String usedMargin, String available, FxLimitsView fx) {}
+
+  record FxLimitsView(String maxOrderUsd, String maxUserUsd, String usedUsd) {}
 
   /** leverage：整数或最多两位小数的数字（12/01 按金额）；orderMode：lots / amount */
   record PositionView(String id, String symbol, String side, String lots, Number leverage, String openPrice, String margin,
@@ -88,7 +93,11 @@ class TradingController {
     }
     BigDecimal equity = a.balance().add(pnl);
     return new AccountView("USDT", money(a.balance()), money(a.withdrawFrozen()), money(a.orderFrozen()), money(pnl), money(equity),
-        money(used), money(funds.available(a, ps)));
+        money(used), money(funds.available(a, ps)), fxView(orders.fxLimits(uid)));
+  }
+
+  static FxLimitsView fxView(OrderService.FxLimits f) {
+    return new FxLimitsView(money(f.maxOrderUsd()), money(f.maxUserUsd()), money(f.usedUsd()));
   }
 
   @UserWriteLimited

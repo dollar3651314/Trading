@@ -34,6 +34,10 @@ function errorText(t: (k: string, o?: Record<string, unknown>) => string, e: Amo
       return t('amount.err.min', { v: fmt(e.min) });
     case 'maxLots':
       return t('amount.err.maxLots', { v: fmtAmt(e.max), lots: e.lots });
+    case 'fxOrderMax':
+      return t('amount.err.fxOrderMax', { v: fmtAmt(e.max), limit: fmtAmt(e.limit) });
+    case 'fxUserMax':
+      return t('amount.err.fxUserMax', { v: fmtAmt(e.max), limit: fmtAmt(e.limit), room: fmtAmt(e.room) });
   }
 }
 

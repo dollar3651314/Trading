@@ -268,7 +268,8 @@
     "noticeNoQuote": "暂无报价：报价暂时中断，暂不能开新仓。已有持仓不会按过期价格平仓；报价恢复后自动更新，不用刷新",
     "notInPositions": "{{symbol}} 不会出现在你的持仓里",
     "btnPaused": "暂停开仓",
-    "btnClosed": "休市中"
+    "btnClosed": "休市中",
+    "fxHint": "外汇单笔最多 {{limit}} USD（约 {{lots}} 手）"
   },
   "units": {
     "baseCcy": "{{n}} {{ccy}}/手",
@@ -745,7 +746,11 @@
     "notSelfFrozen": "没有在机器人里自己冻结的提现；别的冻结要人工解冻",
     "recoveryPaused": "人工申请暂停受理中（审核员暂时不在）。如果担心账户安全，请先「申请冻结提现」止损，之后再来申请。",
     "securityLogout": "账户刚有安全变更，网页已退出。请回到 Telegram 机器人，点「重新授权」，再点「打开交易」。",
-    "amountBelowMargin": "下单金额不能少于本金"
+    "amountBelowMargin": "下单金额不能少于本金",
+    "fxOrderLimit": "超过外汇单笔上限",
+    "fxUserLimit": "超过外汇持仓合计上限",
+    "fxOrderLimitN": "外汇单笔最多 {{limit}} USD",
+    "fxUserLimitN": "外汇持仓合计最多 {{limit}} USD，还可以下 {{room}} USD"
   },
   "validation": {
     "fixAll": "请修改以上标红的内容后再提交",
@@ -1127,7 +1132,9 @@
       "minSnap": "最少下单 {{v}} USDT，调高倍数或多填本金",
       "notBelowMargin": "不能少于本金，最少填 {{v}}",
       "min": "最少填 {{v}}",
-      "maxLots": "最多填 {{v}}（单笔最多 {{lots}} 手）"
+      "maxLots": "最多填 {{v}}（单笔最多 {{lots}} 手）",
+      "fxOrderMax": "最多填 {{v}}（外汇单笔最多 {{limit}} USD）",
+      "fxUserMax": "最多填 {{v}}（外汇持仓合计最多 {{limit}} USD，还可以下 {{room}} USD）"
     },
     "tag": "按金额"
   }
