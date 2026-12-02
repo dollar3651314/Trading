@@ -15,6 +15,7 @@ import { Logo } from '../components/Logo';
 import { errorText } from '../utils/errors';
 import { setLanguage } from '../i18n';
 import { IS_MOCK } from '../api/mode';
+import { safeInternalPath } from '../utils/safePath';
 
 export function LoginPage() {
   const { t, i18n } = useTranslation();
@@ -31,8 +32,8 @@ export function LoginPage() {
     setErr(null);
     try {
       const s = await login(v.username, v.password);
-      const from = (location.state as { from?: string } | null)?.from;
-      navigate(s.mustChangePassword ? '/change-password' : from && from !== '/login' ? from : '/', { replace: true });
+      const from = safeInternalPath((location.state as { from?: string } | null)?.from);
+      navigate(s.mustChangePassword ? '/change-password' : from !== '/login' ? from : '/', { replace: true });
     } catch (e) {
       setErr(e);
     } finally {
