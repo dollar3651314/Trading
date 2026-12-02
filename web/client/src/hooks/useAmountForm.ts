@@ -10,7 +10,7 @@ import { placeOrder } from '../api/trading';
 import type { Side, SymbolInfo } from '../api/types';
 import { useAccount } from '../app/contexts';
 import { toNumber } from '../lib/decimal';
-import { evaluate, marginOf, sanitizeAmount, snapOfTyped, type AmountState } from '../lib/amountMode';
+import { allMargin, evaluate, marginOf, sanitizeAmount, snapOfTyped, type AmountState } from '../lib/amountMode';
 import { usdRate } from '../lib/trading';
 import { useTradeGate } from './useOrderForm';
 import { useQuote } from './useQuotes';
@@ -23,7 +23,9 @@ export function useAmountForm(symbol: SymbolInfo, initialSide: Side, onDone?: ()
   const { metrics, account } = useAccount();
   const fx = useMemo(() => fxCaps(symbol, account?.fx), [symbol, account?.fx]);
   const gate = useTradeGate(symbol);
-  const [st, setSt] = useState<AmountState>({ side: initialSide, margin: '100', mode: 'snap', k: 100, value: '' });
+  const [raw, setSt] = useState<AmountState>({ side: initialSide, margin: '100', mode: 'snap', k: 100, value: '' });
+  /** 本金"全部"选中（12/02）：本金跟着倍数、买卖、可用、价格自动重算；自己改本金就取消 */
+  const [all, setAll] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reject, setReject] = useState<string | null>(null);
@@ -34,7 +36,11 @@ export function useAmountForm(symbol: SymbolInfo, initialSide: Side, onDone?: ()
   const rate = usdRate(quote);
   const available = metrics ? toNumber(metrics.available) : 0;
   const market = quote && rate ? { bid: Number(quote.bid), ask: Number(quote.ask), usdRate: Number(rate), available, fx } : null;
-  const result = useMemo(() => (market ? evaluate(st, symbol, market) : { ok: false as const, error: null }), [st, symbol, market?.bid, market?.ask, market?.usdRate, market?.available, fx]); // eslint-disable-line react-hooks/exhaustive-deps
+  const allDisabled = !(available >= 0.01);
+  const allOn = all && !allDisabled;
+  const allValue = useMemo(() => (allOn && market ? allMargin(raw, symbol, market) : null), [allOn, raw, symbol, market?.bid, market?.ask, market?.usdRate, market?.available, fx]); // eslint-disable-line react-hooks/exhaustive-deps
+  const st: AmountState = allValue !== null ? { ...raw, margin: allValue } : raw;
+  const result = useMemo(() => (market ? evaluate(st, symbol, market) : { ok: false as const, error: null }), [st.side, st.margin, st.mode, st.k, st.value, symbol, market?.bid, market?.ask, market?.usdRate, market?.available, fx]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const update = (patch: Partial<AmountState>) => {
     setSt((s) => ({ ...s, ...patch }));
@@ -43,14 +49,26 @@ export function useAmountForm(symbol: SymbolInfo, initialSide: Side, onDone?: ()
   };
 
   const setSide = (side: Side) => update({ side });
-  const setMargin = (raw: string) => update({ margin: sanitizeAmount(raw) });
+  /** 自己改本金：取消"全部" */
+  const setMargin = (v: string) => {
+    setAll(false);
+    update({ margin: sanitizeAmount(v) });
+  };
+  /** 点"全部"：本金填成能下单的最大数（可用不到 0.01 时不可点） */
+  const chooseAll = () => {
+    if (allDisabled) return;
+    setAll(true);
+    setReject(null);
+    setValueReject(null);
+  };
   /** 拖滑杆、点刻度：回到档位，覆盖自己填的金额 */
   const toSnap = (k: number) => update({ mode: 'snap', k, value: '' });
   /** 自己填金额：正好等于某一档时回到档位（刻度高亮），框里保留填的字 */
   const setValue = (raw: string) => {
     const v = sanitizeAmount(raw);
     const k = snapOfTyped(marginOf(st), v);
-    update(k !== null ? { mode: 'snap', k, value: v } : { mode: 'typed', value: v });
+    // "全部"选中时把当前本金写回去，金额框改的是金额，本金接着按"全部"重算
+    update(k !== null ? { mode: 'snap', k, value: v, margin: st.margin } : { mode: 'typed', value: v, margin: st.margin });
   };
 
   const submit = () => {
@@ -88,7 +106,7 @@ export function useAmountForm(symbol: SymbolInfo, initialSide: Side, onDone?: ()
     }
   };
 
-  return { st, setSide, setMargin, setValue, toSnap, result, available, quote, ...gate, reject, valueReject, confirm, setConfirm, busy, submit, place };
+  return { st, all: allOn, allDisabled, chooseAll, setSide, setMargin, setValue, toSnap, result, available, quote, ...gate, reject, valueReject, confirm, setConfirm, busy, submit, place };
 }
 
 export type AmountFormState = ReturnType<typeof useAmountForm>;

@@ -428,6 +428,11 @@ button.menu-item { width: 100%; text-align: left; font-size: inherit; background
 .am-inp input::placeholder, .am-amt input::placeholder { color: var(--subtle); font-weight: 400; font-size: 15px; }
 .am-inp .pre { font-size: 15px; color: var(--text); font-weight: 600; flex: none; min-width: 32px; }
 .am-inp .suf, .am-amt .suf { font-size: 13px; color: var(--subtle); flex: none; }
+/* 12/02 本金框里的"全部"：小文字按钮，细竖线隔开，选中时和倍数档位一样青色描边（原型 amount-mode/all-balance） */
+.am-inp .all { flex: none; position: relative; height: 26px; margin-left: 4px; padding: 0 8px; border-radius: var(--r-sm); border: 1px solid transparent; background: transparent; font-size: 13px; font-weight: 600; color: var(--cyan-deep); cursor: pointer; }
+.am-inp .all::before { content: ''; position: absolute; left: -7px; top: 5px; bottom: 5px; width: 1px; background: var(--border); }
+.am-inp .all.on { border-color: var(--cyan); background: var(--cyan-soft); }
+.am-inp .all[aria-disabled='true'] { color: var(--subtle); opacity: 0.6; cursor: not-allowed; }
 .am-err { margin-top: 8px; font-size: 12px; color: var(--danger-text); padding-left: 16px; position: relative; }
 .am-err::before { content: '!'; position: absolute; left: 0; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--danger); color: #fff; font-size: 9px; font-weight: 800; line-height: 12px; text-align: center; }
 .am-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; }

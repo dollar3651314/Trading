@@ -26,6 +26,8 @@ function errorText(t: (k: string, o?: Record<string, unknown>) => string, e: Amo
       return t('amount.err.max', { v: fmt(e.max) });
     case 'balanceMax':
       return t('amount.err.balanceMax', { v: fmt(e.max) });
+    case 'insufficient':
+      return t('errors.insufficientBalance');
     case 'minSnap':
       return t('amount.err.minSnap', { v: fmt(e.min) });
     case 'notBelowMargin':
@@ -114,11 +116,27 @@ function AmountForm({ f, symbol }: { f: AmountFormState; symbol: SymbolInfo }) {
           <label htmlFor="am-margin">{t('amount.margin')}</label>
           <em>{t('amount.available', { v: formatAmount(f.available.toFixed(8)) })}</em>
         </div>
-        <label className={`am-inp${mErr ? ' invalid' : ''}`}>
+        {/* 框里有"全部"按钮，按钮不能放在 <label> 里（PR #91 审查）：外层用 div，输入框由上面的 <label htmlFor> 命名 */}
+        <div className={`am-inp${mErr ? ' invalid' : ''}`}>
           <span className="pre">{t('amount.use')}</span>
           <input id="am-margin" inputMode="decimal" autoComplete="off" placeholder={t('amount.marginPlaceholder')} value={st.margin} onChange={(e) => f.setMargin(e.target.value)} aria-invalid={!!mErr} data-testid="am-margin" />
           <span className="suf">USDT</span>
-        </label>
+          {/* 12/02 "全部"：本金填成能下单的最大数，选中后跟着倍数、买卖、可用重算；自己改本金就取消 */}
+          <button
+            type="button"
+            className={`all${f.all ? ' on' : ''}`}
+            aria-pressed={f.all}
+            aria-disabled={f.allDisabled}
+            aria-label={t('amount.allAria')}
+            onClick={(e) => {
+              e.preventDefault();
+              f.chooseAll();
+            }}
+            data-testid="am-all"
+          >
+            {t('amount.all')}
+          </button>
+        </div>
         {mErr && (
           <p className="am-err" role="alert" data-testid="am-margin-err">
             {mErr}
