@@ -13,6 +13,7 @@ import { useAuth } from '../../app/contexts';
 import { Loading } from '../../components/AsyncView';
 import TgHint from './TgHint';
 import { asTgPage, TG_PAGES, tokenFromHash } from './tgLib';
+import { safeInternalPath } from '../../lib/safePath';
 
 export default function TgLink() {
   const { t } = useTranslation();
@@ -50,7 +51,8 @@ export default function TgLink() {
           return;
         }
         setSession(await restoreSession());
-        navigate(r.next || '/', { replace: true });
+        // next 由服务端给（服务端已经只认站内路径，TelegramWebLogin.safeNext），这里再挡一次
+        navigate(safeInternalPath(r.next), { replace: true });
       })
       .catch(() => setFailed('invalid'));
   }, [navigate, setSession]);
