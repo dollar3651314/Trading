@@ -7,6 +7,8 @@ import { SYMBOL_SEEDS } from '../../mocks/data/symbols';
 import { db } from '../../mocks/db';
 import { emit } from '../../mocks/bus';
 import { renderPage } from '../../test/renderApp';
+import { forcePrice, quote } from '../../mocks/market';
+import { act, within } from '@testing-library/react';
 import { OrderPanel } from '../OrderPanel';
 
 const xau = SYMBOL_SEEDS.find((s) => s.info.code === 'XAUUSD')!.info;
@@ -65,5 +67,34 @@ describe('本金"全部"', () => {
       db.positions.push(...pos);
       db.orders.push(...ord);
     }
+  });
+
+  it('报价跳了：保持选中，本金按新价格重算', async () => {
+    renderPage(<OrderPanel symbol={xau} inline />, '/trade/XAUUSD');
+    const all = await screen.findByTestId('am-all');
+    await waitFor(() => expect(all).toHaveAttribute('aria-disabled', 'false'));
+    fireEvent.click(screen.getByTestId('am-snap-1000'));
+    fireEvent.click(all);
+    const margin = screen.getByTestId('am-margin') as HTMLInputElement;
+    const before = margin.value;
+    const bid = Number(quote('XAUUSD')!.bid);
+    act(() => forcePrice('XAUUSD', (bid * 1.3).toFixed(2)));
+    await waitFor(() => expect(margin.value).not.toBe(before));
+    expect(all).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('选"全部"后真的提交：原型（和后端同样按不取整的手续费检查）接受，成交', async () => {
+    renderPage(<OrderPanel symbol={xau} inline />, '/trade/XAUUSD');
+    const all = await screen.findByTestId('am-all');
+    await waitFor(() => expect(all).toHaveAttribute('aria-disabled', 'false'));
+    fireEvent.click(screen.getByTestId('am-snap-10'));
+    fireEvent.click(all);
+    const before = db.positions.length;
+    fireEvent.click(screen.getByTestId('am-submit'));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认买入' }));
+    await waitFor(() => expect(db.positions.length).toBe(before + 1));
+    expect(screen.queryByText('下单被拒绝')).toBeNull();
+    db.positions.splice(db.positions.findIndex((p) => p.orderMode === 'amount' && p.symbol === 'XAUUSD'), 1);
   });
 });

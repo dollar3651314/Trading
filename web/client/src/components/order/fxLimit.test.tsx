@@ -4,7 +4,7 @@
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { SYMBOL_SEEDS } from '../../mocks/data/symbols';
-import { fxMock, getAccount } from '../../mocks/trading';
+import { fxMock, getAccount, modifyOrder } from '../../mocks/trading';
 import { renderPage } from '../../test/renderApp';
 import { OrderPanel } from '../OrderPanel';
 import { ModifyOrderDialog } from '../PositionDialogs';
@@ -107,6 +107,34 @@ describe('PR #89 审查（按手数）', () => {
       expect(await screen.findByText('外汇单笔最多 2,000 USD')).toBeInTheDocument();
     } finally {
       db.orders.splice(db.orders.findIndex((o) => o.id === 'fx-mod-1'), 1);
+    }
+  });
+});
+
+describe('#89 复查', () => {
+  it('手数同时超过最大手数（50）和外汇限额：提交后只显示外汇那一条（更紧）', async () => {
+    renderPage(<OrderPanel symbol={eur} inline />, '/trade/EURUSD');
+    await screen.findByTestId('lots-fx-hint');
+    fireEvent.change(screen.getByLabelText('数量（手）', { exact: false }), { target: { value: '60' } });
+    fireEvent.click(screen.getByRole('button', { name: /买入.*EURUSD|EURUSD.*买入/ }));
+    expect(screen.getByTestId('lots-fx-err')).toHaveTextContent('外汇单笔最多 2,000 USD');
+    expect(screen.queryByText('数量超过单笔最大手数')).toBeNull();
+  });
+
+  it('原型的外汇已用含挂单；改挂单时不算被改的这一笔', async () => {
+    fxMock.limits = { maxOrderUsd: '5000', maxUserUsd: '100000000' };
+    const used0 = Number((await getAccount()).fx!.usedUsd);
+    const order = { id: 'fx-used-1', symbol: 'EURUSD', side: 'buy' as const, lots: '0.02', leverage: 100, limitPrice: '1.10000', takeProfit: null, stopLoss: null,
+      frozenMargin: '22.00', createdAt: new Date().toISOString() };
+    db.orders.unshift(order as never);
+    try {
+      const used1 = Number((await getAccount()).fx!.usedUsd);
+      expect(used1 - used0).toBeCloseTo(0.02 * 100000 * 1.1, 0);
+      // 合计上限 = 已用（含这笔挂单）+ 100：改这笔挂单的价格（手数不变）不算它自己，不会被拒
+      fxMock.limits = { maxOrderUsd: '5000', maxUserUsd: String(Math.ceil(used1) + 100) };
+      await expect(modifyOrder('fx-used-1', { limitPrice: '1.10010', lots: '0.02' })).resolves.toBeTruthy();
+    } finally {
+      db.orders.splice(db.orders.findIndex((o) => o.id === 'fx-used-1'), 1);
     }
   });
 });

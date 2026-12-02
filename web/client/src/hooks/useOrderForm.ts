@@ -57,8 +57,7 @@ export function useOrderForm(symbol: SymbolInfo, initialSide: Side, onDone?: () 
 
   const marketPrice = quote ? execPrice(form.side, quote) : null;
   const refPrice = form.type === 'market' ? marketPrice : form.limitPrice;
-  const errors: FieldErrors<keyof OrderForm> = useMemo(() => validateOrder(form, symbol, marketPrice), [form, symbol, marketPrice]);
-  const shown = submitted ? errors : {};
+  const formErrors: FieldErrors<keyof OrderForm> = useMemo(() => validateOrder(form, symbol, marketPrice), [form, symbol, marketPrice]);
 
   // 没有汇率时（后端暂时取不到）不算预估，页面显示"—"
   const rate = usdRate(quote);
@@ -95,6 +94,13 @@ export function useOrderForm(symbol: SymbolInfo, initialSide: Side, onDone?: () 
   /** 手数范围的上限：品种最大手数，外汇再按限额；额度不足时为空（范围显示"—"） */
   const lotsMaxShown: string | null = fxNoRoom ? null : fxLots !== null && fxLots < Number(symbol.maxLots) ? toFixed(dec(String(fxLots)), lotDecimals(symbol)) : symbol.maxLots;
   /** 手数下面的那一条：表单校验的错误优先，其次外汇限额（提前显示），再其次服务端的外汇拒单 */
+  // 手数同时超过品种最大手数和外汇限额时，外汇限额更紧，只显示外汇那一条（#89 复查）
+  const errors: FieldErrors<keyof OrderForm> = useMemo(() => {
+    if (!fxError || !formErrors.lots?.length || !formErrors.lots.every((k) => k === 'validation.lotsMax')) return formErrors;
+    const { lots: _drop, ...rest } = formErrors; // eslint-disable-line @typescript-eslint/no-unused-vars
+    return rest;
+  }, [formErrors, fxError]);
+  const shown = submitted ? errors : {};
   const lotsExtra = errors.lots?.length ? null : (fxError ?? lotsReject);
 
   /** 按当前手数，价格到 v 时的预计盈亏 */

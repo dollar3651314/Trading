@@ -5,7 +5,8 @@
  * 档位下不出现"最多填"。
  */
 import { describe, expect, it } from 'vitest';
-import { allMargin, amountFor, evaluate, maxNotional, quoteFor, quoteNotBelow, type AmountMarket, type AmountState } from './amountMode';
+import { allMargin, allReserve, amountFor, evaluate, maxNotional, quoteFor, quoteNotBelow, type AmountMarket, type AmountState } from './amountMode';
+import { add, cmp, dec, mul } from './decimal';
 import { fxCaps } from './fxLimits';
 
 const GOLD = { contractSize: '100', minLots: '0.001', maxLots: '20', lotStep: '0.001', feeRate: '0.00005' };
@@ -20,7 +21,17 @@ function upperOK(st: AmountState, s: typeof GOLD, m: AmountMarket, c: number): b
   if (st.mode === 'snap' && N > maxNotional(st.side, s, m) + 1e-9) return false;
   if (st.mode === 'typed' && N < M) return false;
   const q = quoteNotBelow(st.side, s, m, quoteFor(st.side, s, m, N), M);
-  return q !== null && M + q.fee <= m.available + 1e-9;
+  return q !== null && M + q.feeRaw + allReserve(q.feeRaw) <= m.available;
+}
+
+/**
+ * 后端的算法（BigDecimal 一样，不取整，lib/decimal 的定点数）：本金 + 手数 × 合约 × 成交价 × 汇率 × 费率 ≤ 可用。
+ * 成交价按显示价不利方向动 1%（买入 ask × 1.01；卖出 bid × 1.01 时名义更大、手续费更多，同样按 × 1.01 算最坏情况）
+ */
+function backendAccepts(margin: string, lots: string, s: typeof GOLD, price: number, available: number): boolean {
+  const fill = mul(dec(String(price)), dec('1.01'));
+  const fee = mul(mul(mul(dec(lots), dec(s.contractSize)), fill), dec(s.feeRate));
+  return cmp(add(dec(margin), fee), dec(String(available))) <= 0;
 }
 
 describe('本金"全部"：矩阵', () => {
@@ -42,6 +53,8 @@ describe('本金"全部"：矩阵', () => {
             const r = evaluate({ ...st0, margin: txt }, s, m);
             if (r.ok) {
               expect(r.margin + r.quote.fee).toBeLessThanOrEqual(avail + 1e-9);
+              // 后端的算法：本金 + 不取整的手续费（成交价比显示价差 1% 时）≤ 可用
+              expect(backendAccepts(txt, r.quote.lots, s, r.quote.price, avail)).toBe(true);
               expect(r.quote.lotsNum).toBeLessThanOrEqual(Number(maxLots) + 1e-9);
               expect(r.quote.notional).toBeGreaterThanOrEqual(r.margin - 0.01);
             } else {
@@ -62,13 +75,34 @@ describe('本金"全部"：几个具体情况', () => {
     expect(allMargin(st(), GOLD, m(0.009))).toBeNull();
   });
 
-  it('可用 1,000、×100：本金 + 取整后的手续费 正好不超过可用；比"可用 ÷ (1 + 倍数 × 费率)"的估算准', () => {
+  it('可用 1,000、×100：本金 + 不取整的手续费 + 余量 max(0.01, 手续费 × 1%) 不超过可用，多 1 分就超（按分查，不是估算式）', () => {
     const v = allMargin(st(), GOLD, m(1000))!;
     const r = evaluate(st({ margin: v }), GOLD, m(1000));
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.margin + r.quote.fee).toBeLessThanOrEqual(1000);
-    expect(Number(v) + 0.01 + quoteFor('buy', GOLD, m(1000), (Number(v) + 0.01) * 100).fee).toBeGreaterThan(1000);
+    expect(r.margin + r.quote.feeRaw + allReserve(r.quote.feeRaw)).toBeLessThanOrEqual(1000);
+    const more = Number(v) + 0.01;
+    const q2 = quoteNotBelow('buy', GOLD, m(1000), quoteFor('buy', GOLD, m(1000), more * 100), more);
+    expect(more + q2!.feeRaw + allReserve(q2!.feeRaw)).toBeGreaterThan(1000);
+  });
+
+  it('审查的例子：可用 100、买入 ×10 → 本金 + 实际手续费（不取整）不超过 100（以前填 99.96，0.002 手手续费 0.042，超了）', () => {
+    const v = allMargin(st({ k: 10 }), GOLD, m(100))!;
+    const r = evaluate(st({ k: 10, margin: v }), GOLD, m(100));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(backendAccepts(v, r.quote.lots, GOLD, r.quote.price, 100)).toBe(true);
+    expect(Number(v)).toBeLessThan(99.96);
+  });
+
+  it('自己填金额、可用只有几分钱：不说"最多填 0"，只一条"可用余额不足"（不在本金框）', () => {
+    for (const a of [0.01, 0.05, 0.3]) {
+      const v = allMargin(st({ mode: 'typed', value: '8000' }), GOLD, m(a))!;
+      const r = evaluate(st({ mode: 'typed', value: '8000', margin: v }), GOLD, m(a));
+      expect(r.ok).toBe(false);
+      if (r.ok) return;
+      expect(r.error?.field).toBe('value');
+    }
   });
 
   it('碰最大手数：×1000、可用 1 亿 → 只填到 20 手够用的本金，没有错误', () => {

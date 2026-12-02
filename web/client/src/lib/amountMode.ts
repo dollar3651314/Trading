@@ -46,6 +46,8 @@ export type AmountError =
   | { field: 'margin'; key: 'positive' }
   | { field: 'margin'; key: 'marginMax'; max: number }
   | { field: 'margin'; key: 'balanceMax'; max: number }
+  /** 可用余额连最少的本金和手续费都付不起 */
+  | { field: 'value'; key: 'insufficient' }
   | { field: 'value'; key: 'positive' }
   | { field: 'value'; key: 'minSnap'; min: number }
   | { field: 'value'; key: 'notBelowMargin'; min: number }
@@ -67,6 +69,8 @@ export interface AmountQuote {
   /** 实际下单金额 = 手数 × 价格 × 合约 × 汇率（USD） */
   notional: number;
   fee: number;
+  /** 不取整的手续费（和后端一样），判断本金 + 手续费 ≤ 可用时用 */
+  feeRaw: number;
 }
 
 export type AmountResult =
@@ -113,7 +117,9 @@ function quoteOf(side: Side, s: AmountSymbol, m: AmountMarket, q: number): Amoun
   const p = price(side, m);
   const lotsNum = q * Number(s.lotStep);
   const notional = r2(lotsNum * Number(s.contractSize) * p * m.usdRate);
-  return { price: p, lots: lotsNum.toFixed(stepDecimals(s.lotStep)), lotsNum, notional, fee: r2(notional * Number(s.feeRate)) };
+  // 手续费：显示按分（fee）；判断够不够付用不取整的（feeRaw = 手数 × 合约 × 价格 × 汇率 × 费率，和后端 OrderCalc.fee 一样不按分取整，PR #91 审查）
+  const feeRaw = lotsNum * Number(s.contractSize) * p * m.usdRate * Number(s.feeRate);
+  return { price: p, lots: lotsNum.toFixed(stepDecimals(s.lotStep)), lotsNum, notional, fee: r2(notional * Number(s.feeRate)), feeRaw };
 }
 
 /**
@@ -162,7 +168,7 @@ export function maxMargin(st: AmountState, s: AmountSymbol, m: AmountMarket): nu
   let hi = Math.round(m.available * 100);
   const ok = (c: number) => {
     const n = amountFor(st, c / 100);
-    const fee = n && n > 0 ? quoteFor(st.side, s, m, n).fee : 0;
+    const fee = n && n > 0 ? quoteFor(st.side, s, m, n).feeRaw : 0;
     return c / 100 + fee <= m.available + 1e-9;
   };
   while (lo < hi) {
@@ -184,6 +190,11 @@ export function maxMargin(st: AmountState, s: AmountSymbol, m: AmountMarket): nu
  * 一个都不满足（只会在可用只有几分钱、连手续费都不够时出现）：填满可用，交给原有的提示。可用不到 0.01 返回空（按钮置灰）。
  * 返回本金输入框的文字（整数不带小数，否则两位）。
  */
+/** "全部"留的余量：max(0.01, 手续费 × 1%) */
+export function allReserve(feeRaw: number): number {
+  return Math.max(0.01, feeRaw * 0.01);
+}
+
 export function allMargin(st: AmountState, s: AmountSymbol, m: AmountMarket): string | null {
   if (!(m.available >= 0.01)) return null;
   const top = Math.floor(m.available * 100 + 1e-6);
@@ -198,7 +209,9 @@ export function allMargin(st: AmountState, s: AmountSymbol, m: AmountMarket): st
     if (fxq && M > fxq.notional + 1e-9) return false;
     const q = quoteNotBelow(st.side, s, m, quoteFor(st.side, s, m, N), M);
     if (q === null) return false;
-    return M + q.fee <= m.available + 1e-9;
+    // 后端按成交价、不取整的手续费比（OrderService：本金 + 手续费 ≤ 可用）；显示到成交之间价格会动，留一点余量：
+    // max(0.01, 手续费 × 1%)，够价格动约 1%（Amos 接受差几分钱，PR #91 审查）
+    return M + q.feeRaw + allReserve(q.feeRaw) <= m.available;
   };
   let lo = 0;
   let hi = top;
@@ -263,7 +276,12 @@ export function evaluate(st: AmountState, s: AmountSymbol, m: AmountMarket): Amo
   }
   const q = quoteNotBelow(st.side, s, m, quoteFor(st.side, s, m, N), M);
   if (q === null) return { ok: false, error: { field: 'value', key: 'notBelowMargin', min: M } };
-  if (M + q.fee > m.available + 1e-9) return { ok: false, error: { field: 'margin', key: 'balanceMax', max: maxMargin(st, s, m) } };
+  if (M + q.feeRaw > m.available + 1e-12) {
+    const mx = maxMargin(st, s, m);
+    // 可用连最小的本金都付不起（例如可用只有几分钱、自己填了金额）：不说"最多填 0"，说可用余额不足（PR #91 审查）
+    if (mx <= 0) return { ok: false, error: { field: 'value', key: 'insufficient' } };
+    return { ok: false, error: { field: 'margin', key: 'balanceMax', max: mx } };
+  }
   const d = M / (q.lotsNum * Number(s.contractSize) * m.usdRate);
   const liq = st.side === 'buy' ? q.price - d : q.price + d;
   return { ok: true, margin: M, quote: q, leverage: q.notional / M, liq: liq <= 0 ? null : liq, pct: (d / q.price) * 100, profit: r2(q.notional * 0.01) };

@@ -27,17 +27,24 @@ const EMPTY_ACCOUNT: Account = { currency: 'USDT', balance: '0.00', withdrawFroz
  */
 export const fxMock: { limits: { maxOrderUsd: string; maxUserUsd: string } | null } = { limits: null };
 
-function fxUsedUsd(): Dec {
+/** 外汇持仓 + 挂单的名义价值（USD，和后端 OrderService.fxUsed 一样）；改挂单时不算被改的这一笔（#89 复查） */
+function fxUsedUsd(excludeOrderId?: string): Dec {
   let total = ZERO;
   for (const p of db.positions) {
     const info = symbolInfo(p.symbol);
     const q = quote(p.symbol);
     if (info?.category === 'fx' && q) total = add(total, notionalUsd(dec(p.openPrice), dec(p.lots), info.contractSize, q.quoteToUsd));
   }
+  for (const o of db.orders) {
+    if (o.id === excludeOrderId) continue;
+    const info = symbolInfo(o.symbol);
+    const q = quote(o.symbol);
+    if (info?.category === 'fx' && q) total = add(total, notionalUsd(dec(o.limitPrice), dec(o.lots), info.contractSize, q.quoteToUsd));
+  }
   return total;
 }
 
-function checkFx(info: NonNullable<ReturnType<typeof symbolInfo>>, notional: Dec): void {
+function checkFx(info: NonNullable<ReturnType<typeof symbolInfo>>, notional: Dec, excludeOrderId?: string): void {
   const l = fxMock.limits;
   if (!l || info.category !== 'fx') return;
   if (cmp(notional, dec(l.maxOrderUsd)) > 0) {
@@ -45,7 +52,7 @@ function checkFx(info: NonNullable<ReturnType<typeof symbolInfo>>, notional: Dec
     e.details = { limitUsd: l.maxOrderUsd };
     throw e;
   }
-  const used = fxUsedUsd();
+  const used = fxUsedUsd(excludeOrderId);
   if (cmp(add(used, notional), dec(l.maxUserUsd)) > 0) {
     const room = sub(dec(l.maxUserUsd), used);
     const e = new ApiError('fxUserLimit');
@@ -325,7 +332,7 @@ export function modifyOrder(id: string, patch: { limitPrice: string; lots: strin
     const q = quote(o.symbol)!;
     const est = estimateOrder({ symbol: info, price: dec(patch.limitPrice), lots: dec(patch.lots), leverage: o.leverage, side: o.side, quoteToUsd: q.quoteToUsd });
     // 改挂单也检查外汇限额（和后端 OrderService.modify 一致）
-    checkFx(info, est.notional);
+    checkFx(info, est.notional, o.id);
     const delta = sub(est.margin, dec(o.frozenMargin));
     if (cmp(delta, availableNow()) > 0) throw new ApiError('insufficientBalance');
     db.account.orderFrozen = toFixed(add(dec(db.account.orderFrozen), delta), 2);
