@@ -57,7 +57,7 @@ public class GlobalExceptionHandler {
           .header(HttpHeaders.RETRY_AFTER, String.valueOf(r.cooldownSeconds()))
           .body(new ApiError(e.code(), e.getMessage(), List.of(), r.cooldownSeconds()));
     }
-    return ResponseEntity.status(STATUS.getOrDefault(e.code(), HttpStatus.BAD_REQUEST)).body(ApiError.of(e.code(), e.getMessage()));
+    return ResponseEntity.status(STATUS.getOrDefault(e.code(), HttpStatus.BAD_REQUEST)).body(ApiError.of(e.code(), e.getMessage(), e.details()));
   }
 
   @ExceptionHandler(ValidationException.class)

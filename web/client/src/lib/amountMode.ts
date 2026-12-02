@@ -6,6 +6,7 @@
  * 金额用 number 计算（显示用，保留 2 位）；提交的手数是按步长取整后的字符串。
  */
 import type { Side } from '../api/types';
+import { fxMaxUsd, type FxCaps } from './fxLimits';
 
 export const SNAPS = [10, 50, 100, 200, 500, 1000] as const;
 
@@ -25,6 +26,8 @@ export interface AmountMarket {
   usdRate: number;
   /** 可用余额（USDT） */
   available: number;
+  /** 外汇限额（12/02，只有外汇品种、后端给了才有）：金额最多填的数按单笔上限和合计还能下的算 */
+  fx?: FxCaps | null;
 }
 
 export interface AmountState {
@@ -47,7 +50,14 @@ export type AmountError =
   | { field: 'value'; key: 'minSnap'; min: number }
   | { field: 'value'; key: 'notBelowMargin'; min: number }
   | { field: 'value'; key: 'min'; min: number }
-  | { field: 'value'; key: 'maxLots'; max: number; lots: string };
+  | { field: 'value'; key: 'maxLots'; max: number; lots: string }
+  /** 12/02 外汇单笔上限 / 外汇持仓合计还能下的：max 是最多填多少，limit 是上限，room 是合计还能下多少 */
+  | { field: 'value'; key: 'fxOrderMax'; max: number; limit: number }
+  | { field: 'value'; key: 'fxUserMax'; max: number; limit: number; room: number }
+  /** 外汇限额内连最小手数都下不了（单笔上限或合计还能下的太少）：暂时不能按金额下这个品种（PR #89 审查） */
+  | { field: 'value'; key: 'fxNoRoom' }
+  /** 外汇限额内最多只能下 max（按步长取整后的实际金额），本金比它大就不可能"金额 ≥ 本金"：by 是哪个限额 */
+  | { field: 'margin'; key: 'fxMarginMax'; max: number; by: 'order' | 'user' };
 
 export interface AmountQuote {
   price: number;
@@ -106,15 +116,21 @@ function quoteOf(side: Side, s: AmountSymbol, m: AmountMarket, q: number): Amoun
   return { price: p, lots: lotsNum.toFixed(stepDecimals(s.lotStep)), lotsNum, notional, fee: r2(notional * Number(s.feeRate)) };
 }
 
-/** 最大手数换成步数（按手数算，不按取到分的最大金额算：非 USD 报价时按分取整会少一步，PR #87 审查） */
-function maxSteps(s: AmountSymbol): number {
-  return Math.floor(Number(s.maxLots) / Number(s.lotStep) + 1e-9);
+/**
+ * 最多几步：最大手数（按手数算，不按取到分的最大金额算：非 USD 报价时按分取整会少一步，PR #87 审查）；
+ * 外汇有限额时还不能超过限额（12/02，按当前价格向下取整）
+ */
+function maxSteps(side: Side, s: AmountSymbol, m: AmountMarket): number {
+  const byLots = Math.floor(Number(s.maxLots) / Number(s.lotStep) + 1e-9);
+  if (!m.fx) return byLots;
+  const unit = Number(s.contractSize) * price(side, m) * m.usdRate * Number(s.lotStep);
+  return Math.min(byLots, Math.floor(fxMaxUsd(m.fx).usd / unit + 1e-9));
 }
 
-/** 金额 → 手数：按步长就近取整，不超过最大手数 */
+/** 金额 → 手数：按步长就近取整，不超过最大手数（和外汇限额） */
 export function quoteFor(side: Side, s: AmountSymbol, m: AmountMarket, n: number): AmountQuote {
   const unit = Number(s.contractSize) * price(side, m) * m.usdRate * Number(s.lotStep);
-  return quoteOf(side, s, m, Math.min(Math.round(n / unit), maxSteps(s)));
+  return quoteOf(side, s, m, Math.min(Math.round(n / unit), maxSteps(side, s, m)));
 }
 
 /**
@@ -125,7 +141,7 @@ export function quoteNotBelow(side: Side, s: AmountSymbol, m: AmountMarket, q: A
   const perLot = Number(s.contractSize) * q.price * m.usdRate;
   if (q.lotsNum * perLot >= margin - 1e-9) return q;
   const steps = Math.ceil(margin / (perLot * Number(s.lotStep)) - 1e-9);
-  if (steps > maxSteps(s)) return null;
+  if (steps > maxSteps(side, s, m)) return null;
   return quoteOf(side, s, m, steps);
 }
 
@@ -158,10 +174,28 @@ export function maxMargin(st: AmountState, s: AmountSymbol, m: AmountMarket): nu
 }
 
 /** 校验和计算（原型 evaluate 的移植）。本金、金额都没填时没有错误也不能提交 */
+/**
+ * 外汇限额内按当前价格最多能下的实际金额（步数 × 每步金额，按分向下取整）和最多几步；不是外汇或没给限额为空
+ */
+function fxCapQuote(side: Side, s: AmountSymbol, m: AmountMarket): { steps: number; notional: number; by: 'order' | 'user' } | null {
+  if (!m.fx) return null;
+  const cap = fxMaxUsd(m.fx);
+  const unit = Number(s.contractSize) * price(side, m) * m.usdRate * Number(s.lotStep);
+  const steps = Math.floor(cap.usd / unit + 1e-9);
+  return { steps, notional: Math.floor(steps * unit * 100) / 100, by: cap.by };
+}
+
 export function evaluate(st: AmountState, s: AmountSymbol, m: AmountMarket): AmountResult {
   const M = parseAmount(st.margin);
   if (M === null) return { ok: false, error: null };
   if (Number.isNaN(M) || M <= 0) return { ok: false, error: { field: 'margin', key: 'positive' } };
+  // 12/02 外汇限额（PR #89 审查）：限额内连最小手数都下不了 → 一条"外汇额度不够下最小手数"；本金比限额内最多能下的还大 → 本金那里一条
+  const fxq = fxCapQuote(st.side, s, m);
+  if (fxq) {
+    const minSteps = Math.round(Number(s.minLots) / Number(s.lotStep));
+    if (fxq.steps < minSteps) return { ok: false, error: { field: 'value', key: 'fxNoRoom' } };
+    if (M > fxq.notional + 1e-9) return { ok: false, error: { field: 'margin', key: 'fxMarginMax', max: fxq.notional, by: fxq.by } };
+  }
   if (M > m.available) {
     const mx = maxMargin(st, s, m);
     if (mx > 0) return { ok: false, error: { field: 'margin', key: 'marginMax', max: mx } };
@@ -174,9 +208,21 @@ export function evaluate(st: AmountState, s: AmountSymbol, m: AmountMarket): Amo
     if (st.mode === 'snap') return { ok: false, error: { field: 'value', key: 'minSnap', min: minN } };
     return { ok: false, error: M > minN ? { field: 'value', key: 'notBelowMargin', min: M } : { field: 'value', key: 'min', min: minN } };
   }
-  const maxN = maxNotional(st.side, s, m);
+  // 最多填：最大手数、外汇单笔上限、外汇合计还能下的，取最小的那个，一条红字写它的原因（PR #89 审查）。
   // 最大金额按分向下取整；正好填最大金额（差 1 分以内）也算没超（PR #87 审查）
-  if (N > maxN + 0.01 + 1e-9) return { ok: false, error: { field: 'value', key: 'maxLots', max: maxN, lots: s.maxLots } };
+  const maxN = maxNotional(st.side, s, m);
+  const fxCap = m.fx ? fxMaxUsd(m.fx) : null;
+  const capN = fxCap ? Math.floor(fxCap.usd * 100) / 100 : Infinity;
+  if (m.fx && fxCap && capN < maxN) {
+    if (N > capN + 1e-9) {
+      return {
+        ok: false,
+        error: fxCap.by === 'order' ? { field: 'value', key: 'fxOrderMax', max: capN, limit: m.fx.orderUsd } : { field: 'value', key: 'fxUserMax', max: capN, limit: m.fx.userUsd, room: m.fx.roomUsd },
+      };
+    }
+  } else if (N > maxN + 0.01 + 1e-9) {
+    return { ok: false, error: { field: 'value', key: 'maxLots', max: maxN, lots: s.maxLots } };
+  }
   const q = quoteNotBelow(st.side, s, m, quoteFor(st.side, s, m, N), M);
   if (q === null) return { ok: false, error: { field: 'value', key: 'notBelowMargin', min: M } };
   if (M + q.fee > m.available + 1e-9) return { ok: false, error: { field: 'margin', key: 'balanceMax', max: maxMargin(st, s, m) } };

@@ -21,8 +21,44 @@ export const POSITION_LIMIT_USD = '3000000';
 
 const EMPTY_ACCOUNT: Account = { currency: 'USDT', balance: '0.00', withdrawFrozen: '0.00', orderFrozen: '0.00' };
 
+/**
+ * 外汇限额（12/02，后端 risk.fx.maxOrderUsd / maxUserUsd）：原型默认没有（null），测试里打开。
+ * 打开后账户接口带 fx，下单按后端同一口径拒 fxOrderLimit / fxUserLimit（带 limitUsd、remainingUsd）
+ */
+export const fxMock: { limits: { maxOrderUsd: string; maxUserUsd: string } | null } = { limits: null };
+
+function fxUsedUsd(): Dec {
+  let total = ZERO;
+  for (const p of db.positions) {
+    const info = symbolInfo(p.symbol);
+    const q = quote(p.symbol);
+    if (info?.category === 'fx' && q) total = add(total, notionalUsd(dec(p.openPrice), dec(p.lots), info.contractSize, q.quoteToUsd));
+  }
+  return total;
+}
+
+function checkFx(info: NonNullable<ReturnType<typeof symbolInfo>>, notional: Dec): void {
+  const l = fxMock.limits;
+  if (!l || info.category !== 'fx') return;
+  if (cmp(notional, dec(l.maxOrderUsd)) > 0) {
+    const e = new ApiError('fxOrderLimit');
+    e.details = { limitUsd: l.maxOrderUsd };
+    throw e;
+  }
+  const used = fxUsedUsd();
+  if (cmp(add(used, notional), dec(l.maxUserUsd)) > 0) {
+    const room = sub(dec(l.maxUserUsd), used);
+    const e = new ApiError('fxUserLimit');
+    e.details = { limitUsd: l.maxUserUsd, remainingUsd: cmp(room, ZERO) > 0 ? toFixed(room, 2) : '0' };
+    throw e;
+  }
+}
+
 export function getAccount(): Promise<Account> {
-  return respond(() => ({ ...db.account }), () => ({ ...EMPTY_ACCOUNT }));
+  return respond(
+    () => ({ ...db.account, fx: fxMock.limits ? { ...fxMock.limits, usedUsd: toFixed(fxUsedUsd(), 2) } : null }),
+    () => ({ ...EMPTY_ACCOUNT }),
+  );
 }
 
 export function listPositions(): Promise<Position[]> {
@@ -86,7 +122,9 @@ export function placeOrder(req: PlaceOrderRequest): Promise<PlaceOrderResult> {
 
     const price = req.type === 'market' ? dec(execPrice(req.side, q)) : dec(req.limitPrice!);
     const est = estimateOrder({ symbol: info, price, lots: dec(req.lots), leverage, side: req.side, quoteToUsd: q.quoteToUsd });
+    // 和后端顺序一致：先单客户 300 万，再外汇限额（OrderService.place）
     if (cmp(add(totalNotionalUsd(), est.notional), dec(POSITION_LIMIT_USD)) > 0) throw new ApiError('positionLimit');
+    checkFx(info, est.notional);
     if (cmp(add(est.margin, est.fee), availableNow()) > 0) throw new ApiError('insufficientBalance');
 
     const margin = toFixed(est.margin, 2);
@@ -128,6 +166,7 @@ function placeAmount(req: PlaceOrderRequest, info: NonNullable<ReturnType<typeof
   if (cmp(notional, margin) < 0) throw new ApiError('amountBelowMargin');
   const fee = mul(notional, dec(info.feeRate));
   if (cmp(add(totalNotionalUsd(), notional), dec(POSITION_LIMIT_USD)) > 0) throw new ApiError('positionLimit');
+  checkFx(info, notional);
   if (cmp(add(margin, fee), availableNow()) > 0) throw new ApiError('insufficientBalance');
   const dist = div(margin, mul(mul(lots, dec(info.contractSize)), dec(rate)));
   let liq = req.side === 'buy' ? sub(price, dist) : add(price, dist);
@@ -285,6 +324,8 @@ export function modifyOrder(id: string, patch: { limitPrice: string; lots: strin
     const info = symbolInfo(o.symbol)!;
     const q = quote(o.symbol)!;
     const est = estimateOrder({ symbol: info, price: dec(patch.limitPrice), lots: dec(patch.lots), leverage: o.leverage, side: o.side, quoteToUsd: q.quoteToUsd });
+    // 改挂单也检查外汇限额（和后端 OrderService.modify 一致）
+    checkFx(info, est.notional);
     const delta = sub(est.margin, dec(o.frozenMargin));
     if (cmp(delta, availableNow()) > 0) throw new ApiError('insufficientBalance');
     db.account.orderFrozen = toFixed(add(dec(db.account.orderFrozen), delta), 2);

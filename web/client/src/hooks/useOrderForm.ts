@@ -5,12 +5,13 @@
  */
 import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { errorKey } from '../api/errors';
+import { errorKey, errorText } from '../api/errors';
+import { fxCaps, fxMaxLots, fxMaxUsd, fxProblem } from '../lib/fxLimits';
 import { placeOrder } from '../api/trading';
 import type { Side, SymbolInfo } from '../api/types';
 import { useAccount, useToast } from '../app/contexts';
-import { add, cmp, dec, isDecimalString, mul, sub, toFixed, toPlain, ZERO, type Dec } from '../lib/decimal';
-import { formatLots, formatPrice, lotDecimals } from '../lib/format';
+import { add, cmp, dec, isDecimalString, mul, sub, toFixed, toNumber, toPlain, ZERO, type Dec } from '../lib/decimal';
+import { formatAmount, formatLots, formatPrice, lotDecimals } from '../lib/format';
 import { estimateOrder, execPrice, pnlAt, usdRate } from '../lib/trading';
 import { hasErrors, sanitizeLots, validateOrder, type FieldErrors, type OrderForm } from '../lib/validators';
 import { useQuote } from './useQuotes';
@@ -28,7 +29,7 @@ export function useOrderForm(symbol: SymbolInfo, initialSide: Side, onDone?: () 
   const { t } = useTranslation();
   const toast = useToast();
   const quote = useQuote(symbol.code);
-  const { metrics } = useAccount();
+  const { metrics, account } = useAccount();
   const [form, setForm] = useState<OrderForm>({
     type: 'market',
     side: initialSide,
@@ -44,11 +45,14 @@ export function useOrderForm(symbol: SymbolInfo, initialSide: Side, onDone?: () 
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reject, setReject] = useState<string | null>(null);
+  /** 服务端外汇限额拒单（12/02）：显示在手数下面，不弹横幅 */
+  const [lotsReject, setLotsReject] = useState<string | null>(null);
   const clientOrderId = useRef(crypto.randomUUID?.() ?? String(Date.now()));
 
   const set = <K extends keyof OrderForm>(k: K, v: OrderForm[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
     setReject(null);
+    setLotsReject(null);
   };
 
   const marketPrice = quote ? execPrice(form.side, quote) : null;
@@ -65,6 +69,33 @@ export function useOrderForm(symbol: SymbolInfo, initialSide: Side, onDone?: () 
     if (lev < 1 || cmp(dec(form.lots), ZERO) <= 0) return null;
     return estimateOrder({ symbol, price: dec(refPrice), lots: dec(form.lots), leverage: lev, side: form.side, quoteToUsd: rate });
   }, [quote, rate, refPrice, form.lots, form.leverage, form.side, symbol]);
+
+  // 12/02 外汇限额（Amos 选 2A）：按当前价格最多能下几手、超了的红字；后端照样检查
+  const fx = useMemo(() => fxCaps(symbol, account?.fx), [symbol, account?.fx]);
+  const perLotUsd = rate && refPrice && isDecimalString(refPrice) ? Number(refPrice) * Number(symbol.contractSize) * Number(rate) : null;
+  const fxLots = fx && perLotUsd ? fxMaxLots(fx, perLotUsd, symbol.lotStep) : null;
+  const usdText = (n: number) => formatAmount(String(n), { dp: Number.isInteger(n) ? 0 : 2 });
+  // 限额内连最小手数都下不了：不显示"0.01 – 0.01""约 0.00 手"，只说额度不足，不能提交（PR #89 审查）
+  const fxNoRoom = fxLots !== null && fxLots < Number(symbol.minLots) - 1e-12;
+  const fxLotsText = fxLots === null ? '—' : formatLots(toFixed(dec(String(fxLots)), lotDecimals(symbol)));
+  const fxBy = fx ? fxMaxUsd(fx).by : null;
+  const fxHint = !fx || fxNoRoom
+    ? null
+    : fxBy === 'user'
+      ? t('order.fxHintUser', { limit: usdText(fx.userUsd), room: usdText(fx.roomUsd), lots: fxLotsText })
+      : t('order.fxHint', { limit: usdText(fx.orderUsd), lots: fxLotsText });
+  const fxWhich = fx && est ? fxProblem(fx, toNumber(est.notional)) : null;
+  const fxError = fxNoRoom
+    ? t('order.fxNoRoom')
+    : fxWhich === 'order'
+      ? t('errors.fxOrderLimitN', { limit: usdText(fx!.orderUsd) })
+      : fxWhich === 'user'
+        ? t('errors.fxUserLimitN', { limit: usdText(fx!.userUsd), room: usdText(fx!.roomUsd) })
+        : null;
+  /** 手数范围的上限：品种最大手数，外汇再按限额；额度不足时为空（范围显示"—"） */
+  const lotsMaxShown: string | null = fxNoRoom ? null : fxLots !== null && fxLots < Number(symbol.maxLots) ? toFixed(dec(String(fxLots)), lotDecimals(symbol)) : symbol.maxLots;
+  /** 手数下面的那一条：表单校验的错误优先，其次外汇限额（提前显示），再其次服务端的外汇拒单 */
+  const lotsExtra = errors.lots?.length ? null : (fxError ?? lotsReject);
 
   /** 按当前手数，价格到 v 时的预计盈亏 */
   const expected = (v: string): Dec | null => {
@@ -99,7 +130,8 @@ export function useOrderForm(symbol: SymbolInfo, initialSide: Side, onDone?: () 
   const submit = () => {
     setSubmitted(true);
     setReject(null);
-    if (hasErrors(errors)) return false;
+    setLotsReject(null);
+    if (hasErrors(errors) || fxError) return false;
     setConfirm(true);
     return true;
   };
@@ -126,7 +158,9 @@ export function useOrderForm(symbol: SymbolInfo, initialSide: Side, onDone?: () 
       onDone?.();
     } catch (e) {
       setConfirm(false);
-      setReject(t(errorKey(e)));
+      const key = errorKey(e);
+      if (key === 'errors.fxOrderLimit' || key === 'errors.fxUserLimit') setLotsReject(errorText(t, e));
+      else setReject(errorText(t, e));
     } finally {
       setBusy(false);
     }
@@ -155,12 +189,15 @@ export function useOrderForm(symbol: SymbolInfo, initialSide: Side, onDone?: () 
     blockedReason,
     notTradable,
     reject,
+    fxHint,
+    lotsMaxShown,
+    lotsExtra,
     confirm,
     setConfirm,
     busy,
     submit,
     place,
-    hasErrors: hasErrors(errors),
+    hasErrors: hasErrors(errors) || !!fxError,
   };
 }
 

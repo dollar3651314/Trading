@@ -345,15 +345,45 @@ class OrderService {
 
   /**
    * 11/30 外汇初始限额（Amos 批准外汇接 biquote 时的安全措施第 3 条）：只管类别 fx 的品种。
-   * 单笔名义价值超过 risk.fx.maxOrderUsd，或者这个客户所有外汇品种的持仓 + 挂单（改单时不算被改的这一笔）加上这一笔超过 risk.fx.maxUserUsd → 拒绝（POSITION_LIMIT）
+   * <ul>
+   *   <li>单笔名义价值超过 risk.fx.maxOrderUsd → FX_ORDER_LIMIT，details.limitUsd = 上限；</li>
+   *   <li>这个客户所有外汇品种的持仓 + 挂单（改单时不算被改的这一笔）加上这一笔超过 risk.fx.maxUserUsd → FX_USER_LIMIT，
+   *       details.limitUsd = 上限、details.remainingUsd = 还能下多少（按分向下取整，不小于 0）。</li>
+   * </ul>
+   * 12/02 Amos 选 2A：以前两种都报 POSITION_LIMIT（"超过单个账户的持仓上限"），客户看不懂；单客户 300 万上限仍是 POSITION_LIMIT
    */
   private void checkFxLimits(SymbolSpec spec, BigDecimal notional, List<PositionRow> positions, List<OrderRow> pending, Long excludeOrderId) {
     if (!FX_CATEGORY.equals(spec.category())) return;
-    if (notional.compareTo(config.decimal(ConfigKey.RISK_FX_MAX_ORDER_USD, FX_MAX_ORDER_DEFAULT)) > 0) throw reject("POSITION_LIMIT", "超过外汇单笔上限");
-    BigDecimal fx = notional;
+    BigDecimal maxOrder = config.decimal(ConfigKey.RISK_FX_MAX_ORDER_USD, FX_MAX_ORDER_DEFAULT);
+    if (notional.compareTo(maxOrder) > 0) {
+      throw new BizException("FX_ORDER_LIMIT", "超过外汇单笔上限", java.util.Map.of("limitUsd", plain(maxOrder)));
+    }
+    BigDecimal used = fxUsed(positions, pending, excludeOrderId);
+    BigDecimal maxUser = config.decimal(ConfigKey.RISK_FX_MAX_USER_USD, FX_MAX_USER_DEFAULT);
+    if (used.add(notional).compareTo(maxUser) > 0) {
+      BigDecimal room = maxUser.subtract(used).max(BigDecimal.ZERO).setScale(2, java.math.RoundingMode.DOWN);
+      throw new BizException("FX_USER_LIMIT", "超过外汇持仓上限", java.util.Map.of("limitUsd", plain(maxUser), "remainingUsd", plain(room)));
+    }
+  }
+
+  private static String plain(BigDecimal v) {
+    return v.signum() == 0 ? "0" : v.stripTrailingZeros().toPlainString();
+  }
+
+  /** 这个客户外汇品种的持仓 + 挂单名义价值合计（USD）；excludeOrderId 不算（改单） */
+  private BigDecimal fxUsed(List<PositionRow> positions, List<OrderRow> pending, Long excludeOrderId) {
+    BigDecimal fx = BigDecimal.ZERO;
     for (PositionRow p : positions) if (isFx(p.symbol)) fx = fx.add(p.notionalUsd);
     for (OrderRow o : pending) if (!o.id.equals(excludeOrderId) && isFx(o.symbol)) fx = fx.add(o.notionalUsd);
-    if (fx.compareTo(config.decimal(ConfigKey.RISK_FX_MAX_USER_USD, FX_MAX_USER_DEFAULT)) > 0) throw reject("POSITION_LIMIT", "超过外汇持仓上限");
+    return fx;
+  }
+
+  /** 外汇限额（给客户端提前显示，12/02）：单笔上限、持仓合计上限、已经用了多少（持仓 + 挂单，USD） */
+  record FxLimits(BigDecimal maxOrderUsd, BigDecimal maxUserUsd, BigDecimal usedUsd) {}
+
+  FxLimits fxLimits(long userId) {
+    return new FxLimits(config.decimal(ConfigKey.RISK_FX_MAX_ORDER_USD, FX_MAX_ORDER_DEFAULT), config.decimal(ConfigKey.RISK_FX_MAX_USER_USD, FX_MAX_USER_DEFAULT),
+        fxUsed(mapper.openPositions(userId), mapper.pendingOrders(userId), null));
   }
 
   static final String FX_CATEGORY = "fx";

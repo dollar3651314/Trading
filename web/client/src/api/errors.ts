@@ -41,6 +41,8 @@ export type ApiErrorReason =
   | 'networkClosed'
   | 'notFound'
   | 'amountBelowMargin'
+  | 'fxOrderLimit'
+  | 'fxUserLimit'
   | 'marginInsufficient'
   | 'quoteUnavailable'
   | 'validationFailed'
@@ -75,6 +77,9 @@ export class ApiError extends Error {
   readonly status?: number;
   /** 操作太频繁时还要等多少秒（后端 429 的 cooldownSeconds，例如验证码 60 秒内重发） */
   readonly cooldownSeconds?: number;
+
+  /** 业务错误带的数值（后端 details，例如外汇限额的 limitUsd、remainingUsd） */
+  details?: Record<string, string>;
 
   constructor(reason: ApiErrorReason, fieldErrors?: Record<string, string[]>, status?: number, cooldownSeconds?: number) {
     super(reason);
@@ -169,6 +174,9 @@ export const SERVER_CODES: Record<string, ApiErrorReason> = {
   POSITION_LIMIT: 'positionLimit',
   // 12/01 按金额：下单金额小于本金
   AMOUNT_BELOW_MARGIN: 'amountBelowMargin',
+  // 12/02 外汇限额（以前都是 POSITION_LIMIT）
+  FX_ORDER_LIMIT: 'fxOrderLimit',
+  FX_USER_LIMIT: 'fxUserLimit',
   INSUFFICIENT_BALANCE: 'insufficientBalance',
   INSUFFICIENT_FUNDS: 'marginInsufficient',
   MARGIN_INSUFFICIENT: 'marginInsufficient',
@@ -251,6 +259,8 @@ export interface ServerErrorBody {
   fields?: Array<{ field?: string; code?: string }>;
   /** 只在"操作太频繁"（429）时有：还要等多少秒 */
   cooldownSeconds?: number;
+  /** 业务错误带的数值（12/02：外汇限额） */
+  details?: Record<string, unknown>;
 }
 
 /** 合法的冷却秒数（正整数）才用，否则当成没有 */
@@ -287,5 +297,31 @@ export function fromServer(status: number, body: ServerErrorBody | undefined, op
   }
   const onField = opt.codeFields?.[code];
   if (onField) add(onField, `errors.${reason}`);
-  return new ApiError(reason, fieldErrors, status, validCooldown(body?.cooldownSeconds));
+  const err = new ApiError(reason, fieldErrors, status, validCooldown(body?.cooldownSeconds));
+  if (body?.details && typeof body.details === 'object') {
+    const d: Record<string, string> = {};
+    for (const [k, v] of Object.entries(body.details)) if (typeof v === 'string' && /^\d+(\.\d+)?$/.test(v)) d[k] = v;
+    if (Object.keys(d).length) err.details = d;
+  }
+  return err;
+}
+
+/** 金额文字：千分位，整数不带小数，否则 2 位 */
+function usd(v: string | undefined): string {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  return n.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 });
+}
+
+/**
+ * 出错原因的文字：外汇限额（12/02）带上限和还能下多少（"外汇单笔最多 2,000 USD" / "外汇持仓合计最多 10,000 USD，还可以下 X USD"），
+ * 后端没带数值时用不带数的说法；其他照 errorKey
+ */
+export function errorText(t: (k: string, o?: Record<string, unknown>) => string, e: unknown): string {
+  if (isApiError(e) && (e.reason === 'fxOrderLimit' || e.reason === 'fxUserLimit')) {
+    const d = e.details ?? {};
+    if (e.reason === 'fxOrderLimit') return d.limitUsd ? t('errors.fxOrderLimitN', { limit: usd(d.limitUsd) }) : t('errors.fxOrderLimit');
+    return d.limitUsd && d.remainingUsd ? t('errors.fxUserLimitN', { limit: usd(d.limitUsd), room: usd(d.remainingUsd) }) : t('errors.fxUserLimit');
+  }
+  return t(errorKey(e));
 }

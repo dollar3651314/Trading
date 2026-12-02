@@ -50,7 +50,7 @@ export function LotsField({ f, symbol, chips = LOT_CHIPS, big }: { f: OrderFormS
       <div className="field-label">
         <label htmlFor="lots-input">{t('order.lots')}</label>
         <em className="lots-range">
-          {formatLots(symbol.minLots)} – {formatLots(symbol.maxLots)}
+          {f.lotsMaxShown === null ? '—' : `${formatLots(symbol.minLots)} – ${formatLots(f.lotsMaxShown)}`}
         </em>
       </div>
       <div className={`stepper${big ? ' big' : ''}${f.shown.lots ? ' invalid' : ''}`}>
@@ -70,6 +70,16 @@ export function LotsField({ f, symbol, chips = LOT_CHIPS, big }: { f: OrderFormS
         ))}
       </div>
       <Errors id="lots-err" errors={f.shown.lots} />
+      {f.lotsExtra && (
+        <ul className="field-errors" id="lots-fx-err" data-testid="lots-fx-err">
+          <li>{f.lotsExtra}</li>
+        </ul>
+      )}
+      {f.fxHint && (
+        <p className="field-hint" data-testid="lots-fx-hint">
+          {f.fxHint}
+        </p>
+      )}
     </div>
   );
 }
