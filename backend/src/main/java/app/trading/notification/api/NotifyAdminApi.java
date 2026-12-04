@@ -49,4 +49,7 @@ public interface NotifyAdminApi {
 
   /** channel、status 为空表示不筛选；userIds 不为空时只查这些客户 */
   Page<Record> records(NotifyChannel channel, String status, Collection<Long> userIds, int offset, int limit);
+
+  /** 12/02 现在的邮件发送开关（ALL / ALERTS_ONLY / NONE）：库里的值，没有时是环境默认（系统配置页显示用） */
+  String mailModeNow();
 }

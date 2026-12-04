@@ -126,7 +126,17 @@ public enum ConfigKey {
   TELEGRAM_WITHDRAW_DAILY_LIMIT("telegram.withdraw.dailyLimit", Unit.USDT, "telegram", BigDecimal.ZERO, true, BigDecimal.valueOf(2000)),
   TELEGRAM_WITHDRAW_DAILY_LIMIT_EMAIL("telegram.withdraw.dailyLimitEmail", Unit.USDT, "telegram", BigDecimal.ZERO, true, BigDecimal.valueOf(2000)),
   /** 第 4 批 4c（TB-27）：网页"申请冻结提现"全平台 1 小时内成功冻结超过这个数就发告警（迁移 V40 默认 10） */
-  WITHDRAW_FREEZE_PLATFORM_ALERT_PER_HOUR("withdraw.freeze.platformAlertPerHour", Unit.COUNT, "withdraw", BigDecimal.ONE);
+  WITHDRAW_FREEZE_PLATFORM_ALERT_PER_HOUR("withdraw.freeze.platformAlertPerHour", Unit.COUNT, "withdraw", BigDecimal.ONE),
+  /**
+   * 12/02 Amos 选 1A 2A：邮件发送开关（系统配置页，分组"邮件"，高危，改要原因、写审计）。测试和生产共用一个 Resend 免费额度（约 100 封 / 天），
+   * 测试环境的邮件会挤掉生产的告警。ALL 全部发送 / ALERTS_ONLY 只发告警（发给风控、运维邮箱的 STAFF 模板）/ NONE 全部不发。
+   * 不发的照样写通知记录（状态 SKIPPED，写原因），不排邮件任务；站内信、推送、Telegram 不受影响。
+   * 库里没有这一行时用环境变量 FX_MAIL_MODE_DEFAULT（测试环境 compose 是 NONE，生产 ALL；不设是 ALL）
+   */
+  MAIL_MODE("mail.mode", Unit.TEXT, "mail", null);
+
+  /** 邮件开关的三个值 */
+  public static final java.util.List<String> MAIL_MODES = java.util.List.of("ALL", "ALERTS_ONLY", "NONE");
 
   /**
    * 第 4 批（冻结、找回流程）上线前不能对所有人开放开户：后台保存 {@code telegram.signup.allowIds = *} 时拒绝（第 2 批审查 🟡2）。
@@ -189,6 +199,10 @@ public enum ConfigKey {
       // 空、* 或逗号分隔的 Telegram 用户编号（纯数字），存成去掉空格的样子
       String n = v.replaceAll("\\s+", "");
       return n.length() <= 1000 && n.matches("|\\*|\\d{1,19}(,\\d{1,19})*") ? Optional.of(n) : Optional.empty();
+    }
+    if (this == MAIL_MODE) {
+      String m = v.toUpperCase(java.util.Locale.ROOT);
+      return MAIL_MODES.contains(m) ? Optional.of(m) : Optional.empty();
     }
     if (unit == Unit.TEXT) return v.length() <= 1000 ? Optional.of(v) : Optional.empty();
     if (unit == Unit.BOOL) return "true".equals(v) || "false".equals(v) ? Optional.of(v) : Optional.empty();

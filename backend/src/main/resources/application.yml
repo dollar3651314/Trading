@@ -185,6 +185,8 @@ trading:
   # 密码只由 负责人 填进服务器环境变量
   notify:
     worker-enabled: true
+    # 12/02 邮件发送开关的默认值（系统配置 mail.mode 库里没有这一行时用）：ALL / ALERTS_ONLY / NONE。测试环境 compose 设 NONE，生产 ALL
+    mail-mode-default: ${FX_MAIL_MODE_DEFAULT:ALL}
     mail:
       host: ${FX_MAIL_HOST:}
       port: ${FX_MAIL_PORT:587}
