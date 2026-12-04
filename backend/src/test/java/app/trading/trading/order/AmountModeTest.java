@@ -176,10 +176,11 @@ class AmountModeTest extends TradingTestSupport {
     positions.addMargin(uid, am.id, "100");
     positions.addMargin(uid, lt.id, "10");
     var after = orders.positions(uid);
+    // PositionRow.id 是 Long：按值比（equals），不能用 ==（只有 -128～127 的 Long 是同一个缓存对象，id 一大就永远找不到）
     // 名义 99,869.77 ÷ 200 = 499.35
-    assertThat(after.stream().filter(p -> p.id == am.id).findFirst().orElseThrow().leverage).isEqualByComparingTo("499.35");
+    assertThat(after.stream().filter(p -> am.id.equals(p.id)).findFirst().orElseThrow().leverage).isEqualByComparingTo("499.35");
     assertThat(jdbc.queryForObject("SELECT leverage FROM trading_position WHERE id = ?", BigDecimal.class, am.id)).isEqualByComparingTo("499.35");
-    assertThat(after.stream().filter(p -> p.id == lt.id).findFirst().orElseThrow().leverage).isEqualByComparingTo("100");
+    assertThat(after.stream().filter(p -> lt.id.equals(p.id)).findFirst().orElseThrow().leverage).isEqualByComparingTo("100");
   }
 
   @Test
