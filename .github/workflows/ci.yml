@@ -33,7 +33,7 @@ on:
 #   - image job 照样构建三个镜像、gitleaks 扫、推"完整提交号"标签（这些是检查，照跑），**只是不移动 staging 标签**（服务器跟的就是它）；
 #   - staging-smoke 不连测试服，显示"已暂停"后结束。
 # 不影响 ci-ok（ci-ok 只汇总 PR 上的检查，本来就不含 image、staging-smoke），任何检查都没跳过或放宽。
-# 恢复：有新测试环境、Amos 同意后，把这里改成 "false"（走 PR），并配好仓库密钥 STAGING_URL；步骤见 deploy/测试服撤出步骤.md 最后一节。
+# 恢复：有新测试环境、Amos 同意后，把这里改成 "false"（走 PR），并配好仓库密钥 STAGING_URL；步骤见《项目地图》"环境和分支"一节的"恢复"。
 env:
   STAGING_DEPLOY_PAUSED: "true"
 permissions:
