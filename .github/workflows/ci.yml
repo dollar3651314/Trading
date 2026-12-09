@@ -13,6 +13,7 @@
 #   image：合并到 staging 且 ci-ok 通过后，构建 trading-app、trading-quote、trading-web 三个镜像，扫一遍不带密钥（gitleaks），
 #          推到 GitHub 镜像仓库（标签 = 完整提交号，再移动 staging 标签）；测试服务器每分钟自己来拉（deploy/kit/trading update），GitHub 不登录服务器
 #   staging-smoke：等测试服务器换成这个提交后跑冒烟检查（e2e/staging-smoke.sh）；地址在仓库密钥 STAGING_URL，没配就跳过
+#   **2026-12-09 起测试环境暂停**（STAGING_DEPLOY_PAUSED，见下面 env）：image 不移动 staging 标签、staging-smoke 不连测试服
 # 生产（生产方案 v1 05 页、07 页 R-7，照 TopUP ci.yml 的 image-production / promote-production / production-smoke）：
 #   image-production：合并到 main 且 ci-ok 通过后，构建三个镜像、gitleaks 扫，只推 prod-<提交号>，输出三个镜像摘要；不碰 staging、production 标签
 #   approve-production：GitHub 环境 production（Required reviewers = Amos、只允许 main；智能体不批准，C157）批准后才运行，只检查环境密钥
@@ -27,6 +28,14 @@ on:
   push:
     branches: [staging, main]
   workflow_dispatch:
+# 测试环境暂停开关（Amos 2026-12-09：测试服整台给 crm，Trading 和 TopUP 都撤出；有新测试环境前不往测试服部署，改动只在 CI 测，
+# 上生产按 C144 由 Amos 逐次决定）。"true" 时：
+#   - image job 照样构建三个镜像、gitleaks 扫、推"完整提交号"标签（这些是检查，照跑），**只是不移动 staging 标签**（服务器跟的就是它）；
+#   - staging-smoke 不连测试服，显示"已暂停"后结束。
+# 不影响 ci-ok（ci-ok 只汇总 PR 上的检查，本来就不含 image、staging-smoke），任何检查都没跳过或放宽。
+# 恢复：有新测试环境、Amos 同意后，把这里改成 "false"（走 PR），并配好仓库密钥 STAGING_URL；步骤见 deploy/测试服撤出步骤.md 最后一节。
+env:
+  STAGING_DEPLOY_PAUSED: "true"
 permissions:
   contents: read
   pull-requests: read   # 密钥扫描（gitleaks-action）、路径判断（paths-filter）要读 PR 的提交和文件列表，只读
@@ -453,6 +462,13 @@ jobs:
           reg="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
           echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for img in trading-quote trading-web trading-app; do docker push -q "$reg/$img:$SHA"; done
+          if [ "$STAGING_DEPLOY_PAUSED" = true ]; then
+            # 测试环境暂停（见文件开头）：不移动 staging 标签，测试服不会换版本
+            docker logout ghcr.io
+            echo "::notice::测试环境暂停（STAGING_DEPLOY_PAUSED=true，2026-12-09 测试服给 crm）：只推了提交号标签，没移动 staging 标签"
+            echo "已推送 trading-app、trading-quote、trading-web:$SHA（测试环境暂停，staging 标签没动）" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           for img in trading-quote trading-web trading-app; do
             docker tag "$reg/$img:$SHA" "$reg/$img:staging"
             docker push -q "$reg/$img:staging"
@@ -475,6 +491,7 @@ jobs:
           persist-credentials: false
       - name: 测试环境冒烟检查
         run: |
+          if [ "$STAGING_DEPLOY_PAUSED" = true ]; then echo "::notice::测试环境暂停（STAGING_DEPLOY_PAUSED=true，2026-12-09 测试服给 crm），不连测试服、不冒烟"; exit 0; fi
           if [ -z "$STAGING_URL" ]; then echo "::warning::仓库密钥 STAGING_URL 还没有配置，跳过"; exit 0; fi
           bash e2e/staging-smoke.sh "$STAGING_URL" "$GITHUB_SHA"
 

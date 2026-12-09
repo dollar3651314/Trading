@@ -18,6 +18,9 @@ on:
         default: ''
 permissions:
   contents: read
+# 测试环境暂停（Amos 2026-12-09：测试服整台给 crm）：手动运行时直接失败并说明，不连测试服。恢复：有新测试环境后改成 "false"（和 ci.yml 一起改）
+env:
+  STAGING_DEPLOY_PAUSED: "true"
 concurrency:
   group: staging-e2e
   cancel-in-progress: false
@@ -36,6 +39,9 @@ jobs:
         with:
           node-version: 22
       # 用例只用 Node 自带的 fetch 和 node:test，不装依赖；用例文件名在 run.mjs 里核对（只认 e2e/staging-e2e/*.test.mjs）
+      - name: 测试环境暂停时不跑
+        run: |
+          if [ "$STAGING_DEPLOY_PAUSED" = true ]; then echo "::error::测试环境暂停（2026-12-09 测试服给 crm，Trading 暂无测试环境），这次没跑验收用例"; exit 1; fi
       - name: 跑测试环境验收用例
         env:
           STAGING_URL: ${{ secrets.STAGING_URL }}
