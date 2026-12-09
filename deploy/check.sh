@@ -17,6 +17,9 @@ net=trading-check-$$
 cleanup() { docker rm -f "$net-web" "$net-quote" "$net-gw" "$net-app" > /dev/null 2>&1 || true; docker network rm "$net" "$net-int" > /dev/null 2>&1 || true; rm -rf "$tmp"; }
 trap cleanup EXIT
 fail=0
+# 保护（审查 #98 🔴2）：trading 命令的演练绝不能碰这台机器真实的系统路径。开始时记下它们的样子，最后比对，变了就算失败
+sys_snapshot() { ls -la --time-style=full-iso /usr/local/bin/trading /etc/docker/daemon.json /etc/systemd/system/trading-* /etc/systemd/system/trading-backup.timer.d /var/www/certbot /etc/letsencrypt/live/trading 2> /dev/null || true; }
+sys_before=$(sys_snapshot); export -f sys_snapshot
 check() { local d=$1; shift; if "$@"; then echo "  ✓ $d"; else echo "  ✗ $d"; fail=1; fi; }
 
 echo "== shellcheck"
@@ -141,7 +144,8 @@ cat > "$tmp/fakebin/docker" << 'FAKE'
 case "$1" in
   events) exit "${FAKE_EVENTS_RC:-1}" ;;
   # compose exec：FAKE_SQL_LOG 时把参数记下来（应急开关的 SQL）；查应急开关状态时回 FAKE_EM_STATE（默认 0 = 关）
-  compose) case " $* " in *" ps "*) echo fake-mysql-id ;; *" exec "*) [ -z "${FAKE_SQL_LOG:-}" ] || printf '%s\n' "$*" >> "$FAKE_SQL_LOG"
+  # compose up、docker run：FAKE_UP_LOG 时记一笔（crm 在跑时检查"没有拉起任何容器"）
+  compose) case " $* " in *" up "*) [ -z "${FAKE_UP_LOG:-}" ] || echo "compose up" >> "$FAKE_UP_LOG" ;; *" ps "*) echo fake-mysql-id ;; *" exec "*) [ -z "${FAKE_SQL_LOG:-}" ] || printf '%s\n' "$*" >> "$FAKE_SQL_LOG"
       # 应急开关的写事务回 FAKE_EM_CHANGED（默认 1 = 真的改了）；cancel-recovery 的写事务回请求编号 7，查结果回 FAKE_CANCEL_RESULT（默认 CANCELLED）
       case "$*" in *"SELECT COALESCE((SELECT turned_on"*) echo "${FAKE_EM_STATE:-0}" ;; *"START TRANSACTION; SET @cur"*) echo "${FAKE_EM_CHANGED:-1}" ;;
         *realip.conf*) [ -z "${FAKE_RL_GW:-}" ] || echo "$FAKE_RL_GW" ;;
@@ -153,7 +157,14 @@ case "$1" in
         *"SELECT IFNULL(result"*) echo "${FAKE_REBASE_RESULT-CONFIRMED}" ;;
         *START\ TRANSACTION*) ;; *) printf 'Uptime\t5\nmax_connections\t18\n' ;; esac ;; esac; exit 0 ;;
   # 轮流 / 独立模式的演练用：FAKE_TOPUP_RUNNING=1 时说 TopUP 的容器在跑；Trading 的容器一律"没在跑"
-  ps) case " $* " in *project=topup*) [ -z "${FAKE_TOPUP_RUNNING:-}" ] || echo fake-topup-id ;; *project=trading*) [ -z "${FAKE_TRADING_RUNNING:-}" ] || echo fake-trading-id ;; esac; exit 0 ;;
+  # crm（DP-2 借这台测试服）：FAKE_CRM_RUNNING=label 时按 compose 项目名 crm 能查到；=name 时只有容器名（docker ps --format）是 crm-… 开头
+  #   FAKE_CRM_FLAG（文件路径）：文件在 = crm 按项目名在跑（假的 topup stop 可以中途把它建出来，演练"topup stop 期间 crm 起来了"）；
+  #   FAKE_CRM_RUNNING=decoy：只有 mycrm-1、crmx-1 这类不该算 crm 的容器；FAKE_PS_FAIL=1：docker ps 出错（查不到 crm 状态）
+  #   FAKE_TOPUP_STOPPED（文件路径）：文件在 = TopUP 已被 topup stop 停下
+  ps) [ -z "${FAKE_PS_FAIL:-}" ] || exit 1
+    case " $* " in *project=topup*) [ -z "${FAKE_TOPUP_RUNNING:-}" ] || [ -f "${FAKE_TOPUP_STOPPED:-/nonexistent}" ] || echo fake-topup-id ;; *project=trading*) [ -z "${FAKE_TRADING_RUNNING:-}" ] || echo fake-trading-id ;;
+      *project=crm*) if [ "${FAKE_CRM_RUNNING:-}" = label ] || [ -f "${FAKE_CRM_FLAG:-/nonexistent}" ]; then echo fake-crm-id; fi ;;
+      *"{{.Names}}"*) echo other-app-1; [ "${FAKE_CRM_RUNNING:-}" != name ] || echo crm-app-1; [ "${FAKE_CRM_RUNNING:-}" != decoy ] || printf 'mycrm-1\ncrmx-1\nwebcrm_db\n' ;; esac; exit 0 ;;
   # 报价服务容器的健康状态（wait_healthy 用）：FAKE_QUOTE_HEALTHY=1 时 healthy
   # MySQL 看门狗（11/30）：查 mysql 的进程号回 FAKE_MYSQL_PID（0 = 查不到、用记下的 cgroup 目录）
   inspect) case "$*" in *State.Pid*) echo "${FAKE_MYSQL_PID-}"; exit 0 ;; esac; [ -n "${FAKE_QUOTE_HEALTHY:-}" ] && echo healthy; exit 0 ;;
@@ -166,10 +177,22 @@ case "$1" in
   network) case "$*" in *Gateway*) echo "${FAKE_GATEWAY:-}" ;; *) echo "${FAKE_SUBNETS:-}" ;; esac; exit 0 ;;
   # 镜像的版本号（trading update 用）：FAKE_REVISION
   image) [ -n "${FAKE_REVISION:-}" ] && echo "$FAKE_REVISION"; exit 0 ;;
+  run) [ -z "${FAKE_UP_LOG:-}" ] || echo "docker run" >> "$FAKE_UP_LOG"; exit 1 ;;
   *) exit 1 ;;
 esac
 FAKE
 chmod +x "$tmp/fakebin/docker"; : > "$tmp/tr/.env"; : > "$tmp/tr/state/image.env"
+# 会改系统的命令一律换成假的：记一笔、失败（审查 #98 🔴2；最后一条检查要求一笔都没有）
+for c in apt-get certbot systemctl ln; do printf '#!/usr/bin/env bash\necho "%s $*" >> "%s/system-calls"\nexit 1\n' "$c" "$tmp" > "$tmp/fakebin/$c"; chmod +x "$tmp/fakebin/$c"; done
+# systemctl 只读的子命令（status 里的 list-timers、is-active 等）照样交给真的（没有就失败），会改系统的才记一笔
+real_systemctl=$(command -v systemctl || true)
+cat > "$tmp/fakebin/systemctl" << FAKE
+#!/usr/bin/env bash
+case "\$1" in list-timers | is-active | is-enabled | is-failed | status | show | cat) [ -n "$real_systemctl" ] && exec "$real_systemctl" "\$@"; exit 1 ;; esac
+echo "systemctl \$*" >> "$tmp/system-calls"
+exit 1
+FAKE
+chmod +x "$tmp/fakebin/systemctl"
 for rc in 1 124; do
   rm -f "$tmp/tr/state/watch" "$tmp/tr/logs/trading.log"
   check "watch（docker events 退出码 $rc）：照样走完、记下问题、走到发邮件" bash -c 'tr_out=$("$@" 2>&1) || { echo "$tr_out"; exit 1; }; grep -q "Docker 没回应" "$0/state/watch" && grep -q "trading-app 没响应或不健康" "$0/state/watch" && grep -q "Trading 告警" "$0/logs/trading.log"' "$tmp/tr" env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_EVENTS_RC="$rc" bash deploy/kit/trading watch
@@ -181,6 +204,10 @@ echo "== trading on / off：独立模式（默认）不碰 TopUP，轮流模式�
 cat > "$tmp/fakebin/topup" << 'FAKE'
 #!/usr/bin/env bash
 echo "$1" >> "${FAKE_TOPUP_LOG:?}"
+if [ "$1" = stop ]; then
+  [ -z "${FAKE_TOPUP_STOPPED:-}" ] || : > "$FAKE_TOPUP_STOPPED"
+  [ -z "${FAKE_CRM_STARTS_ON_TOPUP_STOP:-}" ] || : > "$FAKE_CRM_FLAG"
+fi
 exit 0
 FAKE
 chmod +x "$tmp/fakebin/topup"; echo IMAGE_TAG=0000000000000000000000000000000000000000 > "$tmp/tr/state/image.env"
@@ -197,6 +224,70 @@ check "独立模式 off：不启动 TopUP（旧的 topup 命令还在也不调�
 check "轮流模式 off：最后调 topup start" bash -c 'o=$(tr_mode 轮流 "" off); grep -q "退出码：0" <<< "$o" && grep -q "topup 调用：start" <<< "$o"'
 check "独立模式 on、TopUP 的容器还在跑：不调 topup stop、不启动 Trading" bash -c 'o=$(tr_mode 独立 1 on); ! grep -q "退出码：0" <<< "$o" && grep -q "topup 调用： *$" <<< "$o" && grep -q "TopUP 的容器还在跑" <<< "$o"'
 check "轮流模式 on、TopUP 在跑：先调 topup stop" bash -c 'o=$(tr_mode 轮流 1 on); grep -q "topup 调用：stop" <<< "$o"'
+# crm（DP-2）：会拉起 Trading 容器（或起临时容器、启动 TopUP）的入口，测试环境 crm 在跑就拒绝；生产不查。
+# 每个入口都断言守卫后面第一步：拒绝时没出现、不拦时出现（审查 #98 🔴1：不能靠"后面自己会失败"）。
+# 同一入口先跑"不拦"再跑"拒绝"：告警标记由代码自己在 crm 停下时清，测试不手动删（审查 #98 🟡3）
+mkdir -p "$tmp/tr/backup"; : > "$tmp/tr/backup/trading-20260101T000000Z-test.tar.age"; : > "$tmp/tr/x.tar.age"; rm -f "$tmp/tr/state"/mailed-* "$tmp/tr/state"/warned-*
+tr_entry() { # tr_entry <测试|生产> <crm：label|name|decoy|空> <入口> [变量=值 …] → 输出 + 退出码 + 拉起记录 + topup 调用
+  local env=$1 crm=$2 e=$3 args=(); shift 3
+  if [ "$env" = 生产 ]; then printf 'TR_ENV=production\n' > "$tmp/tr/.env"; echo IMAGE_TAG=prod-0000000000000000000000000000000000000000 > "$tmp/tr/state/image.env"
+  else : > "$tmp/tr/.env"; echo IMAGE_TAG=0000000000000000000000000000000000000000 > "$tmp/tr/state/image.env"; fi
+  case "$e" in
+    on-share | off-share) echo TR_SHARE_WITH_TOPUP=true > "$tmp/tr/.env"; args=("${e%-share}") ;;
+    install) args=(install a.example.com b.example.com c.example.com d.example.com ops@example.com) ;;
+    rollback) args=(rollback 1111111111111111111111111111111111111111) ;;
+    restore) args=(restore "$tmp/tr/x.tar.age" --confirm); [ "$env" != 生产 ] || args+=(--production) ;;
+    set) args=(set FX_ALERT_EMAILS ops@example.com) ;;
+    *) args=("$e") ;;
+  esac
+  : > "$tmp/up-calls"; : > "$tmp/topup-calls"; rm -f "$tmp/tr/logs/trading.log" "$tmp/topup-stopped" "$tmp/crm-flag"
+  # install 一律让 TopUP 的容器"在跑"（独立模式第 1/9 步就停下，绝不往下装软件；审查 #98 🔴2）
+  timeout 120 env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 TR_HEALTH_WAIT_S=1 TR_MIN_MEM_MB=1 TR_DRILL_MIN_DISK_MB=0 \
+    TR_TOPUP_BIN="$tmp/fakebin/topup" FAKE_TOPUP_LOG="$tmp/topup-calls" FAKE_TOPUP_STOPPED="$tmp/topup-stopped" FAKE_CRM_FLAG="$tmp/crm-flag" \
+    FAKE_UP_LOG="$tmp/up-calls" FAKE_CRM_RUNNING="$crm" FAKE_REVISION=2222222222222222222222222222222222222222 \
+    FAKE_TOPUP_RUNNING="$(case "$e" in install | on-share) echo 1 ;; esac)" FAKE_TRADING_RUNNING="$(case "$e" in set | test-admin-off) echo 1 ;; esac)" \
+    "$@" bash deploy/kit/trading "${args[@]}" 2>&1
+  echo "退出码：$?"
+  echo "拉起：$(tr '\n' ' ' < "$tmp/up-calls")"
+  echo "topup 调用：$(tr '\n' ' ' < "$tmp/topup-calls")"
+}
+export -f tr_entry
+# 入口 | 显示的说法 | 守卫后面第一步（不拦时一定出现，拒绝时一定没有）
+while IFS='|' read -r e what step; do
+  check "测试环境 $e、crm 没在跑：不拦，走到守卫后面（$step）" bash -c 'o=$(tr_entry 测试 "" "$0"); grep -qE "$1" <<< "$o" && ! grep -q "crm 的容器还在跑" <<< "$o"' "$e" "$step"
+  check "测试环境 $e、crm 在跑：拒绝（退出码非 0、没有拉起容器、没调 topup、没走到 $step）、发告警" bash -c 'o=$(tr_entry 测试 label "$0"); ! grep -q "退出码：0" <<< "$o" && grep -q "拉起： *$" <<< "$o" && grep -q "topup 调用： *$" <<< "$o" && ! grep -qE "$2" <<< "$o" && grep -q "crm 的容器还在跑" <<< "$o" && grep -q "$1 不做" <<< "$o" && grep -q "crm 在跑，$1 没做" "$tmp/tr/logs/trading.log"' "$e" "$what" "$step"
+  # 生产的安装是 install --production（另一个函数，不查 crm）；测试环境的 install 在生产机上本来就拒绝
+  case "$e" in install | on-share) ;; *) check "生产 $e、crm 的容器在跑：不查 crm" bash -c 'o=$(tr_entry 生产 label "$0"); ! grep -q "crm 的容器还在跑" <<< "$o"' "$e" ;; esac
+done << 'ENTRIES'
+on|trading on|拉起：compose up
+on-share|trading on|topup 调用：stop
+install|trading install|== 1/9
+update|trading update|发现新版本
+rollback|trading rollback|手动回滚
+restore|trading restore|== 1/5
+restore-drill|trading restore-drill|解密或解包失败
+set|改完设置重建容器|拉起：compose up
+test-admin-off|改完设置重建容器|拉起：compose up
+ENTRIES
+check "on、crm 按容器名 crm- 认出：拒绝" bash -c 'o=$(tr_entry 测试 name on); ! grep -q "退出码：0" <<< "$o" && grep -q "拉起： *$" <<< "$o" && grep -q "crm 的容器还在跑" <<< "$o"'
+check "on、只有 mycrm-1、crmx-1、webcrm_db 这类容器：不算 crm，照常启动" bash -c 'o=$(tr_entry 测试 decoy on); grep -q "拉起：compose up" <<< "$o" && ! grep -q "crm 的容器还在跑" <<< "$o"'
+check "restore-drill 被 crm 跳过：退出码 2（trading off 据此说\"跳过\"，不说\"没通过\"）" bash -c 'o=$(tr_entry 测试 label restore-drill); grep -q "退出码：2" <<< "$o" && grep -q "跳过：同机 crm 在跑" "$tmp/tr/state/last-drill" && grep -q "2) bad \"恢复演练跳过：同机 crm 在跑" deploy/kit/trading'
+check "set 被 crm 拦下：值照样保存，并照实说没生效" bash -c 'o=$(tr_entry 测试 label set); grep -q "^FX_ALERT_EMAILS=ops@example.com$" "$tmp/tr/.env" && grep -q "容器没有重建，现在跑着的还是旧设置" <<< "$o"'
+check "test-admin-off 被 crm 拦下：不说\"旧令牌立刻作废\"，照实说旧令牌重建前仍有效" bash -c 'echo TEST_ADMIN_TOKEN_SHA256=abc > "$tmp/tr/.env"; o=$(tr_entry 测试 label test-admin-off); ! grep -q "立刻作废" <<< "$o" && grep -q "旧令牌在重建前仍有效" <<< "$o"'
+check "test-admin-off 没被拦：照常说旧令牌立刻作废" bash -c 'o=$(tr_entry 测试 "" test-admin-off); grep -q "立刻作废" <<< "$o"'
+# 查不到 crm 状态（docker ps 出错）：on、update 拒绝（fail-closed）；其他入口有意放行
+check "docker ps 出错、查不到 crm：on 拒绝、不拉起" bash -c 'o=$(tr_entry 测试 "" on FAKE_PS_FAIL=1); ! grep -q "退出码：0" <<< "$o" && grep -q "拉起： *$" <<< "$o" && grep -q "查不到 crm 的状态" <<< "$o" && grep -q "查不到 crm 状态，trading on 没做" "$tmp/tr/logs/trading.log"'
+check "docker ps 出错、查不到 crm：update 拒绝、没走到发现新版本" bash -c 'o=$(tr_entry 测试 "" update FAKE_PS_FAIL=1); ! grep -q "退出码：0" <<< "$o" && ! grep -q "发现新版本" <<< "$o" && grep -q "查不到 crm 的状态" <<< "$o"'
+check "docker ps 出错、查不到 crm：rollback 有意放行（走到手动回滚）" bash -c 'o=$(tr_entry 测试 "" rollback FAKE_PS_FAIL=1); grep -q "手动回滚" <<< "$o" && ! grep -q "查不到 crm 的状态" <<< "$o"'
+# 轮流模式：topup stop 期间 crm 起来了 → compose up 前再查一次，拒绝；也不把 TopUP 拉回来（crm 在跑）
+check "轮流模式 on：topup stop 期间 crm 起来了，compose up 前再查一次就拒绝，也不启动 TopUP" bash -c 'o=$(tr_entry 测试 "" on-share FAKE_CRM_STARTS_ON_TOPUP_STOP=1); ! grep -q "退出码：0" <<< "$o" && grep -q "拉起： *$" <<< "$o" && grep -q "topup 调用：stop *$" <<< "$o" && grep -q "crm 的容器还在跑" <<< "$o" && grep -q "启动 TopUP（topup start） 不做" <<< "$o"'
+check "轮流模式 on：topup stop 后 crm 没起来，照常启动（反向）" bash -c 'o=$(tr_entry 测试 "" on-share); grep -q "拉起：compose up" <<< "$o" && grep -q "topup 调用：stop *$" <<< "$o"'
+check "轮流模式 off、crm 在跑：最后不启动 TopUP、发告警" bash -c 'o=$(tr_entry 测试 label off-share); grep -q "退出码：0" <<< "$o" && grep -q "topup 调用： *$" <<< "$o" && grep -q "启动 TopUP（topup start） 不做" <<< "$o" && grep -q "crm 在跑，启动 TopUP（topup start） 没做" "$tmp/tr/logs/trading.log"'
+check "轮流模式 off、crm 没在跑：照常 topup start（反向）" bash -c 'o=$(tr_entry 测试 "" off-share); grep -q "topup 调用：start" <<< "$o"'
+# 告警去重：crm 一直在跑只发一封；停下再起来要再发（代码自己清标记，测试不删）
+tr_upd() { env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_CRM_RUNNING="$1" FAKE_REVISION=0000000000000000000000000000000000000000 bash deploy/kit/trading update > /dev/null 2>&1 || true; }
+export -f tr_upd
+check "update：crm 一直在跑连续两次只发一封；停下再起来又发一封（mailed/warned 标记都清）" bash -c ': > "$tmp/tr/.env"; rm -f "$tmp/tr/logs/trading.log"; tr_upd ""; tr_upd label; tr_upd label; n1=$(grep -c "只记日志：\[测试\] Trading crm 在跑，trading update 没做" "$tmp/tr/logs/trading.log"); : > "$tmp/tr/state/warned-crm-update"; tr_upd ""; ls "$tmp/tr/state"/mailed-crm-* "$tmp/tr/state"/warned-crm-* > /dev/null 2>&1 && exit 1; tr_upd label; n2=$(grep -c "只记日志：\[测试\] Trading crm 在跑，trading update 没做" "$tmp/tr/logs/trading.log"); [ "$n1" = 1 ] && [ "$n2" = 2 ]'
 check "模式开关只认 true / false" bash -c '! env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 bash deploy/kit/trading set TR_SHARE_WITH_TOPUP yes > /dev/null 2>&1 && env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 bash deploy/kit/trading set TR_SHARE_WITH_TOPUP false > /dev/null 2>&1 && grep -q "^TR_SHARE_WITH_TOPUP=false$" "$tmp/tr/.env"'
 
 echo "== 生产：叠加 docker-compose.production.yml 后的约束（生产方案 v1 03、04 页，07 页 R-2、R-3、R-4）"
@@ -328,6 +419,7 @@ prod_env() { printf 'TR_ENV=production\n%s' "${1:-}" > "$tmp/tr/.env"; echo IMAG
 tr_run() { env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 TR_HEALTH_WAIT_S=2 TR_TOPUP_BIN="$tmp/fakebin/topup" FAKE_TOPUP_LOG="$tmp/topup-calls" "$@" 2>&1; }
 export -f prod_env tr_run
 check "生产 on、TopUP 的容器在跑：照常启动，不调 topup stop / start" bash -c 'prod_env; : > "$tmp/topup-calls"; o=$(tr_run FAKE_TOPUP_RUNNING=1 TR_MIN_MEM_MB=1 bash deploy/kit/trading on); grep -q "启动 Trading（生产，和 TopUP 生产共存" <<< "$o" && ! grep -q "TopUP 的容器还在跑" <<< "$o" && [ ! -s "$tmp/topup-calls" ]'
+check "生产 on、crm 的容器在跑：不查 crm、照常启动（crm 只借测试服，DP-2）" bash -c 'prod_env; o=$(tr_run FAKE_CRM_RUNNING=label TR_MIN_MEM_MB=1 bash deploy/kit/trading on); grep -q "启动 Trading（生产" <<< "$o" && ! grep -q "crm 的容器还在跑" <<< "$o"'
 check "生产 off：不调 topup start" bash -c 'prod_env; : > "$tmp/topup-calls"; o=$(tr_run bash deploy/kit/trading off); grep -q "Trading 已全停（生产，和 TopUP 生产共存" <<< "$o" && [ ! -s "$tmp/topup-calls" ]'
 check "生产：没有轮流模式（set TR_SHARE_WITH_TOPUP 拒绝）" bash -c 'prod_env; ! tr_run bash deploy/kit/trading set TR_SHARE_WITH_TOPUP true > /dev/null && ! grep -q TR_SHARE_WITH_TOPUP "$tmp/tr/.env"'
 check "生产：gen-test-admin 直接拒绝" bash -c 'prod_env; o=$(tr_run bash deploy/kit/trading gen-test-admin) && exit 1; grep -q "生产一律不设测试管理员" <<< "$o"'
@@ -518,4 +610,5 @@ check "第 5 批 set：登录机器人用户名、Amos 的后台账号编号在 
   && tr_run bash deploy/kit/trading set FX_TG_LOGIN_BOT_USERNAME @TradingLoginBot > /dev/null && grep -q "^FX_TG_LOGIN_BOT_USERNAME=TradingLoginBot$" "$tmp/tr/.env" \
   && for f in "$1" "$2"; do for k in FX_TG_LOGIN_BOT_TOKEN FX_TG_LOGIN_BOT_USERNAME FX_ADMIN_OWNER_ID; do [ "$(jq -r ".services[\"trading-app\"].environment.$k" "$f")" = "" ] || exit 1; done; done' _ "$tmp/prod-notg.json" "$tmp/test-notg.json"
 check "TG 第 2 批 compose：.env 没写时只用 Telegram 身份注册登录（12/01 起默认开）、网页门禁关（12/01）、一次性链接（验收反馈方案 ② 改成默认）、网页地址空；官网机器人地址（测试 TradingAssistTestBot、生产 TradingAssistBot）" bash -c 'for f in "$1" "$2"; do [ "$(jq -r ".services[\"trading-app\"].environment.FX_PHASE1_TELEGRAM_ONLY" "$f")" = true ] && [ "$(jq -r ".services[\"trading-app\"].environment.FX_TG_INAPP_GATE" "$f")" = false ] && [ "$(jq -r ".services[\"trading-app\"].environment.FX_TG_LOGIN_MODE" "$f")" = link ] && [ "$(jq -r ".services[\"trading-app\"].environment.FX_TG_WEB_URL" "$f")" = "" ] && [ "$(jq -r ".services[\"trading-web\"].environment.FX_NGINX_TG_ONLY" "$f")" = true ] || exit 1; done; [ "$(jq -r ".services[\"trading-web\"].environment.FX_NGINX_BOT_URL" "$1")" = https://t.me/TradingAssistBot ] && [ "$(jq -r ".services[\"trading-web\"].environment.FX_NGINX_BOT_URL" "$2")" = https://t.me/TradingAssistTestBot ]' _ "$tmp/prod-notg.json" "$tmp/test-notg.json"
+check "整个检查没有碰这台机器的系统路径（/usr/local/bin/trading、/etc/docker/daemon.json、/etc/systemd/system/trading-*、/var/www/certbot、证书）" bash -c '[ "$(sys_snapshot)" = "$1" ] || { echo "    系统路径变了"; exit 1; }; [ ! -s "$tmp/system-calls" ] || { echo "    调过："; sed "s/^/      /" "$tmp/system-calls"; exit 1; }' _ "$sys_before"
 exit $fail
