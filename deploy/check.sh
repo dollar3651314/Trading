@@ -141,7 +141,8 @@ cat > "$tmp/fakebin/docker" << 'FAKE'
 case "$1" in
   events) exit "${FAKE_EVENTS_RC:-1}" ;;
   # compose exec：FAKE_SQL_LOG 时把参数记下来（应急开关的 SQL）；查应急开关状态时回 FAKE_EM_STATE（默认 0 = 关）
-  compose) case " $* " in *" ps "*) echo fake-mysql-id ;; *" exec "*) [ -z "${FAKE_SQL_LOG:-}" ] || printf '%s\n' "$*" >> "$FAKE_SQL_LOG"
+  # compose up、docker run：FAKE_UP_LOG 时记一笔（crm 在跑时检查"没有拉起任何容器"）
+  compose) case " $* " in *" up "*) [ -z "${FAKE_UP_LOG:-}" ] || echo "compose up" >> "$FAKE_UP_LOG" ;; *" ps "*) echo fake-mysql-id ;; *" exec "*) [ -z "${FAKE_SQL_LOG:-}" ] || printf '%s\n' "$*" >> "$FAKE_SQL_LOG"
       # 应急开关的写事务回 FAKE_EM_CHANGED（默认 1 = 真的改了）；cancel-recovery 的写事务回请求编号 7，查结果回 FAKE_CANCEL_RESULT（默认 CANCELLED）
       case "$*" in *"SELECT COALESCE((SELECT turned_on"*) echo "${FAKE_EM_STATE:-0}" ;; *"START TRANSACTION; SET @cur"*) echo "${FAKE_EM_CHANGED:-1}" ;;
         *realip.conf*) [ -z "${FAKE_RL_GW:-}" ] || echo "$FAKE_RL_GW" ;;
@@ -169,6 +170,7 @@ case "$1" in
   network) case "$*" in *Gateway*) echo "${FAKE_GATEWAY:-}" ;; *) echo "${FAKE_SUBNETS:-}" ;; esac; exit 0 ;;
   # 镜像的版本号（trading update 用）：FAKE_REVISION
   image) [ -n "${FAKE_REVISION:-}" ] && echo "$FAKE_REVISION"; exit 0 ;;
+  run) [ -z "${FAKE_UP_LOG:-}" ] || echo "docker run" >> "$FAKE_UP_LOG"; exit 1 ;;
   *) exit 1 ;;
 esac
 FAKE
@@ -203,7 +205,7 @@ check "轮流模式 on、TopUP 在跑：先调 topup stop" bash -c 'o=$(tr_mode 
 # crm（DP-2）：两种模式都一样，crm 在跑就不启动 Trading、不调 topup stop、记告警（没配邮件只记日志）
 tr_crm() { # tr_crm <独立|轮流> <label|name> → 输出 + 退出码 + topup 调用
   if [ "$1" = 轮流 ]; then echo TR_SHARE_WITH_TOPUP=true > "$tmp/tr/.env"; else : > "$tmp/tr/.env"; fi
-  : > "$tmp/topup-calls"; rm -f "$tmp/tr/logs/trading.log"
+  : > "$tmp/topup-calls"; rm -f "$tmp/tr/logs/trading.log" "$tmp/tr/state"/mailed-crm-* "$tmp/tr/state"/warned-crm-*
   env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 TR_MIN_MEM_MB=1 TR_TOPUP_BIN="$tmp/fakebin/topup" FAKE_TOPUP_LOG="$tmp/topup-calls" FAKE_TOPUP_RUNNING=1 FAKE_CRM_RUNNING="$2" \
     bash deploy/kit/trading on 2>&1
   echo "退出码：$?"
@@ -212,10 +214,41 @@ tr_crm() { # tr_crm <独立|轮流> <label|name> → 输出 + 退出码 + topup 
 export -f tr_crm
 for m in 独立 轮流; do
   for how in label name; do
-    check "${m}模式 on、crm 在跑（按$([ $how = label ] && echo "compose 项目名" || echo "容器名 crm-")认出）：不启动 Trading、不调 topup stop、记告警" bash -c 'o=$(tr_crm "$0" "$1"); ! grep -q "退出码：0" <<< "$o" && grep -q "topup 调用： *$" <<< "$o" && grep -q "crm 的容器还在跑" <<< "$o" && ! grep -q "Trading 已启动" <<< "$o" && grep -q "crm 在跑，Trading 没启动" "$tmp/tr/logs/trading.log"' "$m" "$how"
+    check "${m}模式 on、crm 在跑（按$([ $how = label ] && echo "compose 项目名" || echo "容器名 crm-")认出）：不启动 Trading、不调 topup stop、记告警" bash -c 'o=$(tr_crm "$0" "$1"); ! grep -q "退出码：0" <<< "$o" && grep -q "topup 调用： *$" <<< "$o" && grep -q "crm 的容器还在跑" <<< "$o" && ! grep -q "Trading 已启动" <<< "$o" && grep -q "crm 在跑，trading on 没做" "$tmp/tr/logs/trading.log"' "$m" "$how"
   done
 done
 check "轮流模式 on、crm 没在跑：照旧先调 topup stop（不误认别的容器）" bash -c 'o=$(tr_crm 轮流 ""); grep -q "topup 调用：stop" <<< "$o" && ! grep -q "crm 的容器还在跑" <<< "$o"'
+# 其他会拉起 Trading 容器（或起临时容器）的入口：测试环境 crm 在跑就拒绝（退出码非 0、没有 compose up / docker run、记告警），crm 没在跑就不拦；生产不查
+mkdir -p "$tmp/tr/backup"; : > "$tmp/tr/backup/trading-20260101T000000Z-test.tar.age"; : > "$tmp/tr/x.tar.age"
+tr_entry() { # tr_entry <测试|生产> <crm：label 或空> <入口名> → 输出 + 退出码 + 拉起记录
+  local env=$1 crm=$2 e=$3 args=()
+  if [ "$env" = 生产 ]; then printf 'TR_ENV=production\n' > "$tmp/tr/.env"; echo IMAGE_TAG=prod-0000000000000000000000000000000000000000 > "$tmp/tr/state/image.env"
+  else : > "$tmp/tr/.env"; echo IMAGE_TAG=0000000000000000000000000000000000000000 > "$tmp/tr/state/image.env"; fi
+  case "$e" in
+    install) args=(install a.example.com b.example.com c.example.com d.example.com ops@example.com) ;;
+    rollback) args=(rollback 1111111111111111111111111111111111111111) ;;
+    restore) args=(restore "$tmp/tr/x.tar.age" --confirm); [ "$env" != 生产 ] || args+=(--production) ;;
+    set) args=(set FX_ALERT_EMAILS ops@example.com) ;;
+    *) args=("$e") ;;
+  esac
+  : > "$tmp/up-calls"; rm -f "$tmp/tr/logs/trading.log" "$tmp/tr/state"/mailed-crm-* "$tmp/tr/state"/warned-crm-*
+  timeout 120 env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 TR_HEALTH_WAIT_S=1 TR_MIN_MEM_MB=1 TR_TOPUP_BIN="$tmp/fakebin/topup" FAKE_TOPUP_LOG="$tmp/topup-calls" \
+    FAKE_UP_LOG="$tmp/up-calls" FAKE_CRM_RUNNING="$crm" FAKE_TRADING_RUNNING="$([ "$e" = set ] && echo 1)" FAKE_REVISION=2222222222222222222222222222222222222222 \
+    bash deploy/kit/trading "${args[@]}" 2>&1
+  echo "退出码：$?"
+  echo "拉起：$(tr '\n' ' ' < "$tmp/up-calls")"
+}
+export -f tr_entry
+for e in install update rollback restore restore-drill set; do
+  n="trading $e"; [ "$e" = set ] && n=改完设置重建容器
+  check "测试环境 $e、crm 在跑：拒绝（不 compose up、不 docker run）、记告警" bash -c 'o=$(tr_entry 测试 label "$0"); ! grep -q "退出码：0" <<< "$o" && grep -q "拉起： *$" <<< "$o" && grep -q "crm 的容器还在跑" <<< "$o" && grep -q "$1 不做" <<< "$o" && grep -q "crm 在跑，$1 没做" "$tmp/tr/logs/trading.log"' "$e" "$n"
+  check "测试环境 $e、crm 没在跑：不拦（反向）" bash -c 'o=$(tr_entry 测试 "" "$0"); ! grep -q "crm 的容器还在跑" <<< "$o"' "$e"
+  # 生产的安装是 install --production（另一个函数，不查 crm）；测试环境的 install 在生产机上本来就拒绝
+  [ "$e" = install ] || check "生产 $e、crm 的容器在跑：不查 crm" bash -c 'o=$(tr_entry 生产 label "$0"); ! grep -q "crm 的容器还在跑" <<< "$o"' "$e"
+done
+check "测试环境 set、crm 在跑：值照样保存，只是不重建容器" bash -c 'tr_entry 测试 label set > /dev/null; grep -q "^FX_ALERT_EMAILS=ops@example.com$" "$tmp/tr/.env"'
+check "测试环境 update、crm 一直在跑：连续两次只发一封告警（自动更新每分钟一次不刷屏）" bash -c 'tr_entry 测试 label update > /dev/null; env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_CRM_RUNNING=label bash deploy/kit/trading update > /dev/null 2>&1; [ "$(grep -c "邮件没配置，只记日志：\[测试\] Trading crm 在跑，trading update 没做" "$tmp/tr/logs/trading.log")" = 1 ]'
+check "crm 停下以后告警标记清掉（下次再碰上会再发）" bash -c 'tr_entry 测试 label update > /dev/null; ls "$tmp/tr/state"/mailed-crm-update > /dev/null 2>&1 && env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_REVISION=0000000000000000000000000000000000000000 bash deploy/kit/trading update > /dev/null 2>&1; ! ls "$tmp/tr/state"/mailed-crm-* > /dev/null 2>&1'
 check "模式开关只认 true / false" bash -c '! env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 bash deploy/kit/trading set TR_SHARE_WITH_TOPUP yes > /dev/null 2>&1 && env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 bash deploy/kit/trading set TR_SHARE_WITH_TOPUP false > /dev/null 2>&1 && grep -q "^TR_SHARE_WITH_TOPUP=false$" "$tmp/tr/.env"'
 
 echo "== 生产：叠加 docker-compose.production.yml 后的约束（生产方案 v1 03、04 页，07 页 R-2、R-3、R-4）"
