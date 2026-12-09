@@ -14,6 +14,7 @@
 #   sudo trading on / off      启动 / 停止 Trading。两种模式，看 .env 的 TR_SHARE_WITH_TOPUP（sudo trading set TR_SHARE_WITH_TOPUP true|false）：
 #                              独立（默认，没写也是）：这台机器只跑 Trading（Amos 11/18：TopUP 测试环境已搬走，Trading 上生产后再搬回来）。
 #                                on  = 确认 80/443 空着、可用内存 ≥ 1,000 MB（TR_MIN_MEM_MB）才启动 Trading；**不碰 TopUP**（有 TopUP 的容器在跑就不启动，不替它停）
+#                              两种模式都一样：同机的 crm（容器名 crm- 开头，CRM 借这台测试服，DP-2）在跑就不启动 Trading、不替它停、发告警邮件（生产不查）
 #                                off = 拿自动更新的锁 → 停 Trading 定时器 → 停应用 → 备份 → 停 MySQL、Redis、Nginx → 恢复演练；**不启动 TopUP**
 #                              和 TopUP 轮流（TR_SHARE_WITH_TOPUP=true，部署方案 07 页 TD4-20 = B，TopUP 搬回来以后再打开）：
 #                                on  = 先调 TopUP 自己的 topup stop，其余同上（不够就恢复 TopUP）；off = 同上，最后调 TopUP 自己的 topup start
@@ -218,6 +219,12 @@ topup_running() { [ -n "$(docker ps -q --filter label=com.docker.compose.project
 # on / off 一律不碰 TopUP（11/18 TopUP 测试环境已搬走，旧的 /usr/local/bin/topup 还在也不会被 trading off 拉起来）
 # 生产一律不轮流（和 TopUP 生产共存，从不停它）
 share_topup() { ! prod && [ "$(envget TR_SHARE_WITH_TOPUP)" = true ]; }
+# 同机的 crm（CRM 项目借这台测试服，crm 开发计划 DP-2 = B，Amos 12/09）：compose 项目名 crm，容器名 crm- / crm_ 开头。
+# crm 没有给别人调的 stop 命令、也没有轮流模式，所以 Trading 不替它停：看到它在跑就不启动 Trading（同独立模式对 TopUP 的做法）。
+crm_running() {
+  [ -n "$(docker ps -q --filter label=com.docker.compose.project=crm 2> /dev/null || true)" ] && return 0
+  docker ps --format '{{.Names}}' 2> /dev/null | grep -qE '^crm[-_]'
+}
 mode_name() {
   if prod; then echo "生产（和 TopUP 生产共存，不碰 TopUP）"
   elif share_topup; then echo "和 TopUP 轮流（TR_SHARE_WITH_TOPUP=true）"
@@ -1958,6 +1965,12 @@ cmd_memguard() {
 stop_topup_and_check_mem() {
   # 生产：和 TopUP 生产共存，从不停它；TopUP 在跑照常启动（生产方案 02 页第 5 节）
   if prod; then check_ports_mem; return; fi
+  # 测试环境（独立、轮流两种模式都一样）：crm 在跑就不启动，不替它停、也不先停 TopUP；发告警邮件（没配邮件就只记日志）
+  if crm_running; then
+    bad "这台机器上 crm 的容器还在跑（和 Trading 只能轮流用，DP-2）：Trading 不启动，也没碰 TopUP。先让 crm 那边按它自己的顺序停下，再运行 sudo trading on"
+    send_mail "crm 在跑，Trading 没启动" "运行 trading on（或 install）时发现同机 crm 的容器还在跑。测试服只能轮流用（crm 开发计划 DP-2），Trading 没启动、没停 crm、没碰 TopUP。crm 停下后再运行 sudo trading on。" > /dev/null || true
+    return 1
+  fi
   if ! share_topup; then
     # 独立模式：不调 topup stop。TopUP 的容器要是还在跑，说明还没搬干净，不替它停、也不启动 Trading
     if topup_running; then bad "独立模式（不碰 TopUP），但这台机器上 TopUP 的容器还在跑：Trading 不启动。要轮流用就先 sudo trading set TR_SHARE_WITH_TOPUP true"; return 1; fi
@@ -2104,7 +2117,7 @@ main() {
     memguard) cmd_memguard ;;
     gen-test-admin) cmd_gen_test_admin ;;
     test-admin-off) cmd_test_admin_off ;;
-    *) sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//' ;;
   esac
 }
 main "$@"

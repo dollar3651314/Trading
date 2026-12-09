@@ -153,7 +153,10 @@ case "$1" in
         *"SELECT IFNULL(result"*) echo "${FAKE_REBASE_RESULT-CONFIRMED}" ;;
         *START\ TRANSACTION*) ;; *) printf 'Uptime\t5\nmax_connections\t18\n' ;; esac ;; esac; exit 0 ;;
   # 轮流 / 独立模式的演练用：FAKE_TOPUP_RUNNING=1 时说 TopUP 的容器在跑；Trading 的容器一律"没在跑"
-  ps) case " $* " in *project=topup*) [ -z "${FAKE_TOPUP_RUNNING:-}" ] || echo fake-topup-id ;; *project=trading*) [ -z "${FAKE_TRADING_RUNNING:-}" ] || echo fake-trading-id ;; esac; exit 0 ;;
+  # crm（DP-2 借这台测试服）：FAKE_CRM_RUNNING=label 时按 compose 项目名 crm 能查到；=name 时只有容器名（docker ps --format）是 crm-… 开头
+  ps) case " $* " in *project=topup*) [ -z "${FAKE_TOPUP_RUNNING:-}" ] || echo fake-topup-id ;; *project=trading*) [ -z "${FAKE_TRADING_RUNNING:-}" ] || echo fake-trading-id ;;
+      *project=crm*) [ "${FAKE_CRM_RUNNING:-}" != label ] || echo fake-crm-id ;;
+      *"{{.Names}}"*) echo other-app-1; [ "${FAKE_CRM_RUNNING:-}" != name ] || echo crm-app-1 ;; esac; exit 0 ;;
   # 报价服务容器的健康状态（wait_healthy 用）：FAKE_QUOTE_HEALTHY=1 时 healthy
   # MySQL 看门狗（11/30）：查 mysql 的进程号回 FAKE_MYSQL_PID（0 = 查不到、用记下的 cgroup 目录）
   inspect) case "$*" in *State.Pid*) echo "${FAKE_MYSQL_PID-}"; exit 0 ;; esac; [ -n "${FAKE_QUOTE_HEALTHY:-}" ] && echo healthy; exit 0 ;;
@@ -197,6 +200,22 @@ check "独立模式 off：不启动 TopUP（旧的 topup 命令还在也不调�
 check "轮流模式 off：最后调 topup start" bash -c 'o=$(tr_mode 轮流 "" off); grep -q "退出码：0" <<< "$o" && grep -q "topup 调用：start" <<< "$o"'
 check "独立模式 on、TopUP 的容器还在跑：不调 topup stop、不启动 Trading" bash -c 'o=$(tr_mode 独立 1 on); ! grep -q "退出码：0" <<< "$o" && grep -q "topup 调用： *$" <<< "$o" && grep -q "TopUP 的容器还在跑" <<< "$o"'
 check "轮流模式 on、TopUP 在跑：先调 topup stop" bash -c 'o=$(tr_mode 轮流 1 on); grep -q "topup 调用：stop" <<< "$o"'
+# crm（DP-2）：两种模式都一样，crm 在跑就不启动 Trading、不调 topup stop、记告警（没配邮件只记日志）
+tr_crm() { # tr_crm <独立|轮流> <label|name> → 输出 + 退出码 + topup 调用
+  if [ "$1" = 轮流 ]; then echo TR_SHARE_WITH_TOPUP=true > "$tmp/tr/.env"; else : > "$tmp/tr/.env"; fi
+  : > "$tmp/topup-calls"; rm -f "$tmp/tr/logs/trading.log"
+  env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 TR_MIN_MEM_MB=1 TR_TOPUP_BIN="$tmp/fakebin/topup" FAKE_TOPUP_LOG="$tmp/topup-calls" FAKE_TOPUP_RUNNING=1 FAKE_CRM_RUNNING="$2" \
+    bash deploy/kit/trading on 2>&1
+  echo "退出码：$?"
+  echo "topup 调用：$(tr '\n' ' ' < "$tmp/topup-calls")"
+}
+export -f tr_crm
+for m in 独立 轮流; do
+  for how in label name; do
+    check "${m}模式 on、crm 在跑（按$([ $how = label ] && echo "compose 项目名" || echo "容器名 crm-")认出）：不启动 Trading、不调 topup stop、记告警" bash -c 'o=$(tr_crm "$0" "$1"); ! grep -q "退出码：0" <<< "$o" && grep -q "topup 调用： *$" <<< "$o" && grep -q "crm 的容器还在跑" <<< "$o" && ! grep -q "Trading 已启动" <<< "$o" && grep -q "crm 在跑，Trading 没启动" "$tmp/tr/logs/trading.log"' "$m" "$how"
+  done
+done
+check "轮流模式 on、crm 没在跑：照旧先调 topup stop（不误认别的容器）" bash -c 'o=$(tr_crm 轮流 ""); grep -q "topup 调用：stop" <<< "$o" && ! grep -q "crm 的容器还在跑" <<< "$o"'
 check "模式开关只认 true / false" bash -c '! env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 bash deploy/kit/trading set TR_SHARE_WITH_TOPUP yes > /dev/null 2>&1 && env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 bash deploy/kit/trading set TR_SHARE_WITH_TOPUP false > /dev/null 2>&1 && grep -q "^TR_SHARE_WITH_TOPUP=false$" "$tmp/tr/.env"'
 
 echo "== 生产：叠加 docker-compose.production.yml 后的约束（生产方案 v1 03、04 页，07 页 R-2、R-3、R-4）"
@@ -328,6 +347,7 @@ prod_env() { printf 'TR_ENV=production\n%s' "${1:-}" > "$tmp/tr/.env"; echo IMAG
 tr_run() { env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 TR_HEALTH_WAIT_S=2 TR_TOPUP_BIN="$tmp/fakebin/topup" FAKE_TOPUP_LOG="$tmp/topup-calls" "$@" 2>&1; }
 export -f prod_env tr_run
 check "生产 on、TopUP 的容器在跑：照常启动，不调 topup stop / start" bash -c 'prod_env; : > "$tmp/topup-calls"; o=$(tr_run FAKE_TOPUP_RUNNING=1 TR_MIN_MEM_MB=1 bash deploy/kit/trading on); grep -q "启动 Trading（生产，和 TopUP 生产共存" <<< "$o" && ! grep -q "TopUP 的容器还在跑" <<< "$o" && [ ! -s "$tmp/topup-calls" ]'
+check "生产 on、crm 的容器在跑：不查 crm、照常启动（crm 只借测试服，DP-2）" bash -c 'prod_env; o=$(tr_run FAKE_CRM_RUNNING=label TR_MIN_MEM_MB=1 bash deploy/kit/trading on); grep -q "启动 Trading（生产" <<< "$o" && ! grep -q "crm 的容器还在跑" <<< "$o"'
 check "生产 off：不调 topup start" bash -c 'prod_env; : > "$tmp/topup-calls"; o=$(tr_run bash deploy/kit/trading off); grep -q "Trading 已全停（生产，和 TopUP 生产共存" <<< "$o" && [ ! -s "$tmp/topup-calls" ]'
 check "生产：没有轮流模式（set TR_SHARE_WITH_TOPUP 拒绝）" bash -c 'prod_env; ! tr_run bash deploy/kit/trading set TR_SHARE_WITH_TOPUP true > /dev/null && ! grep -q TR_SHARE_WITH_TOPUP "$tmp/tr/.env"'
 check "生产：gen-test-admin 直接拒绝" bash -c 'prod_env; o=$(tr_run bash deploy/kit/trading gen-test-admin) && exit 1; grep -q "生产一律不设测试管理员" <<< "$o"'
