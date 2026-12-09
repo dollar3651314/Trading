@@ -638,6 +638,10 @@ cmd_install() {
   . /etc/os-release
   [ "${VERSION_ID:-}" = 24.04 ] && ok "Ubuntu 24.04" || bad "本脚本按 Ubuntu 24.04 写，这台是 ${PRETTY_NAME:-未知}（继续，出错截图）"
   stop_topup_and_check_mem || exit 1
+  # 硬保护（PR #98 测试复测 🟡1）：演练（TR_OFFLINE_TEST，deploy/check.sh 用）里测试环境的安装只做到第 1/9 步——
+  # 后面会装软件、写 /etc/docker/daemon.json、重启 Docker、改 /usr/local/bin/trading 和 systemd，以 root 跑检查时会改真实系统。
+  # （生产安装 cmd_install_production 在演练里另有一套离线跳过，deploy/drill-production.sh 要用，不在这里拦）
+  [ -z "${TR_OFFLINE_TEST:-}" ] || die "演练模式（TR_OFFLINE_TEST）：测试环境的 install 只做到第 1/9 步，后面会改系统，这里停下"
 
   say "== 2/9 安装 Docker、certbot、age（备份加密）、jq；Docker 日志按大小轮转；系统自动安全更新"
   export DEBIAN_FRONTEND=noninteractive
@@ -2085,8 +2089,15 @@ cmd_on() {
   log "trading on"
 }
 
-# trading off 被打断（或备份失败）而 Trading 还没全停时：按原样恢复 Trading、打开定时器（TopUP 不启动）
+# trading off 被打断（或备份失败）而 Trading 还没全停时：按原样恢复 Trading、打开定时器（TopUP 不启动）。
+# 同机 crm 在跑（或查不清）时不恢复：Trading 和 crm 一起挤在 2G 里会把 crm 也拖垮（PR #99 运维安全 🟡1，#98 漏了这个入口）；
+# 这时 Trading 停在半路（应用停了、数据库可能还在），定时器也不打开，等 crm 停下后 sudo trading on
 off_restore_trading() {
+  if crm_block off-restore "trading off 没做完时恢复 Trading" fail-closed; then
+    # 写进日志（这里在退出收尾里，屏幕输出可能已经被重定向掉）
+    log "✗ trading off 没做完，但同机 crm 在跑（或查不清）：没有把 Trading 恢复起来、定时器也没打开。crm 停下后运行 sudo trading on"
+    return 0
+  fi
   compose up -d > /dev/null 2>&1 || true
   sysctl_ enable --now "${TIMERS[@]}" > /dev/null 2>&1 || true
 }

@@ -269,6 +269,7 @@ restore-drill|trading restore-drill|解密或解包失败
 set|改完设置重建容器|拉起：compose up
 test-admin-off|改完设置重建容器|拉起：compose up
 ENTRIES
+check "演练模式（TR_OFFLINE_TEST）的 install 过了第 1/9 步就停：不到 2/9、不调 apt-get / ln / certbot（硬保护，复测 🟡1）" bash -c 'o=$(tr_entry 测试 "" install FAKE_TOPUP_RUNNING=); grep -q "== 1/9" <<< "$o" && grep -q "测试环境的 install 只做到第 1/9 步" <<< "$o" && ! grep -q "== 2/9" <<< "$o" && ! grep -q "退出码：0" <<< "$o" && [ ! -s "$tmp/system-calls" ]'
 check "on、crm 按容器名 crm- 认出：拒绝" bash -c 'o=$(tr_entry 测试 name on); ! grep -q "退出码：0" <<< "$o" && grep -q "拉起： *$" <<< "$o" && grep -q "crm 的容器还在跑" <<< "$o"'
 check "on、只有 mycrm-1、crmx-1、webcrm_db 这类容器：不算 crm，照常启动" bash -c 'o=$(tr_entry 测试 decoy on); grep -q "拉起：compose up" <<< "$o" && ! grep -q "crm 的容器还在跑" <<< "$o"'
 check "restore-drill 被 crm 跳过：退出码 2（trading off 据此说\"跳过\"，不说\"没通过\"）" bash -c 'o=$(tr_entry 测试 label restore-drill); grep -q "退出码：2" <<< "$o" && grep -q "跳过：同机 crm 在跑" "$tmp/tr/state/last-drill" && grep -q "2) bad \"恢复演练跳过：同机 crm 在跑" deploy/kit/trading'
@@ -284,10 +285,13 @@ check "轮流模式 on：topup stop 期间 crm 起来了，compose up 前再查�
 check "轮流模式 on：topup stop 后 crm 没起来，照常启动（反向）" bash -c 'o=$(tr_entry 测试 "" on-share); grep -q "拉起：compose up" <<< "$o" && grep -q "topup 调用：stop *$" <<< "$o"'
 check "轮流模式 off、crm 在跑：最后不启动 TopUP、发告警" bash -c 'o=$(tr_entry 测试 label off-share); grep -q "退出码：0" <<< "$o" && grep -q "topup 调用： *$" <<< "$o" && grep -q "启动 TopUP（topup start） 不做" <<< "$o" && grep -q "crm 在跑，启动 TopUP（topup start） 没做" "$tmp/tr/logs/trading.log"'
 check "轮流模式 off、crm 没在跑：照常 topup start（反向）" bash -c 'o=$(tr_entry 测试 "" off-share); grep -q "topup 调用：start" <<< "$o"'
+# trading off 没做完（备份失败）时按原样恢复 Trading（off_restore_trading）：crm 在跑就不恢复（PR #99 运维安全 🟡1，#98 漏了这个入口）
+check "off 没做完（Trading 在跑、备份没做成）、crm 在跑：不把 Trading 拉起来、定时器不打开、说清楚" bash -c 'o=$(tr_entry 测试 label off FAKE_TRADING_RUNNING=1); grep -q "应用已停" <<< "$o" && ! grep -q "退出码：0" <<< "$o" && grep -q "拉起： *$" <<< "$o" && l="$tmp/tr/logs/trading.log" && grep -q "trading off 没做完" "$l" && grep -q "没有把 Trading 恢复起来" "$l" && grep -q "crm 在跑，trading off 没做完时恢复 Trading 没做" "$l"'
+check "off 没做完（Trading 在跑、备份没做成）、crm 没在跑：照常把 Trading 恢复起来（反向）" bash -c 'o=$(tr_entry 测试 "" off FAKE_TRADING_RUNNING=1); grep -q "应用已停" <<< "$o" && grep -q "拉起：compose up" <<< "$o" && grep -q "trading off 没做完" "$tmp/tr/logs/trading.log" && ! grep -q "没有把 Trading 恢复起来" "$tmp/tr/logs/trading.log"'
 # 告警去重：crm 一直在跑只发一封；停下再起来要再发（代码自己清标记，测试不删）
 tr_upd() { env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_CRM_RUNNING="$1" FAKE_REVISION=0000000000000000000000000000000000000000 bash deploy/kit/trading update > /dev/null 2>&1 || true; }
 export -f tr_upd
-check "update：crm 一直在跑连续两次只发一封；停下再起来又发一封（mailed/warned 标记都清）" bash -c ': > "$tmp/tr/.env"; rm -f "$tmp/tr/logs/trading.log"; tr_upd ""; tr_upd label; tr_upd label; n1=$(grep -c "只记日志：\[测试\] Trading crm 在跑，trading update 没做" "$tmp/tr/logs/trading.log"); : > "$tmp/tr/state/warned-crm-update"; tr_upd ""; ls "$tmp/tr/state"/mailed-crm-* "$tmp/tr/state"/warned-crm-* > /dev/null 2>&1 && exit 1; tr_upd label; n2=$(grep -c "只记日志：\[测试\] Trading crm 在跑，trading update 没做" "$tmp/tr/logs/trading.log"); [ "$n1" = 1 ] && [ "$n2" = 2 ]'
+check "update：crm 一直在跑连续两次只发一封；停下再起来又发一封（mailed/warned 标记都清）" bash -c ': > "$tmp/tr/.env"; rm -f "$tmp/tr/logs/trading.log"; tr_upd ""; tr_upd label; tr_upd label; n1=$(grep -c "只记日志：\[测试\] Trading crm 在跑，trading update 没做" "$tmp/tr/logs/trading.log"); : > "$tmp/tr/state/warned-crm-update"; tr_upd ""; ! ls "$tmp/tr/state"/mailed-crm-* > /dev/null 2>&1 || exit 1; ! ls "$tmp/tr/state"/warned-crm-* > /dev/null 2>&1 || exit 1; tr_upd label; n2=$(grep -c "只记日志：\[测试\] Trading crm 在跑，trading update 没做" "$tmp/tr/logs/trading.log"); [ "$n1" = 1 ] && [ "$n2" = 2 ]'
 check "模式开关只认 true / false" bash -c '! env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 bash deploy/kit/trading set TR_SHARE_WITH_TOPUP yes > /dev/null 2>&1 && env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 bash deploy/kit/trading set TR_SHARE_WITH_TOPUP false > /dev/null 2>&1 && grep -q "^TR_SHARE_WITH_TOPUP=false$" "$tmp/tr/.env"'
 
 echo "== 生产：叠加 docker-compose.production.yml 后的约束（生产方案 v1 03、04 页，07 页 R-2、R-3、R-4）"
@@ -610,5 +614,173 @@ check "第 5 批 set：登录机器人用户名、Amos 的后台账号编号在 
   && tr_run bash deploy/kit/trading set FX_TG_LOGIN_BOT_USERNAME @TradingLoginBot > /dev/null && grep -q "^FX_TG_LOGIN_BOT_USERNAME=TradingLoginBot$" "$tmp/tr/.env" \
   && for f in "$1" "$2"; do for k in FX_TG_LOGIN_BOT_TOKEN FX_TG_LOGIN_BOT_USERNAME FX_ADMIN_OWNER_ID; do [ "$(jq -r ".services[\"trading-app\"].environment.$k" "$f")" = "" ] || exit 1; done; done' _ "$tmp/prod-notg.json" "$tmp/test-notg.json"
 check "TG 第 2 批 compose：.env 没写时只用 Telegram 身份注册登录（12/01 起默认开）、网页门禁关（12/01）、一次性链接（验收反馈方案 ② 改成默认）、网页地址空；官网机器人地址（测试 TradingAssistTestBot、生产 TradingAssistBot）" bash -c 'for f in "$1" "$2"; do [ "$(jq -r ".services[\"trading-app\"].environment.FX_PHASE1_TELEGRAM_ONLY" "$f")" = true ] && [ "$(jq -r ".services[\"trading-app\"].environment.FX_TG_INAPP_GATE" "$f")" = false ] && [ "$(jq -r ".services[\"trading-app\"].environment.FX_TG_LOGIN_MODE" "$f")" = link ] && [ "$(jq -r ".services[\"trading-app\"].environment.FX_TG_WEB_URL" "$f")" = "" ] && [ "$(jq -r ".services[\"trading-web\"].environment.FX_NGINX_TG_ONLY" "$f")" = true ] || exit 1; done; [ "$(jq -r ".services[\"trading-web\"].environment.FX_NGINX_BOT_URL" "$1")" = https://t.me/TradingAssistBot ] && [ "$(jq -r ".services[\"trading-web\"].environment.FX_NGINX_BOT_URL" "$2")" = https://t.me/TradingAssistTestBot ]' _ "$tmp/prod-notg.json" "$tmp/test-notg.json"
+echo "== 测试环境暂停开关（2026-12-09 测试服给 crm）：只停部署和冒烟，不放宽任何检查；按实际执行核对（PR #99 测试 🔴1、🟡1、🟡2）"
+# wf <命令> <workflow 文件> [参数…]：用 python3 + PyYAML 读 workflow（GitHub 的 ubuntu 镜像自带）
+#   run <job> <文本>：打印这个 job 里 run 含这段文本的那一步的脚本（必须正好一步）
+#   step <job> <文本>：打印这一步的序号、if、continue-on-error（JSON）
+#   json <job>：打印整个 job（JSON，键排序）
+#   topenv <名字>：打印顶层 env 的值
+wf() {
+  python3 - "$@" << 'PY'
+import json, sys, yaml
+cmd, path, *a = sys.argv[1:]
+d = yaml.safe_load(open(path, encoding='utf-8'))
+if cmd == 'topenv':
+    print((d.get('env') or {}).get(a[0], '')); sys.exit(0)
+job = d['jobs'][a[0]]
+if cmd == 'json':
+    print(json.dumps(job, ensure_ascii=False, sort_keys=True)); sys.exit(0)
+hits = [(i, s) for i, s in enumerate(job.get('steps', [])) if a[1] in (s.get('run') or '')]
+if len(hits) != 1: print(f'{a[0]} 里 run 含"{a[1]}"的步骤有 {len(hits)} 个（应为 1）', file=sys.stderr); sys.exit(1)
+i, s = hits[0]
+if cmd == 'run': sys.stdout.write(s['run'])
+elif cmd == 'step': print(json.dumps({'index': i, 'if': s.get('if'), 'coe': s.get('continue-on-error'), 'env': s.get('env')}, ensure_ascii=False))
+PY
+}
+export -f wf
+# 假命令目录：docker、bash（被测脚本里调 bash e2e/staging-smoke.sh 时记下来，不真跑）都只记参数
+mkdir -p "$tmp/wfbin"
+for c in docker bash; do printf '#!/bin/sh\necho "%s $*" >> "$WF_CALLS"\ncat > /dev/null 2>&1 < /dev/null\nexit 0\n' "$c" > "$tmp/wfbin/$c"; chmod +x "$tmp/wfbin/$c"; done
+# wf_exec <workflow> <job> <文本> <暂停值>：照 GitHub 的默认 shell（bash -eo pipefail）在假命令下执行那一步，输出"退出码：N"和调用记录
+wf_exec() {
+  local f=$1 job=$2 text=$3 paused=$4
+  wf run "$f" "$job" "$text" > "$tmp/step.sh" || { echo "取不到这一步"; return 1; }
+  : > "$tmp/wf-calls"; : > "$tmp/summary"
+  env -i PATH="$tmp/wfbin:/usr/bin:/bin" WF_CALLS="$tmp/wf-calls" STAGING_DEPLOY_PAUSED="$paused" SHA=0123456789abcdef0123456789abcdef01234567 \
+    GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 GITHUB_REPOSITORY_OWNER=Owner GITHUB_ACTOR=bot REGISTRY_TOKEN=not-a-secret \
+    GITHUB_STEP_SUMMARY="$tmp/summary" STAGING_URL=https://staging.example.invalid /bin/bash --noprofile --norc -eo pipefail "$tmp/step.sh" < /dev/null > /dev/null 2>&1
+  echo "退出码：$?"
+  cat "$tmp/wf-calls"
+}
+export -f wf_exec
+IMG_STEP='docker push -q "$reg/$img:$SHA"'
+check "开关在两个 workflow 里各只出现一次（不管缩进、带不带引号），只在文件顶层 env，job 级、步骤级覆盖一律拦；值一样、只能是 \"true\" / \"false\"" bash -c '
+  for f in .github/workflows/ci.yml .github/workflows/staging-e2e.yml; do
+    [ "$(grep -cE "^[[:space:]]*[\"'"'"']?STAGING_DEPLOY_PAUSED[\"'"'"']?[[:space:]]*:" "$f")" = 1 ] || { echo "    $f 里出现的次数不是 1"; exit 1; }
+    [ "$(grep -cE "^  STAGING_DEPLOY_PAUSED: \"(true|false)\"$" "$f")" = 1 ] || { echo "    $f 里不在顶层 env，或值不是 \"true\" / \"false\""; exit 1; }
+  done
+  a=$(wf topenv .github/workflows/ci.yml STAGING_DEPLOY_PAUSED); b=$(wf topenv .github/workflows/staging-e2e.yml STAGING_DEPLOY_PAUSED)
+  [ "$a" = "$b" ] && { [ "$a" = true ] || [ "$a" = false ]; }'
+# PR #99 测试复审 🟡1：开关的每一处出现都钉死（数遍全文，注释也算），写进 $GITHUB_ENV、另起一步再定义都会多出一处；
+# image、staging-smoke 两个 job 和 staging-e2e 里一律不许出现 GITHUB_ENV（写进去的值优先于顶层 env，后面的步骤会读到）
+pause_occ() { grep -n STAGING_DEPLOY_PAUSED "$1" | sed -E 's/^[0-9]+:[[:space:]]*//'; }
+export -f pause_occ
+pause_occ_ok() {
+  local ci=$1 e2e=$2
+  [ "$(pause_occ "$ci")" = "$PAUSE_CI_LINES" ] || { echo "    $ci 里 STAGING_DEPLOY_PAUSED 出现的地方变了："; pause_occ "$ci" | sed 's/^/      /'; return 1; }
+  [ "$(pause_occ "$e2e")" = "$PAUSE_E2E_LINES" ] || { echo "    $e2e 里 STAGING_DEPLOY_PAUSED 出现的地方变了："; pause_occ "$e2e" | sed 's/^/      /'; return 1; }
+  ! grep -q GITHUB_ENV "$e2e" || { echo "    $e2e 里出现了 GITHUB_ENV"; return 1; }
+  for j in image staging-smoke; do ! wf json "$ci" "$j" | grep -q GITHUB_ENV || { echo "    $ci 的 $j job 里出现了 GITHUB_ENV"; return 1; }; done
+}
+export -f pause_occ_ok
+PAUSE_CI_LINES=$(cat << 'L'
+#   **2026-12-09 起测试环境暂停**（STAGING_DEPLOY_PAUSED，见下面 env）：image 不移动 staging 标签、staging-smoke 不连测试服
+STAGING_DEPLOY_PAUSED: "true"
+if [ "$STAGING_DEPLOY_PAUSED" = true ]; then
+echo "::notice::测试环境暂停（STAGING_DEPLOY_PAUSED=true，2026-12-09 测试服给 crm）：只推了提交号标签，没移动 staging 标签"
+if [ "$STAGING_DEPLOY_PAUSED" = true ]; then echo "::notice::测试环境暂停（STAGING_DEPLOY_PAUSED=true，2026-12-09 测试服给 crm），不连测试服、不冒烟"; exit 0; fi
+L
+)
+PAUSE_E2E_LINES=$(cat << 'L'
+STAGING_DEPLOY_PAUSED: "true"
+if [ "$STAGING_DEPLOY_PAUSED" = true ]; then echo "::error::测试环境暂停（2026-12-09 测试服给 crm，Trading 暂无测试环境），这次没跑验收用例"; exit 1; fi
+L
+)
+# 恢复时（开关改成 "false"）这两份清单里的 "true" 跟着改成 "false"
+if [ "$(wf topenv .github/workflows/ci.yml STAGING_DEPLOY_PAUSED)" = false ]; then
+  PAUSE_CI_LINES=${PAUSE_CI_LINES/STAGING_DEPLOY_PAUSED: \"true\"/STAGING_DEPLOY_PAUSED: \"false\"}
+  PAUSE_E2E_LINES=${PAUSE_E2E_LINES/STAGING_DEPLOY_PAUSED: \"true\"/STAGING_DEPLOY_PAUSED: \"false\"}
+fi
+export PAUSE_CI_LINES PAUSE_E2E_LINES
+check "开关 STAGING_DEPLOY_PAUSED 在两个 workflow 里出现的每一处都和清单一致（数遍全文）；image、staging-smoke、staging-e2e 里没有 GITHUB_ENV" pause_occ_ok .github/workflows/ci.yml .github/workflows/staging-e2e.yml
+# PR #99 测试复审 🟡2：整个 ci.yml 只有 image 的推送那一步出现 :staging；image job 里只有这一步提到 staging（另起一步用 buildx imagetools / crane / skopeo 移标签都会被抓）
+staging_tag_ok() {
+  python3 - "$1" "$2" << 'PY'
+import json, re, sys, yaml
+path, text = sys.argv[1:]
+d = yaml.safe_load(open(path, encoding='utf-8'))
+raw = open(path, encoding='utf-8').read()
+bad = []
+for jn, j in d['jobs'].items():
+    for i, s in enumerate(j.get('steps', [])):
+        t = json.dumps(s, ensure_ascii=False)
+        push = jn == 'image' and text in (s.get('run') or '')
+        if ':staging' in t and not push: bad.append(f'{jn} 第 {i} 步出现 :staging')
+        if jn == 'image' and not push and re.search('staging', t, re.I): bad.append(f'image 第 {i} 步提到 staging')
+    rest = {k: v for k, v in j.items() if k != 'steps'}
+    if jn == 'image' and re.search('staging', json.dumps(rest, ensure_ascii=False).replace("refs/heads/staging", "").replace("image-staging", ""), re.I):
+        bad.append('image job 的 env / 其他设置里提到 staging')
+pushes = [s for s in d['jobs']['image']['steps'] if text in (s.get('run') or '')]
+if len(pushes) != 1: bad.append(f'推送那一步有 {len(pushes)} 个')
+elif raw.count(':staging') != pushes[0]['run'].count(':staging'): bad.append('文件里 :staging 出现的次数和推送那一步里的不一样（在 run 以外的地方）')
+for b in bad: print('    ' + b)
+sys.exit(1 if bad else 0)
+PY
+}
+export -f staging_tag_ok
+check "整个 ci.yml 只有 image 推送那一步出现 :staging，image job 里别的步骤都不提 staging" staging_tag_ok .github/workflows/ci.yml "$IMG_STEP"
+# 反向验证：把复审里的两种改法真的写进副本，上面两条检查都要变 ✗
+mkdir -p "$tmp/wfneg"
+neg_ci() { # $1 = 副本名，$2 = 插在推送那一步前面的一步（YAML 文本，6 格缩进）
+  local f="$tmp/wfneg/$1.yml"
+  python3 - .github/workflows/ci.yml "$f" "$2" << 'PY'
+import sys
+src, dst, step = sys.argv[1:]
+lines = open(src, encoding='utf-8').read().split('\n')
+i = next(n for n, l in enumerate(lines) if l.startswith('      - name: 推送（先推三个提交号标签'))
+lines[i:i] = step.split('\n')
+open(dst, 'w', encoding='utf-8').write('\n'.join(lines))
+PY
+  grep -qF "$(head -1 <<< "$2")" "$f" && echo "$f"
+}
+export -f neg_ci
+check "反向：image 里另加一步 echo \"STAGING_DEPLOY_PAUSED=false\" >> \"\$GITHUB_ENV\"：开关清单检查变 ✗" bash -c '
+  f=$(neg_ci genv "      - name: 改开关
+        run: echo \"STAGING_DEPLOY_PAUSED=false\" >> \"\$GITHUB_ENV\"") || exit 1
+  ! pause_occ_ok "$f" .github/workflows/staging-e2e.yml > /dev/null'
+check "反向：image 里用拼出来的名字写 \$GITHUB_ENV（不出现开关全名）：GITHUB_ENV 禁令变 ✗" bash -c '
+  f=$(neg_ci genv2 "      - name: 改开关
+        run: n=STAGING_DEPLOY; echo \"\${n}_PAUSED=false\" >> \"\$GITHUB_ENV\"") || exit 1
+  ! pause_occ_ok "$f" .github/workflows/staging-e2e.yml > /dev/null'
+check "反向：staging-e2e 里往 \$GITHUB_ENV 写开关：变 ✗" bash -c '
+  f="$tmp/wfneg/e2e.yml"; sed "s/^      - name: 测试环境暂停时不跑$/      - name: 改开关\n        run: echo STAGING_DEPLOY_PAUSED=false >> \"\$GITHUB_ENV\"\n&/" .github/workflows/staging-e2e.yml > "$f"
+  grep -q "^      - name: 改开关" "$f" && ! pause_occ_ok .github/workflows/ci.yml "$f" > /dev/null'
+check "反向：image 推送之后另加一步 docker buildx imagetools create -t …:staging：:staging 检查变 ✗" bash -c '
+  f=$(neg_ci imgtools "      - name: 移标签
+        run: docker buildx imagetools create -t \"ghcr.io/o/trading-app:staging\" \"ghcr.io/o/trading-app:\$SHA\"") || exit 1
+  ! staging_tag_ok "$f" "$0" > /dev/null' "$IMG_STEP"
+check "反向：image 里另加一步用变量拼标签（crane tag … \"\$T\"，T=staging，不出现 :staging）：变 ✗" bash -c '
+  f=$(neg_ci crane "      - name: 移标签
+        env:
+          T: staging
+        run: crane tag \"ghcr.io/o/trading-app:\$SHA\" \"\$T\"") || exit 1
+  ! staging_tag_ok "$f" "$0" > /dev/null' "$IMG_STEP"
+check "image 推送那一步实际执行（假 docker）：暂停 = true 时推了三个提交号标签，没有任何 :staging 的 tag 或 push，正常结束" bash -c '
+  o=$(wf_exec .github/workflows/ci.yml image "$0" true); grep -q "^退出码：0$" <<< "$o" || exit 1
+  [ "$(grep -cE "^docker push -q ghcr.io/owner/trading-(quote|web|app):0123456789abcdef0123456789abcdef01234567$" <<< "$o")" = 3 ] || exit 1
+  ! grep -q ":staging" <<< "$o"' "$IMG_STEP"
+check "image 推送那一步（反向）：暂停 = false 时三个镜像都打 :staging 标签并推送" bash -c '
+  o=$(wf_exec .github/workflows/ci.yml image "$0" false); grep -q "^退出码：0$" <<< "$o" || exit 1
+  [ "$(grep -cE "^docker tag ghcr.io/owner/trading-(quote|web|app):0123456789abcdef0123456789abcdef01234567 ghcr.io/owner/trading-(quote|web|app):staging$" <<< "$o")" = 3 ] \
+  && [ "$(grep -cE "^docker push -q ghcr.io/owner/trading-(quote|web|app):staging$" <<< "$o")" = 3 ]' "$IMG_STEP"
+check "image 推送那一步没有 job 级、步骤级的 env 覆盖开关，没有 continue-on-error" bash -c '
+  j=$(wf json .github/workflows/ci.yml image); s=$(wf step .github/workflows/ci.yml image "$0")
+  [ "$(jq -r ".env.STAGING_DEPLOY_PAUSED // \"无\"" <<< "$j")" = 无 ] && [ "$(jq -r ".env.STAGING_DEPLOY_PAUSED // \"无\"" <<< "$s")" = 无 ] && ! grep -q continue-on-error <<< "$j"' "$IMG_STEP"
+check "staging-smoke 实际执行：暂停 = true 时不调 e2e/staging-smoke.sh、正常结束；= false 时调（反向）" bash -c '
+  o=$(wf_exec .github/workflows/ci.yml staging-smoke staging-smoke.sh true); grep -q "^退出码：0$" <<< "$o" && ! grep -q "staging-smoke.sh" <<< "$o" || exit 1
+  o=$(wf_exec .github/workflows/ci.yml staging-smoke staging-smoke.sh false); grep -q "^退出码：0$" <<< "$o" && grep -q "^bash e2e/staging-smoke.sh https://staging.example.invalid " <<< "$o" || exit 1
+  ! grep -q continue-on-error <<< "$(wf json .github/workflows/ci.yml staging-smoke)"'
+check "staging-e2e 实际执行：暂停 = true 时暂停那一步非 0 退出；它在跑用例那一步之前，job 里没有 continue-on-error、跑用例那步没有 if、job 的 if 里没有 always / failure；= false 时正常结束（反向）" bash -c '
+  f=.github/workflows/staging-e2e.yml
+  o=$(wf_exec "$f" e2e STAGING_DEPLOY_PAUSED true); grep -q "^退出码：0$" <<< "$o" && exit 1
+  o=$(wf_exec "$f" e2e STAGING_DEPLOY_PAUSED false); grep -q "^退出码：0$" <<< "$o" || exit 1
+  j=$(wf json "$f" e2e); ! grep -q continue-on-error <<< "$j" || exit 1
+  p=$(wf step "$f" e2e STAGING_DEPLOY_PAUSED | jq .index); t=$(jq "[.steps | to_entries[] | select((.value.run // \"\") | test(\"run.mjs\")) | .key][0]" <<< "$j")
+  [ "$t" != null ] && [ "$p" -lt "$t" ] && [ "$(jq -r ".steps[$t].if // \"无\"" <<< "$j")" = 无 ] && ! jq -r ".if // \"\"" <<< "$j" | grep -qE "always|failure|cancelled"'
+check "ci-ok 整段钉死（needs 9 个检查 job、if: always()、BAD 表达式、失败就 exit 1，没有 continue-on-error）：暂停不影响 ci-ok" bash -c '
+  [ "$(wf json .github/workflows/ci.yml ci-ok)" = "$0" ]' '{"if": "always()", "needs": ["changes", "basic", "web-client", "web-admin", "web-site", "backend", "e2e", "main-ancestor", "deploy-check"], "runs-on": "ubuntu-24.04", "steps": [{"env": {"BAD": "${{ contains(needs.*.result, '"'"'failure'"'"') || contains(needs.*.result, '"'"'cancelled'"'"') }}", "NEEDS": "${{ toJSON(needs) }}"}, "name": "汇总结果", "run": "echo \"$NEEDS\"\nif [ \"$BAD\" = \"true\" ]; then echo \"有检查失败或被取消\"; exit 1; fi\n"}], "timeout-minutes": 2}'
+check "暂停时 image 照样构建、gitleaks 扫镜像：扫描步骤在推送那一步之前" bash -c '
+  g=$(wf step .github/workflows/ci.yml image "gitleaks/gitleaks@sha256" | jq .index); p=$(wf step .github/workflows/ci.yml image "$0" | jq .index)
+  [ -n "$g" ] && [ -n "$p" ] && [ "$g" -lt "$p" ]' "$IMG_STEP"
 check "整个检查没有碰这台机器的系统路径（/usr/local/bin/trading、/etc/docker/daemon.json、/etc/systemd/system/trading-*、/var/www/certbot、证书）" bash -c '[ "$(sys_snapshot)" = "$1" ] || { echo "    系统路径变了"; exit 1; }; [ ! -s "$tmp/system-calls" ] || { echo "    调过："; sed "s/^/      /" "$tmp/system-calls"; exit 1; }' _ "$sys_before"
 exit $fail
