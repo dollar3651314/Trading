@@ -661,6 +661,100 @@ check "开关在两个 workflow 里各只出现一次（不管缩进、带不带
   done
   a=$(wf topenv .github/workflows/ci.yml STAGING_DEPLOY_PAUSED); b=$(wf topenv .github/workflows/staging-e2e.yml STAGING_DEPLOY_PAUSED)
   [ "$a" = "$b" ] && { [ "$a" = true ] || [ "$a" = false ]; }'
+# PR #99 测试复审 🟡1：开关的每一处出现都钉死（数遍全文，注释也算），写进 $GITHUB_ENV、另起一步再定义都会多出一处；
+# image、staging-smoke 两个 job 和 staging-e2e 里一律不许出现 GITHUB_ENV（写进去的值优先于顶层 env，后面的步骤会读到）
+pause_occ() { grep -n STAGING_DEPLOY_PAUSED "$1" | sed -E 's/^[0-9]+:[[:space:]]*//'; }
+export -f pause_occ
+pause_occ_ok() {
+  local ci=$1 e2e=$2
+  [ "$(pause_occ "$ci")" = "$PAUSE_CI_LINES" ] || { echo "    $ci 里 STAGING_DEPLOY_PAUSED 出现的地方变了："; pause_occ "$ci" | sed 's/^/      /'; return 1; }
+  [ "$(pause_occ "$e2e")" = "$PAUSE_E2E_LINES" ] || { echo "    $e2e 里 STAGING_DEPLOY_PAUSED 出现的地方变了："; pause_occ "$e2e" | sed 's/^/      /'; return 1; }
+  ! grep -q GITHUB_ENV "$e2e" || { echo "    $e2e 里出现了 GITHUB_ENV"; return 1; }
+  for j in image staging-smoke; do ! wf json "$ci" "$j" | grep -q GITHUB_ENV || { echo "    $ci 的 $j job 里出现了 GITHUB_ENV"; return 1; }; done
+}
+export -f pause_occ_ok
+PAUSE_CI_LINES=$(cat << 'L'
+#   **2026-12-09 起测试环境暂停**（STAGING_DEPLOY_PAUSED，见下面 env）：image 不移动 staging 标签、staging-smoke 不连测试服
+STAGING_DEPLOY_PAUSED: "true"
+if [ "$STAGING_DEPLOY_PAUSED" = true ]; then
+echo "::notice::测试环境暂停（STAGING_DEPLOY_PAUSED=true，2026-12-09 测试服给 crm）：只推了提交号标签，没移动 staging 标签"
+if [ "$STAGING_DEPLOY_PAUSED" = true ]; then echo "::notice::测试环境暂停（STAGING_DEPLOY_PAUSED=true，2026-12-09 测试服给 crm），不连测试服、不冒烟"; exit 0; fi
+L
+)
+PAUSE_E2E_LINES=$(cat << 'L'
+STAGING_DEPLOY_PAUSED: "true"
+if [ "$STAGING_DEPLOY_PAUSED" = true ]; then echo "::error::测试环境暂停（2026-12-09 测试服给 crm，Trading 暂无测试环境），这次没跑验收用例"; exit 1; fi
+L
+)
+# 恢复时（开关改成 "false"）这两份清单里的 "true" 跟着改成 "false"
+if [ "$(wf topenv .github/workflows/ci.yml STAGING_DEPLOY_PAUSED)" = false ]; then
+  PAUSE_CI_LINES=${PAUSE_CI_LINES/STAGING_DEPLOY_PAUSED: \"true\"/STAGING_DEPLOY_PAUSED: \"false\"}
+  PAUSE_E2E_LINES=${PAUSE_E2E_LINES/STAGING_DEPLOY_PAUSED: \"true\"/STAGING_DEPLOY_PAUSED: \"false\"}
+fi
+export PAUSE_CI_LINES PAUSE_E2E_LINES
+check "开关 STAGING_DEPLOY_PAUSED 在两个 workflow 里出现的每一处都和清单一致（数遍全文）；image、staging-smoke、staging-e2e 里没有 GITHUB_ENV" pause_occ_ok .github/workflows/ci.yml .github/workflows/staging-e2e.yml
+# PR #99 测试复审 🟡2：整个 ci.yml 只有 image 的推送那一步出现 :staging；image job 里只有这一步提到 staging（另起一步用 buildx imagetools / crane / skopeo 移标签都会被抓）
+staging_tag_ok() {
+  python3 - "$1" "$2" << 'PY'
+import json, re, sys, yaml
+path, text = sys.argv[1:]
+d = yaml.safe_load(open(path, encoding='utf-8'))
+raw = open(path, encoding='utf-8').read()
+bad = []
+for jn, j in d['jobs'].items():
+    for i, s in enumerate(j.get('steps', [])):
+        t = json.dumps(s, ensure_ascii=False)
+        push = jn == 'image' and text in (s.get('run') or '')
+        if ':staging' in t and not push: bad.append(f'{jn} 第 {i} 步出现 :staging')
+        if jn == 'image' and not push and re.search('staging', t, re.I): bad.append(f'image 第 {i} 步提到 staging')
+    rest = {k: v for k, v in j.items() if k != 'steps'}
+    if jn == 'image' and re.search('staging', json.dumps(rest, ensure_ascii=False).replace("refs/heads/staging", "").replace("image-staging", ""), re.I):
+        bad.append('image job 的 env / 其他设置里提到 staging')
+pushes = [s for s in d['jobs']['image']['steps'] if text in (s.get('run') or '')]
+if len(pushes) != 1: bad.append(f'推送那一步有 {len(pushes)} 个')
+elif raw.count(':staging') != pushes[0]['run'].count(':staging'): bad.append('文件里 :staging 出现的次数和推送那一步里的不一样（在 run 以外的地方）')
+for b in bad: print('    ' + b)
+sys.exit(1 if bad else 0)
+PY
+}
+export -f staging_tag_ok
+check "整个 ci.yml 只有 image 推送那一步出现 :staging，image job 里别的步骤都不提 staging" staging_tag_ok .github/workflows/ci.yml "$IMG_STEP"
+# 反向验证：把复审里的两种改法真的写进副本，上面两条检查都要变 ✗
+mkdir -p "$tmp/wfneg"
+neg_ci() { # $1 = 副本名，$2 = 插在推送那一步前面的一步（YAML 文本，6 格缩进）
+  local f="$tmp/wfneg/$1.yml"
+  python3 - .github/workflows/ci.yml "$f" "$2" << 'PY'
+import sys
+src, dst, step = sys.argv[1:]
+lines = open(src, encoding='utf-8').read().split('\n')
+i = next(n for n, l in enumerate(lines) if l.startswith('      - name: 推送（先推三个提交号标签'))
+lines[i:i] = step.split('\n')
+open(dst, 'w', encoding='utf-8').write('\n'.join(lines))
+PY
+  grep -qF "$(head -1 <<< "$2")" "$f" && echo "$f"
+}
+export -f neg_ci
+check "反向：image 里另加一步 echo \"STAGING_DEPLOY_PAUSED=false\" >> \"\$GITHUB_ENV\"：开关清单检查变 ✗" bash -c '
+  f=$(neg_ci genv "      - name: 改开关
+        run: echo \"STAGING_DEPLOY_PAUSED=false\" >> \"\$GITHUB_ENV\"") || exit 1
+  ! pause_occ_ok "$f" .github/workflows/staging-e2e.yml > /dev/null'
+check "反向：image 里用拼出来的名字写 \$GITHUB_ENV（不出现开关全名）：GITHUB_ENV 禁令变 ✗" bash -c '
+  f=$(neg_ci genv2 "      - name: 改开关
+        run: n=STAGING_DEPLOY; echo \"\${n}_PAUSED=false\" >> \"\$GITHUB_ENV\"") || exit 1
+  ! pause_occ_ok "$f" .github/workflows/staging-e2e.yml > /dev/null'
+check "反向：staging-e2e 里往 \$GITHUB_ENV 写开关：变 ✗" bash -c '
+  f="$tmp/wfneg/e2e.yml"; sed "s/^      - name: 测试环境暂停时不跑$/      - name: 改开关\n        run: echo STAGING_DEPLOY_PAUSED=false >> \"\$GITHUB_ENV\"\n&/" .github/workflows/staging-e2e.yml > "$f"
+  grep -q "^      - name: 改开关" "$f" && ! pause_occ_ok .github/workflows/ci.yml "$f" > /dev/null'
+check "反向：image 推送之后另加一步 docker buildx imagetools create -t …:staging：:staging 检查变 ✗" bash -c '
+  f=$(neg_ci imgtools "      - name: 移标签
+        run: docker buildx imagetools create -t \"ghcr.io/o/trading-app:staging\" \"ghcr.io/o/trading-app:\$SHA\"") || exit 1
+  ! staging_tag_ok "$f" "$0" > /dev/null' "$IMG_STEP"
+check "反向：image 里另加一步用变量拼标签（crane tag … \"\$T\"，T=staging，不出现 :staging）：变 ✗" bash -c '
+  f=$(neg_ci crane "      - name: 移标签
+        env:
+          T: staging
+        run: crane tag \"ghcr.io/o/trading-app:\$SHA\" \"\$T\"") || exit 1
+  ! staging_tag_ok "$f" "$0" > /dev/null' "$IMG_STEP"
 check "image 推送那一步实际执行（假 docker）：暂停 = true 时推了三个提交号标签，没有任何 :staging 的 tag 或 push，正常结束" bash -c '
   o=$(wf_exec .github/workflows/ci.yml image "$0" true); grep -q "^退出码：0$" <<< "$o" || exit 1
   [ "$(grep -cE "^docker push -q ghcr.io/owner/trading-(quote|web|app):0123456789abcdef0123456789abcdef01234567$" <<< "$o")" = 3 ] || exit 1
