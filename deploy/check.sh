@@ -269,6 +269,7 @@ restore-drill|trading restore-drill|解密或解包失败
 set|改完设置重建容器|拉起：compose up
 test-admin-off|改完设置重建容器|拉起：compose up
 ENTRIES
+check "演练模式（TR_OFFLINE_TEST）的 install 过了第 1/9 步就停：不到 2/9、不调 apt-get / ln / certbot（硬保护，复测 🟡1）" bash -c 'o=$(tr_entry 测试 "" install FAKE_TOPUP_RUNNING=); grep -q "== 1/9" <<< "$o" && grep -q "测试环境的 install 只做到第 1/9 步" <<< "$o" && ! grep -q "== 2/9" <<< "$o" && ! grep -q "退出码：0" <<< "$o" && [ ! -s "$tmp/system-calls" ]'
 check "on、crm 按容器名 crm- 认出：拒绝" bash -c 'o=$(tr_entry 测试 name on); ! grep -q "退出码：0" <<< "$o" && grep -q "拉起： *$" <<< "$o" && grep -q "crm 的容器还在跑" <<< "$o"'
 check "on、只有 mycrm-1、crmx-1、webcrm_db 这类容器：不算 crm，照常启动" bash -c 'o=$(tr_entry 测试 decoy on); grep -q "拉起：compose up" <<< "$o" && ! grep -q "crm 的容器还在跑" <<< "$o"'
 check "restore-drill 被 crm 跳过：退出码 2（trading off 据此说\"跳过\"，不说\"没通过\"）" bash -c 'o=$(tr_entry 测试 label restore-drill); grep -q "退出码：2" <<< "$o" && grep -q "跳过：同机 crm 在跑" "$tmp/tr/state/last-drill" && grep -q "2) bad \"恢复演练跳过：同机 crm 在跑" deploy/kit/trading'
@@ -287,7 +288,7 @@ check "轮流模式 off、crm 没在跑：照常 topup start（反向）" bash -
 # 告警去重：crm 一直在跑只发一封；停下再起来要再发（代码自己清标记，测试不删）
 tr_upd() { env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 FAKE_CRM_RUNNING="$1" FAKE_REVISION=0000000000000000000000000000000000000000 bash deploy/kit/trading update > /dev/null 2>&1 || true; }
 export -f tr_upd
-check "update：crm 一直在跑连续两次只发一封；停下再起来又发一封（mailed/warned 标记都清）" bash -c ': > "$tmp/tr/.env"; rm -f "$tmp/tr/logs/trading.log"; tr_upd ""; tr_upd label; tr_upd label; n1=$(grep -c "只记日志：\[测试\] Trading crm 在跑，trading update 没做" "$tmp/tr/logs/trading.log"); : > "$tmp/tr/state/warned-crm-update"; tr_upd ""; ls "$tmp/tr/state"/mailed-crm-* "$tmp/tr/state"/warned-crm-* > /dev/null 2>&1 && exit 1; tr_upd label; n2=$(grep -c "只记日志：\[测试\] Trading crm 在跑，trading update 没做" "$tmp/tr/logs/trading.log"); [ "$n1" = 1 ] && [ "$n2" = 2 ]'
+check "update：crm 一直在跑连续两次只发一封；停下再起来又发一封（mailed/warned 标记都清）" bash -c ': > "$tmp/tr/.env"; rm -f "$tmp/tr/logs/trading.log"; tr_upd ""; tr_upd label; tr_upd label; n1=$(grep -c "只记日志：\[测试\] Trading crm 在跑，trading update 没做" "$tmp/tr/logs/trading.log"); : > "$tmp/tr/state/warned-crm-update"; tr_upd ""; ! ls "$tmp/tr/state"/mailed-crm-* > /dev/null 2>&1 || exit 1; ! ls "$tmp/tr/state"/warned-crm-* > /dev/null 2>&1 || exit 1; tr_upd label; n2=$(grep -c "只记日志：\[测试\] Trading crm 在跑，trading update 没做" "$tmp/tr/logs/trading.log"); [ "$n1" = 1 ] && [ "$n2" = 2 ]'
 check "模式开关只认 true / false" bash -c '! env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 bash deploy/kit/trading set TR_SHARE_WITH_TOPUP yes > /dev/null 2>&1 && env PATH="$tmp/fakebin:$PATH" TR_DIR="$tmp/tr" TR_OFFLINE_TEST=1 bash deploy/kit/trading set TR_SHARE_WITH_TOPUP false > /dev/null 2>&1 && grep -q "^TR_SHARE_WITH_TOPUP=false$" "$tmp/tr/.env"'
 
 echo "== 生产：叠加 docker-compose.production.yml 后的约束（生产方案 v1 03、04 页，07 页 R-2、R-3、R-4）"
